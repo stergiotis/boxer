@@ -19,6 +19,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/fsmops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opfsm"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
@@ -89,6 +90,7 @@ const documentMaxBytes = 256 << 10
 type snap struct {
 	open     bool
 	isNb     bool
+	loading  bool
 	docErr   string
 	name     string
 	origin   string
@@ -188,7 +190,7 @@ type CheckReport struct {
 // RecordState is where one record stands against its result.
 type RecordState struct {
 	Record     string    `desc:"the record's name"`
-	State      string    `desc:"current; not run; edited, when its statement was changed since its result was computed; reads an edited query; running; failed; or reading, while the stored results are read. A result that is not current stays on screen, dimmed"`
+	State      string    `desc:"current; not run; edited, when its statement was changed since its result was computed; reads an edited query; running; failed; cannot run, when it is not a statement that reads or reads one that is not; or reading, while the stored results are read. A result that is not current stays on screen, dimmed"`
 	ReadsStale string    `json:",omitzero" desc:"the record whose edit put the result out of date, where it is another one"`
 	ResultId   uint64    `json:",omitzero" desc:"the run that computed the result on screen: what a cited claim about the record rests on. 0 for a result the notebook was opened with"`
 	RunAt      time.Time `json:",omitzero" desc:"when it was computed, where that is known"`
@@ -296,7 +298,7 @@ type InFile struct {
 
 // Edited is list_edited's result.
 type Edited struct {
-	Notebooks []EditedNotebook `json:",omitzero" desc:"the notebooks with work in them that another one took the place of, the one left last at the end; not the one on screen"`
+	Notebooks []EditedNotebook `json:",omitzero" desc:"the notebooks with work in them that another one took the place of in this window, then the ones closed windows left, each with the one left last at the end; not the one on screen"`
 }
 
 // EditedNotebook is one notebook the window keeps.
@@ -304,7 +306,9 @@ type EditedNotebook struct {
 	Id         uint64 `desc:"names the notebook in this window, for open_edited"`
 	Name       string `desc:"the notebook's file name"`
 	Origin     string `desc:"where it was opened from, as get_document gives it"`
-	HandedOver bool   `json:",omitzero" desc:"the text was handed over by another window and not edited here; this window holds the only copy"`
+	HandedOver bool   `json:",omitzero" desc:"the text was handed over by another window and not edited here; this is the only copy"`
+	// ClosedWindow is a draft (ADR-0441).
+	ClosedWindow bool `json:",omitzero" desc:"it was left by a window that is closed; bringing it back moves it into this one"`
 }
 
 // OpenEditedArgs is open_edited's argument.
@@ -314,7 +318,7 @@ type OpenEditedArgs struct {
 
 // OpenSampleArgs is open_sample's argument.
 type OpenSampleArgs struct {
-	Name string `desc:"minimal, report or renderers"`
+	Name string `desc:"minimal, report, decisions, wind or renderers"`
 }
 
 // readingNow reads the text on hand as a draft, once, for whoever asks first:
@@ -382,7 +386,7 @@ func recordState(qs queryState) (out RecordState) {
 	if qs.state == queryReadsEdited {
 		out.ReadsStale = qs.edited
 	}
-	if qs.state == queryFailed {
+	if qs.state == queryFailed || qs.state == queryRefused {
 		out.Error = qs.failure.Error
 	}
 	return
@@ -396,8 +400,10 @@ func (inst *resultView) needsRun() (out []string) {
 			continue
 		case queryFailed.String():
 			out = append(out, r.Record+": failed: "+r.Error)
+		case queryRefused.String():
+			out = append(out, r.Record+": cannot run as it is written: "+r.Error)
 		case queryReadsEdited.String():
-			out = append(out, r.Record+": reads "+r.ReadsStale+", which was edited since")
+			out = append(out, r.Record+": reads "+r.ReadsStale+", which changed since")
 		default:
 			out = append(out, r.Record+": "+r.State)
 		}
@@ -441,6 +447,9 @@ func (inst *App) opsSnapshot() (sn snap) {
 	for _, d := range inst.kept.docs {
 		sn.kept = append(sn.kept, EditedNotebook{Id: d.keptId, Name: d.name, Origin: d.origin, HandedOver: !d.edited})
 	}
+	for _, e := range inst.drafts.list() {
+		sn.kept = append(sn.kept, EditedNotebook{Id: e.Id, Name: e.Name, Origin: e.Origin, HandedOver: e.Handed, ClosedWindow: true})
+	}
 	sn.read = inst.readingNow()
 	sn.runWhy, sn.storeWhy = inst.cells.whyNoRun(), inst.storable()
 	sn.dest = inst.destination()
@@ -454,6 +463,7 @@ func (inst *App) opsSnapshot() (sn snap) {
 		return
 	}
 	st := inst.cells
+	sn.loading = st.loading
 	sn.text, sn.revision, sn.revs = st.sheet.text(), st.revision(), st.draft.Revs
 	sn.records = queriesOf(inst.nb)
 	sn.results = inst.resultsNow()
@@ -497,7 +507,8 @@ func checkOf(sn snap) (out CheckReport) {
 		out.Unmatched = nbdraft.Cut(rv.unmatched(), nbdraft.MaxProblemsRead, &out.Truncated)
 		out.Figures = nbdraft.Cut(nbdraft.FigureInfos(rv.figures), nbdraft.MaxProblemsRead, &out.Truncated)
 	}
-	out.Ready = len(out.Problems) == 0 && len(out.NeedsRun) == 0 && len(out.Refused) == 0 && len(out.Unmatched) == 0 && len(out.Stored) == 0 && !rv.reading.Running
+	canRun := len(sn.records) == 0 || out.NotRun == ""
+	out.Ready = !sn.loading && canRun && len(out.Problems) == 0 && len(out.NeedsRun) == 0 && len(out.Refused) == 0 && len(out.Unmatched) == 0 && len(out.Stored) == 0 && !rv.reading.Running
 	return
 }
 
@@ -573,15 +584,27 @@ func (inst *App) startRun(call app.OperationCall, names []string) (err error) {
 	if err = CheckRunDestination(call, inst.destination(), "running the records"); err != nil {
 		return
 	}
-	return inst.cells.desk.ask(names...)
+	if err = inst.cells.desk.ask(names...); err != nil {
+		return
+	}
+	inst.agents.holdRun(call, inst.cells.runSeq)
+	return nil
 }
 
 // settleRun says how a run came out, once its results are drawn and a query
 // asked next is answered over them.
-func (inst *App) settleRun() (out RunOutcome, settled bool, err error) {
+func (inst *App) settleRun(call app.OperationCall) (out RunOutcome, settled bool, err error) {
 	st := inst.cells
-	if st.runDone < st.runSeq || inst.agents.polls <= inst.agents.busyAt {
+	wantSeq, ok := inst.agents.runs[heldKey(call)]
+	if !ok {
+		wantSeq = st.runSeq
+	}
+	if st.runDone < wantSeq || (wantSeq == st.runSeq && inst.agents.polls <= inst.agents.busyAt) {
 		return
+	}
+	delete(inst.agents.runs, heldKey(call))
+	if wantSeq < st.runSeq {
+		return out, true, app.RefuseOperation("the run was superseded by a later run")
 	}
 	switch {
 	case len(st.runFailed) > 0:
@@ -593,11 +616,11 @@ func (inst *App) settleRun() (out RunOutcome, settled bool, err error) {
 	if rv == nil {
 		return out, true, app.RefuseOperation(refuseNone)
 	}
-	out = RunOutcome{ResultId: st.runSeq, Revision: int32(st.revision()), NeedsRun: rv.needsRun(), Refused: rv.check.Refused, Problems: rv.unmatched(),
+	out = RunOutcome{ResultId: wantSeq, Revision: int32(st.revision()), NeedsRun: rv.needsRun(), Refused: rv.check.Refused, Problems: rv.unmatched(),
 		Figures: nbdraft.FigureInfos(rv.figures)}
 	var ran []RecordShape
 	for _, sh := range rv.shapes {
-		if rv.held[sh.Name].run == st.runSeq {
+		if rv.held[sh.Name].run == wantSeq {
 			ran = append(ran, sh)
 		}
 	}
@@ -804,13 +827,17 @@ var ops = func() (s *appops.Set[*App, snap]) {
 	appops.Command(s, cell(opInsertCell, "write a new cell before the cell named, or after the last: prose, a record with its name, or a presentation cell with its renderer; the fence and the id line are written for you. Where no notebook is open it begins one", "",
 		"prose written beside prose reads as one cell with it", marked),
 		func(inst *App, call app.OperationCall, in InsertCellArgs) (out nbdraft.Written, err error) {
-			if _, err = nbdraft.SpecOf(in.Kind, in.Text, in.Name, in.Renderer); err != nil {
+			spec, err := nbdraft.SpecOf(in.Kind, in.Text, in.Name, in.Renderer)
+			if err != nil {
 				return out, err
+			}
+			if in.Before != nil && inst.nb == nil {
+				return out, app.RefuseOperation(refuseEmpty)
 			}
 			if err = inst.writable(); err != nil {
 				return
 			}
-			text, err := inst.insertText(in)
+			text, err := inst.insertSpec(in, spec)
 			if err != nil {
 				return out, err
 			}
@@ -849,6 +876,9 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		"a buffer that drops or reorders the notebook's records is refused, naming the record"),
 		func(inst *App, call app.OperationCall, in SetRecordsArgs) (out nbdraft.Written, err error) {
 			w := writerOf(call)
+			if err = inst.whyNotWhole(w); err != nil {
+				return out, err
+			}
 			changed, err := inst.setRecords(w, in.Sql, in.Sink)
 			err = refusalOf(err)
 			if !w.agent {
@@ -911,7 +941,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		func(inst *App, call app.OperationCall, in RunArgs) (appops.None, error) {
 			return appops.None{}, inst.startRun(call, in.Queries)
 		})
-	appops.Settles(s, opRunLive, func(inst *App, call app.OperationCall) (RunOutcome, bool, error) { return inst.settleRun() })
+	appops.Settles(s, opRunLive, func(inst *App, call app.OperationCall) (RunOutcome, bool, error) { return inst.settleRun(call) })
 	s.Available(opRunLive, func(sn snap) (ok bool, reason string) { return sn.runWhy == "", sn.runWhy })
 	appops.Command(s, app.OperationSpec{Name: opShowStored, Version: 1,
 		Summary: "let the results of this window's runs go and show what the notebook stores",
@@ -940,12 +970,26 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if err := inst.whyNotWhole(writerOf(call)); err != nil {
 				return appops.None{}, err
 			}
-			return appops.None{}, inst.startCollect(tier)
+			if err := inst.startCollect(tier); err != nil {
+				return appops.None{}, err
+			}
+			inst.agents.holdCollect(call, inst.collect.seq)
+			return appops.None{}, nil
 		})
 	appops.Settles(s, opCollectNotebook, func(inst *App, call app.OperationCall) (out CollectOutcome, settled bool, err error) {
 		cs := &inst.collect
-		if cs.done < cs.seq {
+		hc, ok := inst.agents.collects[heldKey(call)]
+		wantSeq := cs.seq
+		if ok {
+			wantSeq = hc.seq
+		}
+		if cs.done < wantSeq || (ok && inst.agents.polls <= hc.at) {
+			c.RequestRepaint()
 			return
+		}
+		delete(inst.agents.collects, heldKey(call))
+		if wantSeq < cs.seq {
+			return out, true, app.RefuseOperation("not stored: superseded by a later collection")
 		}
 		if cs.last == nil {
 			return out, true, app.RefuseOperation("not stored: " + cs.lastErr)
@@ -1015,7 +1059,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			return appops.None{}, nil
 		})
 	appops.Query(s, app.OperationSpec{Name: opListEdited, Version: 1, Fork: app.OperationForkReadShared,
-		Summary: "list the edited notebooks another one took the place of; the window keeps them as they were left while it is open",
+		Summary: "list the edited notebooks another one took the place of, and the ones closed windows left; each is kept as it was left",
 		Reads:   []string{resDocument}, Agents: true,
 		Follows: []string{"open_edited brings one back"}},
 		func(sn snap, in appops.None) (out Edited, err error) { return Edited{Notebooks: sn.kept}, nil })

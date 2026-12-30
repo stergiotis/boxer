@@ -137,7 +137,7 @@ func synthBundle(n int64) (snap sysmsnap.BundleSnapshot) {
 		SampledAtUnixMs: now,
 		BlockDevices: []sysmsnap.BlockDevice{
 			{Name: "nvme0n1", ReadBytesPerSec: uint64(osc(8<<20, 90<<20, n, 6, 0)), WriteBytesPerSec: uint64(osc(4<<20, 50<<20, n, 9, 1)), BusyPercent: uint8(clampPct(osc(10, 70, n, 6, 0)))},
-			{Name: "nvme0n1p2", ReadBytesPerSec: uint64(osc(1<<20, 12<<20, n, 7, 2)), WriteBytesPerSec: uint64(osc(2<<20, 20<<20, n, 8, 0)), BusyPercent: uint8(clampPct(osc(5, 35, n, 7, 2)))},
+			{Name: "nvme1n1", ReadBytesPerSec: uint64(osc(1<<20, 12<<20, n, 7, 2)), WriteBytesPerSec: uint64(osc(2<<20, 20<<20, n, 8, 0)), BusyPercent: uint8(clampPct(osc(5, 35, n, 7, 2)))},
 		},
 	}
 
@@ -178,6 +178,7 @@ func synthBundle(n int64) (snap sysmsnap.BundleSnapshot) {
 				Vendor: "amd", Index: 0, Name: "Synthetic GPU (tour)", PCIID: "0x744c",
 				BusyPercent: gbusy, MemoryUsedBytes: uint64(osc(1<<30, 3<<30, n, 10, 0)), MemoryTotalBytes: 16 << 30,
 				PowerWatts: float32(30 + float64(gbusy)), TempC: float32(osc(42, 28, n, 6, 1)), FreqMHz: uint32(800 + 18*float64(gbusy)),
+				LimitedBy: synthGPULimit(gbusy),
 			},
 		},
 	}
@@ -237,4 +238,12 @@ func clampPct(v float64) (out float64) {
 // each synthetic series a smooth, animated wander.
 func osc(base, amp float64, n int64, period, phase float64) (out float64) {
 	return base + amp*0.5*(1+math.Sin(float64(n)/period+phase))
+}
+
+// synthGPULimit has the synthetic GPU meet its power limit when busy.
+func synthGPULimit(busy uint8) (limit sysmsnap.GPULimitE) {
+	if busy >= 60 {
+		limit = sysmsnap.GPULimitPower
+	}
+	return
 }

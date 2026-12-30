@@ -28,8 +28,9 @@ type TDigest struct {
 	delta  float64
 	bufCap int32
 
-	means   []float64
-	weights []float64
+	means      []float64
+	weights    []float64
+	cumWeights []float64
 
 	bufMeans   []float64
 	bufWeights []float64
@@ -43,7 +44,8 @@ type TDigest struct {
 	min float64
 	max float64
 
-	n int64
+	n       int64
+	reverse bool
 }
 
 func NewTDigest() (inst *TDigest) {
@@ -75,6 +77,7 @@ func NewTDigestWithDelta(delta float64) (inst *TDigest) {
 func (inst *TDigest) Reset() {
 	inst.means = inst.means[:0]
 	inst.weights = inst.weights[:0]
+	inst.cumWeights = inst.cumWeights[:0]
 	inst.bufMeans = inst.bufMeans[:0]
 	inst.bufWeights = inst.bufWeights[:0]
 	inst.bufIdx = inst.bufIdx[:0]
@@ -84,6 +87,7 @@ func (inst *TDigest) Reset() {
 	inst.min = math.Inf(1)
 	inst.max = math.Inf(-1)
 	inst.n = 0
+	inst.reverse = false
 }
 
 func (inst *TDigest) Delta() float64 { return inst.delta }
@@ -176,7 +180,8 @@ func (inst *TDigest) Centroids() iter.Seq2[int, Centroid] {
 }
 
 // compress flushes the unmerged buffer into the centroid array,
-// applying the k1 scale constraint.
+// applying the k1 scale constraint with alternating forward/backward
+// sweeps (Dunning 2019 §2.2) to prevent directional centroid drift.
 func (inst *TDigest) compress() {
 	if len(inst.bufMeans) == 0 {
 		return
@@ -191,62 +196,124 @@ func (inst *TDigest) compress() {
 	inst.scratchMeans = slices.Grow(inst.scratchMeans[:0], nA+nB)
 	inst.scratchWeights = slices.Grow(inst.scratchWeights[:0], nA+nB)
 
-	i, j := 0, 0
-	pickFromA := func() bool {
-		if i >= nA {
-			return false
-		}
-		if j >= nB {
-			return true
-		}
-		return inst.means[i] <= inst.bufMeans[j]
-	}
+	rev := inst.reverse
+	inst.reverse = !rev
 
 	var curMean, curWeight float64
-	if pickFromA() {
-		curMean = inst.means[i]
-		curWeight = inst.weights[i]
-		i++
-	} else {
-		curMean = inst.bufMeans[j]
-		curWeight = inst.bufWeights[j]
-		j++
-	}
-	weightBefore := 0.0
-
-	for i < nA || j < nB {
-		var nextMean, nextWeight float64
+	if !rev {
+		i, j := 0, 0
+		pickFromA := func() bool {
+			if i >= nA {
+				return false
+			}
+			if j >= nB {
+				return true
+			}
+			return inst.means[i] <= inst.bufMeans[j]
+		}
 		if pickFromA() {
-			nextMean = inst.means[i]
-			nextWeight = inst.weights[i]
+			curMean, curWeight = inst.means[i], inst.weights[i]
 			i++
 		} else {
-			nextMean = inst.bufMeans[j]
-			nextWeight = inst.bufWeights[j]
+			curMean, curWeight = inst.bufMeans[j], inst.bufWeights[j]
 			j++
 		}
-
-		qLeft := weightBefore / total
-		qRight := (weightBefore + curWeight + nextWeight) / total
-		if k1(qRight, delta)-k1(qLeft, delta) <= 1.0 {
-			newW := curWeight + nextWeight
-			curMean = (curMean*curWeight + nextMean*nextWeight) / newW
-			curWeight = newW
-		} else {
-			inst.scratchMeans = append(inst.scratchMeans, curMean)
-			inst.scratchWeights = append(inst.scratchWeights, curWeight)
-			weightBefore += curWeight
-			curMean = nextMean
-			curWeight = nextWeight
+		weightBefore := 0.0
+		for i < nA || j < nB {
+			var nextMean, nextWeight float64
+			if pickFromA() {
+				nextMean, nextWeight = inst.means[i], inst.weights[i]
+				i++
+			} else {
+				nextMean, nextWeight = inst.bufMeans[j], inst.bufWeights[j]
+				j++
+			}
+			qLeft := weightBefore / total
+			qRight := (weightBefore + curWeight + nextWeight) / total
+			if k1(qRight, delta)-k1(qLeft, delta) <= 1.0 {
+				newW := curWeight + nextWeight
+				curMean = curMean*(curWeight/newW) + nextMean*(nextWeight/newW)
+				curWeight = newW
+			} else {
+				inst.scratchMeans = append(inst.scratchMeans, curMean)
+				inst.scratchWeights = append(inst.scratchWeights, curWeight)
+				weightBefore += curWeight
+				curMean = nextMean
+				curWeight = nextWeight
+			}
 		}
+		inst.scratchMeans = append(inst.scratchMeans, curMean)
+		inst.scratchWeights = append(inst.scratchWeights, curWeight)
+	} else {
+		i, j := nA-1, nB-1
+		pickFromA := func() bool {
+			if i < 0 {
+				return false
+			}
+			if j < 0 {
+				return true
+			}
+			return inst.means[i] >= inst.bufMeans[j]
+		}
+		if pickFromA() {
+			curMean, curWeight = inst.means[i], inst.weights[i]
+			i--
+		} else {
+			curMean, curWeight = inst.bufMeans[j], inst.bufWeights[j]
+			j--
+		}
+		weightAfter := 0.0
+		for i >= 0 || j >= 0 {
+			var nextMean, nextWeight float64
+			if pickFromA() {
+				nextMean, nextWeight = inst.means[i], inst.weights[i]
+				i--
+			} else {
+				nextMean, nextWeight = inst.bufMeans[j], inst.bufWeights[j]
+				j--
+			}
+			qRight := 1.0 - weightAfter/total
+			qLeft := 1.0 - (weightAfter+curWeight+nextWeight)/total
+			if qLeft < 0 {
+				qLeft = 0
+			}
+			if k1(qRight, delta)-k1(qLeft, delta) <= 1.0 {
+				newW := curWeight + nextWeight
+				curMean = curMean*(curWeight/newW) + nextMean*(nextWeight/newW)
+				curWeight = newW
+			} else {
+				inst.scratchMeans = append(inst.scratchMeans, curMean)
+				inst.scratchWeights = append(inst.scratchWeights, curWeight)
+				weightAfter += curWeight
+				curMean = nextMean
+				curWeight = nextWeight
+			}
+		}
+		inst.scratchMeans = append(inst.scratchMeans, curMean)
+		inst.scratchWeights = append(inst.scratchWeights, curWeight)
+		slices.Reverse(inst.scratchMeans)
+		slices.Reverse(inst.scratchWeights)
 	}
-	inst.scratchMeans = append(inst.scratchMeans, curMean)
-	inst.scratchWeights = append(inst.scratchWeights, curWeight)
 
 	inst.means, inst.scratchMeans = inst.scratchMeans, inst.means[:0]
 	inst.weights, inst.scratchWeights = inst.scratchWeights, inst.weights[:0]
 	inst.bufMeans = inst.bufMeans[:0]
 	inst.bufWeights = inst.bufWeights[:0]
+	inst.rebuildCumWeights()
+}
+
+func (inst *TDigest) rebuildCumWeights() {
+	n := len(inst.weights)
+	if cap(inst.cumWeights) < n {
+		inst.cumWeights = make([]float64, n)
+	} else {
+		inst.cumWeights = inst.cumWeights[:n]
+	}
+	var sum float64
+	for i, w := range inst.weights {
+		sum += w
+		inst.cumWeights[i] = sum
+	}
 }
 
 // sortBuffer sorts (bufMeans, bufWeights) jointly by bufMeans ascending.

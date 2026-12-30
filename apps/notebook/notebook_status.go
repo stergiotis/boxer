@@ -13,6 +13,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
@@ -67,6 +68,14 @@ func (inst *App) renderStanding(snap problems.Snapshot) {
 			weakLabel(detail)
 		}
 	}
+	if inst.doc != nil && inst.bus != nil && (inst.externalEdit.Active() || inst.externalEdit.Conflict()) {
+		if r := editexternally.Render(editexternally.Input{
+			Ids: inst.ids, ScopeKey: "editExternallyStatus", Editing: &inst.externalEdit, Bus: inst.bus, BusCtx: inst.scope.TailContext(),
+			Name: inst.doc.name, Text: string(inst.doc.text), Disabled: inst.collect.job.Running(), Small: true,
+		}); r.Replace {
+			inst.applyExternalSave(r.Text)
+		}
+	}
 	inst.renderSuggestedCount()
 	inst.renderMarkCount()
 	if !snap.Empty() || inst.note != "" {
@@ -80,7 +89,7 @@ func (inst *App) renderStanding(snap problems.Snapshot) {
 // renderRun draws the one primary command: it runs what has no current
 // result, and says how many queries that is where it is not all of them.
 func (inst *App) renderRun() {
-	needed, all := len(inst.cells.needed), len(queriesOf(inst.nb))
+	needed, all := len(inst.cells.needed), len(queriesOf(inst.nb))-len(inst.cells.blocked)
 	label, tip, kind := labelRun, tipRun, c.ButtonKindPrimary
 	switch {
 	case inst.cells.runBusy():
@@ -91,7 +100,7 @@ func (inst *App) renderRun() {
 		label, tip = labelRun+" "+strconv.Itoa(needed), tipRunSome
 	}
 	why := inst.cells.whyNoRun()
-	if all == 0 && inst.cells.openKey() != 0 {
+	if len(queriesOf(inst.nb)) == 0 && inst.cells.openKey() != 0 {
 		// The query being written is the first one: Run takes it in.
 		why = ""
 	}
@@ -113,21 +122,21 @@ func (inst *App) renderRun() {
 		}
 		inst.runGesture()
 	}
-	if r := inst.cells.readsNow(); r != nil && r.refusal != "" && all > 0 {
-		// Why it stays greyed, beside it.
-		weakLabel(r.refusal)
-	}
 }
 
 // phaseDetail says what the phase leaves open, in a few words.
 func (inst *App) phaseDetail() string {
 	switch inst.observePhase() {
 	case phaseNeedsRun:
-		needed, all := len(inst.cells.needed), countOf(len(queriesOf(inst.nb)), "query", "queries")
-		if needed < len(queriesOf(inst.nb)) {
-			all = strconv.Itoa(needed) + " of " + all
+		needed, blocked, all := len(inst.cells.needed), len(inst.cells.blocked), len(queriesOf(inst.nb))
+		without := countOf(all, "query", "queries") + " without a current result"
+		if needed+blocked < all {
+			without = strconv.Itoa(needed+blocked) + " of " + without
 		}
-		return all + " without a current result"
+		if blocked > 0 {
+			without += ", " + strconv.Itoa(blocked) + " cannot run"
+		}
+		return without
 	case phaseStored:
 		if inst.doc.ref != nil {
 			return "stored " + clock(inst.doc.ref.snap)

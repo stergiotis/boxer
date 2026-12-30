@@ -33,7 +33,7 @@ node.
 {"do":"wait","role":"text_input"}
 {"do":"type","role":"text_input","text":"agent console"}
 {"do":"wait","name":"Details"}
-{"do":"wait","valueContains":"is a coordinator driven by hand","role":"label"}
+{"do":"wait","valueContains":"an agent would get, without a model","role":"label"}
 {"do":"read","valueContains":"call operations by hand","role":"label","nth":0,"pattern":"^• (?P<reason>call operations by hand)$"}
 {"do":"capture","text":"launcher-detail-closed","sidecars":["svg","tree"]}
 {"do":"click","name":"Details"}

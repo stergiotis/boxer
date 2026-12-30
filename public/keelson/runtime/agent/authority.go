@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"strings"
-
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 )
 
@@ -50,23 +48,8 @@ func (inst ReachE) String() (s string) {
 // this does not know is taken as the network: the widest, so an unknown
 // name is never admitted under a narrower ceiling.
 func ReachOf(destination string) (r ReachE) {
-	switch {
-	case strings.HasPrefix(destination, "keelson:"), strings.HasPrefix(destination, "keelson-bundle:"),
-		strings.HasPrefix(destination, "publish:"), strings.HasPrefix(destination, "git:"),
-		// A notification comes from an app in this process (ADR-0411 §SD2).
-		strings.HasPrefix(destination, NotifyDestinationPrefix):
-		// An ad-hoc bundle (ADR-0288 §SD4) is datasets in this
-		// process, as a keelson table is, and publishing one stays in it.
-		return ReachHost
-	case strings.HasPrefix(destination, "clickhouse:"), strings.HasPrefix(destination, "clickhouse-session:"):
-		return ReachData
-	case strings.HasPrefix(destination, "expose:"):
-		// An exposed dataset leaves the process for a reader on this
-		// machine holding its token (ADR-0407, proposed): no further than a data
-		// endpoint on loopback, and further than this host's own tables.
-		return ReachData
-	}
-	return ReachNetwork
+	cap, _ := ParseDestination(destination)
+	return cap.Reach()
 }
 
 // Ceiling is the most a model may do, as one value: what a coordinator's
@@ -97,14 +80,31 @@ func Unlimited() (c Ceiling) {
 	return Ceiling{Mode: ModeAct, Effect: app.OperationEffectConsequential, Launch: true, Desktop: true, Reach: ReachNetwork, Unpaced: true}
 }
 
-// normal is c with what cannot apply taken out: without a window nothing
-// else is allowed, and observing allows no effect.
+// normal is c projected onto the canonical authority lattice: without a window
+// nothing applies, and ModeObserve is strictly pure host-local reading (no
+// side effects, no window launches, no desktop arrangement, ReachHost only,
+// paced).
 func (inst Ceiling) normal() (c Ceiling) {
 	c = inst
+	if c.Mode > ModeAct {
+		return Ceiling{}
+	}
+	if c.Effect > app.OperationEffectConsequential {
+		c.Effect = app.OperationEffectNone
+	}
+	if c.Reach > ReachNetwork {
+		c.Reach = ReachHost
+	}
 	switch {
 	case c.Mode == ModeUnspecified:
 		return Ceiling{}
-	case c.Mode == ModeObserve || c.Effect < app.OperationEffectNone:
+	case c.Mode == ModeObserve:
+		c.Effect = app.OperationEffectNone
+		c.Launch = false
+		c.Desktop = false
+		c.Reach = ReachHost
+		c.Unpaced = false
+	case c.Effect < app.OperationEffectNone:
 		c.Effect = app.OperationEffectNone
 	}
 	return

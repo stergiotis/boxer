@@ -58,6 +58,8 @@ var manifest = app.Manifest{
 		PreferredWidth:  styletokens.SurfaceApp.W,
 		PreferredHeight: styletokens.SurfaceApp.H,
 	},
+	// The facet filters, kept across restarts (settings.go).
+	PersistedKeys: []string{filtersKey},
 	// The operations catalog (ADR-0345), in launcher_ops.go.
 	Operations: ops.Catalog(),
 	// No declared caps. The launcher opens apps through the host interface it

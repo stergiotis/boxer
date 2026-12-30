@@ -20,7 +20,7 @@ var manifest = runtimeapp.Manifest{
 	Version:  "0.1.0",
 	Display:  "Log viewer",
 	Title:    "Log viewer",
-	Summary:  "Read what the program and its apps logged, and find the line that explains a fault",
+	Summary:  "Read what the program and its apps logged, and find what went wrong",
 	Icon:     icons.PhScroll,
 	Topics:   []runtimeapp.TopicT{runtimeapp.TopicRuntime, runtimeapp.TopicObservability},
 	Keywords: []string{"log", "logs", "zerolog", "trace", "level"},

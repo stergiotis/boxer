@@ -52,6 +52,7 @@ func crossingProbabilitySteck(a, b []float64) (p float64, err error) {
 		return
 	}
 
+	ensureLogFactorials(n)
 	mat := buildSteckMatrixDense(a, b)
 	logDet, signDet := hessenbergDeterminantLog(n, mat)
 	if signDet <= 0 {
@@ -71,11 +72,8 @@ func crossingProbabilitySteck(a, b []float64) (p float64, err error) {
 // buildSteckMatrixDense returns the n×n Steck matrix in row-major
 // dense storage. Entries below the sub-diagonal (j < i-1) are 0;
 // the sub-diagonal (j == i-1) is 1; entries on/above the diagonal
-// are (b_i - a_j)^{j-i+1} / (j-i+1)!.
-//
-// We compute (b_i - a_j)^k / k! incrementally per row as a running
-// product, which keeps the per-entry cost at O(1) and avoids
-// repeated pow/lgamma calls.
+// are (b_i - a_j)^{j-i+1} / (j-i+1)!, evaluated in log-space so
+// intermediate factorial denominators never overflow for k > 170.
 func buildSteckMatrixDense(a, b []float64) []float64 {
 	n := len(a)
 	mat := make([]float64, n*n)
@@ -84,19 +82,13 @@ func buildSteckMatrixDense(a, b []float64) []float64 {
 		if i >= 1 {
 			mat[i*n+(i-1)] = 1
 		}
-		// Diagonal and above.
-		// For j = i: power = (b_i - a_i)^1 / 1!.
-		// For j > i: power = (b_i - a_j)^{j-i+1} / (j-i+1)!.
-		// Recurrence per j: power_{j} = power_{j-1} · (b_i - a_j) / (j-i+1)
-		//                              · ((b_i - a_j) / (b_i - a_{j-1}))^{j-i} (gnarly)
-		// Simpler: compute each j independently.
 		for j := i; j < n; j++ {
 			diff := b[i] - a[j]
 			if diff <= 0 {
 				continue // matrix entry stays 0
 			}
 			k := j - i + 1
-			mat[i*n+j] = math.Pow(diff, float64(k)) / math.Exp(logFactorial(k))
+			mat[i*n+j] = math.Exp(float64(k)*math.Log(diff) - logFactorial(k))
 		}
 	}
 	return mat

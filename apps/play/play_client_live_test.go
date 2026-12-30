@@ -12,13 +12,13 @@ import (
 )
 
 // liveClickHouseURL returns the URL of a running ClickHouse HTTP endpoint or
-// skips the test when none is configured. Set CLICKHOUSE_URL (e.g.
+// skips the test when none is configured. Set CLICKHOUSE_ENDPOINT (e.g.
 // http://localhost:8123/) to opt in.
 func liveClickHouseURL(t *testing.T) string {
 	t.Helper()
-	raw, set := clickhouseenv.URL.Lookup()
+	raw, set := clickhouseenv.Endpoint.Lookup()
 	if !set {
-		t.Skip("CLICKHOUSE_URL unset; skipping live integration test")
+		t.Skip("CLICKHOUSE_ENDPOINT unset; skipping live integration test")
 	}
 	return raw
 }

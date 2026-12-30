@@ -55,11 +55,9 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/stergiotis/boxer/public/analytics/similarity/compression"
-	"github.com/stergiotis/boxer/public/ea"
 	"github.com/stergiotis/boxer/public/gov/capmapcorpus"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
-	"github.com/stergiotis/boxer/public/unsafeperf"
 )
 
 const (
@@ -201,14 +199,21 @@ func Rank(corpus capmapcorpus.Corpus, opts Options) (res Result, err error) {
 	own := make([]uint64, len(comps))
 	{
 		var enc *zstd.Encoder
-		if enc, err = newEncoder(nil); err != nil {
+		if enc, err = zstd.NewWriter(nil, zstdEncoderOptions()...); err != nil {
+			return res, eh.Errorf("unable to create zstd encoder: %w", err)
+		}
+		var measurer *compression.Measurer
+		if measurer, err = compression.NewMeasurer(enc); err != nil {
+			_ = enc.Close()
 			return res, err
 		}
 		for _, i := range candidates {
-			if own[i], err = measure(enc, texts[i]); err != nil {
+			if own[i], err = measurer.MeasureLength(texts[i]); err != nil {
+				_ = measurer.Close()
 				return res, eb.Build().Str("slug", comps[i].Slug).Errorf("unable to compress: %w", err)
 			}
 		}
+		_ = measurer.Close()
 	}
 
 	// The all-pairs pass: one goroutine per reference competence at a time,
@@ -286,16 +291,17 @@ func Rank(corpus capmapcorpus.Corpus, opts Options) (res Result, err error) {
 // with i's text preloaded as the dictionary, and returns the pairs under the
 // threshold and how many were measured.
 func rankAgainst(i int, rest []int, texts []string, own []uint64, eligible func(a, b int) bool, threshold float64) (kept []pair, compared int, err error) {
-	var enc *zstd.Encoder
-	if enc, err = newEncoder(unsafeperf.UnsafeStringToBytes(texts[i])); err != nil {
+	ref, err := compression.NewDictReference(texts[i], zstdEncoderOptions()...)
+	if err != nil {
 		return nil, 0, err
 	}
+	defer func() { _ = ref.Close() }()
 	for _, j := range rest {
 		if !eligible(i, j) {
 			continue
 		}
 		var withDict uint64
-		if withDict, err = measure(enc, texts[j]); err != nil {
+		if withDict, err = ref.MeasureConditionalLength(texts[j]); err != nil {
 			return kept, compared, err
 		}
 		compared++
@@ -307,37 +313,14 @@ func rankAgainst(i int, rest []int, texts []string, own []uint64, eligible func(
 	return kept, compared, nil
 }
 
-// newEncoder builds the compressor the distance is measured with: zstd at its
-// default level, single-threaded — the parallelism is across references, and
-// an encoder spawning workers of its own would oversubscribe — and, when dict
-// is given, with that text as raw history so the next write is compressed
-// against it.
-func newEncoder(dict []byte) (enc *zstd.Encoder, err error) {
-	opts := []zstd.EOption{
+// zstdEncoderOptions configures the single-threaded zstd encoder used for both
+// standalone and raw-dictionary compression lengths.
+func zstdEncoderOptions() []zstd.EOption {
+	return []zstd.EOption{
 		zstd.WithEncoderLevel(zstd.SpeedDefault),
 		zstd.WithEncoderConcurrency(1),
 		zstd.WithLowerEncoderMem(true),
 	}
-	if dict != nil {
-		opts = append(opts, zstd.WithEncoderDictRaw(0, dict))
-	}
-	if enc, err = zstd.NewWriter(nil, opts...); err != nil {
-		return nil, eh.Errorf("unable to create zstd encoder: %w", err)
-	}
-	return enc, nil
-}
-
-// measure is C(text) under enc's current dictionary, if any.
-func measure(enc *zstd.Encoder, text string) (n uint64, err error) {
-	w := &ea.SizeMeasureWriter{}
-	enc.Reset(w)
-	if _, err = enc.Write(unsafeperf.UnsafeStringToBytes(text)); err != nil {
-		return 0, eh.Errorf("unable to compress: %w", err)
-	}
-	if err = enc.Close(); err != nil {
-		return 0, eh.Errorf("unable to close encoder: %w", err)
-	}
-	return w.Size, nil
 }
 
 // relatedness builds the ancestor-or-descendant test from the corpus's parent

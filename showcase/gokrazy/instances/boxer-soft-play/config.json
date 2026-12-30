@@ -35,7 +35,7 @@
                 "LD_LIBRARY_PATH=/lib64",
                 "XDG_CACHE_HOME=/tmp/.cache",
                 "IMZERO2_FFMPEG_BIN=/usr/bin/ffmpeg",
-                "CLICKHOUSE_URL=http://10.0.2.2:8123/"
+                "CLICKHOUSE_ENDPOINT=http://10.0.2.2:8123/"
             ],
             "CommandLineFlags": [
                 "--logFormat=console",

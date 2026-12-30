@@ -1,256 +1,164 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-21
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0396: The app contract a host promises: identity, registration, context capabilities, subjects
 
 ## Context
 
-An app is a manifest and an `AppI` registered from `init` ([ADR-0026](./0026-app-runtime-and-capability-subjects.md)).
-Several parts of that contract were implicit, and each failed quietly when
-an app outside this module relied on it:
+An app is a manifest and an `AppI` implementation registered during package initialisation ([ADR-0026](./0026-app-runtime-and-capability-subjects.md)). Several parts of that contract were implicit, and each failed quietly when an app in an external module relied on it:
 
-- **Identity.** The persist subject space (`runtime.persist.{alias}.>`),
-  workstatelet documents and the window host's catalog lookups key an app
-  by an alias derived from the last path segment of its id. Two apps whose
-  ids end alike — the same directory name in two modules — collide, and
-  renaming an app's directory orphans every stored value of its users.
-- **Registration.** `app.Register` / `app.RegisterFactory` logged a warning
-  and dropped the app on any error; an operations catalog failing its
-  validation was withdrawn with a warning. Other registries panicked in
-  `init`, returned an error the caller logged, or silently replaced an
-  earlier entry. A mistake in another module's manifest showed up as an
-  app missing from the launcher.
-- **Context capabilities.** Focus, close, the operation gesture, the
-  lifetime scope and the mount values were optional interfaces found by
-  type assertion on the context. Every production host implemented all of
-  them, so the assertion bought nothing, and a wrapper context — a host
-  embedding a pane with its own storage — hid them all.
-- **Subjects.** Runtime services sat under about eighteen unrelated roots
-  (`llm.`, `adhoc.`, `fs.`, `task.`, `watchbill.` beside `runtime.`),
-  wildcard constants did not cover their own families, and no root was
-  set aside for a service another module defines. Capabilities were
-  hand-written subject literals in every manifest.
-- **Scenes.** A scene's host picked the ClickHouse persist backend like any
-  other host, so a scene's writes reached the state of the person whose
-  machine it ran on; one app guarded itself against that.
-- **Conformance.** The checks that keep the in-tree apps honest — frame
-  every app headless, the help corpus, the widget contract, capslock —
-  ran only over this tree.
+- **Identity.** Persisted state subjects (`runtime.persist.{alias}.*`), workstatelet documents, and window-host catalog lookups key an app by an alias derived from the last path segment of its ID. Two apps whose IDs share a final directory name in different modules collide, and renaming an app's directory orphans every stored value belonging to its users.
+- **Registration.** `app.Register` and `app.RegisterFactory` logged a warning and dropped the app on error. A failing operations catalog was withdrawn with a warning. Other registries panicked in `init`, returned an error the caller logged, or silently replaced an earlier entry. A mistake in a downstream module's manifest showed up only as an app missing from the launcher.
+- **Context capabilities.** Window focus, close requests, operation gestures, lifetime scopes, and mount values were optional interfaces discovered by type assertion on the context. Every production host implemented all of them, so type assertions bought nothing, and any wrapper context (such as a host embedding a pane with its own storage) hid all of them.
+- **Subjects.** Runtime services used about eighteen unrelated subject roots (`llm.`, `adhoc.`, `fs.`, `task.`, `watchbill.` beside `runtime.`). Wildcard constants did not match their own families, no root was reserved for external modules' services, and manifests declared capabilities with hand-written subject literals.
+- **Scenes.** A scene host selected the ClickHouse persist backend like any interactive host, so scene runs wrote into the operator's personal state unless an app added its own guard.
+- **Conformance.** The automated checks that verify in-tree apps (headless framing, help corpus validation, widget contracts, capslock) ran only over this repository.
 
 ## Decision
 
-1. **An app has an explicit, validated alias.** `Manifest.Alias` is
-   optional; empty means the alias derived from the id exactly as before
-   (`AppIdT.DerivedAlias`: the last `/` segment, every byte outside
-   `[A-Za-z0-9_-]` replaced by `_`), so every existing app keeps its alias
-   byte for byte and no stored state moves. A set alias must be one subject
-   token of `[A-Za-z0-9_-]`. `Manifest.SubjectAlias()` is the alias a host
-   uses; `app.AliasOf(id)` resolves a registered id, falling back to the
-   derivation. Registration refuses a second app with the same alias, and
-   the error names both ids. A module outside this one prefixes an alias
-   with a token of its own (`acme_play`) when its derived alias collides;
-   an app whose directory is renamed sets `Alias` to its old alias to keep
-   its users' state.
-2. **Registration fails loudly.** A registration made at package
-   initialisation that fails is recorded in `keelson/runtime/registration`,
-   and a host — `hostboot.Boot`, the tab host — refuses to start while any
-   is recorded, listing every one. This covers the app registry (an invalid
-   manifest, a duplicate id or alias, an operations catalog that fails
-   validation, operations on a singleton registration), launch-kind probes,
-   HTTP egress destinations, host services, notebook renderers and the log
-   and trail viewer sources. Registration never panics and never replaces
-   an earlier entry. A manifest declaring operations whose instance does
-   not implement `OperationsAppI` is refused by `Registry.Open`, the one
-   point where the instance exists.
-3. **Topics stay a closed vocabulary, extended by `app.RegisterTopic`.**
-   A module adds a topic at package initialisation; a duplicate, a
-   malformed token or a vocabulary past the launcher's filter width is a
-   registration failure. `app.Topics()` is the vocabulary in display order:
-   the built-in topics first, then registered ones in registration order.
-4. **Context capabilities are methods.** `MountContextI` gains
-   `Lifetime()` and `MountValue(key)`; `FrameContextI` gains
-   `WindowFocused()`, `CloseWindow(reason)` and
-   `OperationGesture(op, args)` and loses `EguiScope()`. Each documents its
-   absent result (nil scope, nil value, focused, not asked, a refusal). The
-   optional interfaces `LifetimeI`, `MountValuesI`, `WindowFocusI`,
-   `WindowCloseI`, `OperationsGestureI` and the helpers `LifetimeOf`,
-   `MountValueOf` go. A wrapper embeds the interface it wraps, and so
-   forwards methods added later; a fake embeds `*app.StaticMountContext` or
-   `*app.StaticFrameContext`, which are the base implementations.
-   `app.ContextOf` stays a function over `Lifetime()`: its result is
-   derived, and a method would make every implementer re-derive it. The
-   column-width store reaches an app as a mount value under a key
-   `colwidth` owns, since `colwidth` imports `app`. Type assertion remains
-   for what an app optionally implements — `PausableAppI`, `OperationsAppI`,
-   `OperationsAsyncI`, `WorkingsetComposerI` — and for the host-side bus
-   capabilities.
-   An operation handler's call carries its context too
-   (`app.OperationCall.Context()`): a query or external read runs under the
-   request's own context; a command an agent queued runs under the window's
-   lifetime with the request's values — its call identity — since the
-   request was answered before the command ran; a gesture runs under the
-   window's lifetime.
-5. **Dead members go.** `FrameContextI.EguiScope`,
-   `Manifest.BackgroundTickHz` (with its `keelson('apps')` column and the
-   carousel's list column) and `SurfaceHints.ScreenshotStage` /
-   `ScreenshotFlags` with `ScreenshotFlagsE` are removed; the `runtime/app`
-   documentation states the contract as it holds, without milestones.
-6. **Subjects follow one grammar, validated at registration.** The first
-   token of every capability pattern a manifest declares is one of:
-   `runtime` — services this module defines, as `runtime.<service>.…`;
-   `app` — subjects an app owns, as `app.<alias>.…` (the operation
-   subjects `app.<alias>.<instance>.op.<name>` are one family of it);
-   `ext` — reserved for services another module defines, as
-   `ext.<module-token>.<service>.…`. `_INBOX` stays the transport's. A
-   pattern whose first token is a wildcard or another word is refused.
-   Every runtime service moves under `runtime.`, and each service package
-   exports one helper per capability taking the reason text
-   (`fsbroker.DialogReadCap(reason)`), the shape `windowopen.OpenCap` set.
-   A wildcard constant covers exactly the family it names: `*` over the
-   one-token verbs below its prefix, so a grant of it never reaches a
-   deeper, more privileged family (`runtime.llm.*` does not reach
-   `runtime.llm.ration.set`); `>` only where everything below is granted
-   alike.
-7. **Scenes never touch live app state.** A host a scene launched — the
-   `sceneLaunched` predicate: headless and under a `scene-` component mark
-   — always selects the in-memory persist backend. Apps carry no scene
-   guard of their own.
-8. **A conformance kit any module runs.** The headless frame harness moves
-   to `thestack/imzero2/egui2/egui2test`; `keelson/runtime/apptest` holds
-   `MountContext`, `ManifestOK`, `HelpCorpus`, `HelpNamesCatalog`,
-   `CatalogNotWithdrawn`, `FrameHeadless` and `FrameAll`, the last mounting
-   every windowed app and running two frames under the discard harness,
-   strict about duplicate ids and unbalanced pops. The harness binds the
-   frame to the test's goroutine, and a scene's host runs with the
-   render-goroutine check on. Codelint's app and context rules cover the
-   module the gate runs in (`--app-prefix`, `--ctx-prefix`,
-   `--ctx-baseline`).
-9. **A bus client is free functions plus capability helpers.** A service
-   package exports its subjects, one `…Cap(reason)` per capability, and
-   functions taking `ctx` and `app.BusI` first. A client type is kept only
-   where it implements a runtime interface (`persist.Client` is an
-   `app.StorageI`) or holds per-instance state (`task.ForApp`).
+We make the host contract explicit, fail-fast, and shareable across modules through nine subsidiary decisions.
+
+### SD1 — Explicit, validated app alias ✓
+
+`Manifest.Alias` is optional. When empty, the alias is derived from the ID using `AppIdT.DerivedAlias` (the final `/` segment with bytes outside `[A-Za-z0-9_-]` replaced by `_`), so existing apps keep their aliases byte for byte and stored state stays intact.
+
+When set, `Alias` must be a single subject token of `[A-Za-z0-9_-]`. Hosts resolve an app's alias via `Manifest.SubjectAlias()` or `app.AliasOf(id)` (falling back to `DerivedAlias` for unregistered IDs). Registration rejects a duplicate alias and names both conflicting app IDs. External modules can prefix aliases (for example `acme_play`) to prevent collisions, and an app whose directory is renamed sets `Alias` to its former alias so user state survives the rename.
+
+### SD2 — Registration fails loudly ✓
+
+Any failure during package-initialisation registration is recorded in [`public/keelson/runtime/registration`](../../public/keelson/runtime/registration/registration.go). Every host (`hostboot.Boot` and the browser tab host) refuses to start while any failure is recorded and lists every failure together.
+
+This collector covers the app registry (invalid manifest, duplicate ID or alias, operations catalog failing validation, or operations declared on a singleton registration), launch-kind probes, HTTP egress destinations, host services, and notebook renderers. Registration never panics and never replaces an earlier entry. If a manifest declares operations whose constructed instance does not implement `OperationsAppI`, `Registry.Open` refuses to open it, since that is the first point where the instance exists.
+
+### SD3 — Topics stay a closed vocabulary, extended by registration ✓
+
+External modules add topics during package initialisation via `app.RegisterTopic`. A duplicate topic, a malformed token, or a topic exceeding the launcher's filter width is recorded as a registration failure. `app.Topics()` returns the vocabulary in display order: built-in topics first, followed by registered topics in registration order.
+
+### SD4 — Context capabilities are methods ✓
+
+`MountContextI` gains `Lifetime()` and `MountValue(key)`. `FrameContextI` gains `WindowFocused()`, `CloseWindow(reason)`, and `OperationGesture(op, args)`, and drops `EguiScope()`. Every method documents its absent result (nil scope, nil value, focused, not asked, or refusal).
+
+The optional interfaces (`LifetimeI`, `MountValuesI`, `WindowFocusI`, `WindowCloseI`, `OperationsGestureI`) and helpers (`LifetimeOf`, `MountValueOf`) are removed. A wrapper context embeds `MountContextI` or `FrameContextI` so it forwards methods added later, such as `RenderStage` and `StageResult` from [ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md). Test fakes embed `*app.StaticMountContext` or `*app.StaticFrameContext`.
+
+`app.ContextOf` remains a free function over `Lifetime()` because its result is derived; making it a method would force every implementer to re-derive it. The column-width store reaches an app through `MountValue` under a key owned by `colwidth`, because `colwidth` imports `app`. Type assertions remain only for optional interfaces an app implements (`PausableAppI`, `OperationsAppI`, `OperationsAsyncI`, `WorkingsetComposerI`, and `MenuBarAppI` from [ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md)) and for host-side bus capabilities.
+
+`app.OperationCall.Context()` propagates the appropriate execution context to operation handlers:
+- A query or external read runs under the request's own context.
+- A command queued by an agent runs under the window's lifetime with the request's values (its call identity), because the request already completed before the command ran.
+- A user gesture runs under the window's lifetime.
+
+### SD5 — Dead members removed ✓
+
+`FrameContextI.EguiScope`, `Manifest.BackgroundTickHz` (along with its `keelson('apps')` column and carousel list column), and `SurfaceHints.ScreenshotStage`, `ScreenshotFlags`, and `ScreenshotFlagsE` are removed. Documentation in [`public/keelson/runtime/app`](../../public/keelson/runtime/app/app.go) states the active contract directly without milestone history.
+
+### SD6 — Unified subject grammar, validated at registration ✓
+
+Every capability pattern declared in a manifest begins with one of three roots:
+- `runtime`: services defined by this module (`runtime.<service>.…`), keeping each service's existing sub-name (for example `llm.complete` becomes `runtime.llm.complete`) so migrating modules rename mechanically.
+- `app`: subjects owned by an app (`app.<alias>.…`, including operation subjects `app.<alias>.<instance>.op.<name>`).
+- `ext`: reserved for services defined by external modules (`ext.<module-token>.<service>.…`).
+
+`_INBOX` belongs to the transport and is rejected in manifests. `ValidateCapPattern` requires at least three tokens, forbids wildcards (`*` or `>`) in the first or second token, and rejects empty tokens, misplaced `>`, or bytes outside `[A-Za-z0-9_-]`.
+
+[ADR-0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md) tightened manifest validation further in `Manifest.Validate` and `persist.CapsFor`:
+- `Manifest.Validate` rejects patterns that reach operation subjects (`CapReachesOperationSubjects`), restricts `app.` patterns to the app's own alias, restricts `runtime.audit.` patterns to the app's own audit subject, and forbids wildcards or malformed tokens in `PersistedKeys`.
+- `persist.CapsFor` injects per-key capabilities (`runtime.persist.<alias>.<key>.*`, plus `runtime.persist.<alias>.*.*` when prefix keys are declared) instead of `runtime.persist.<alias>.>`.
+
+Every runtime service package moves under `runtime.` and exports one `…Cap(reason)` helper per capability taking the app's reason text (for example `fsbroker.DialogReadCap(reason)`), following the pattern set by `windowopen.OpenCap`. A wildcard constant covers only the family it names: `*` matches single-token verbs below its prefix (so `runtime.llm.*` never reaches `runtime.llm.ration.set`), and `>` appears only where everything beneath the prefix shares the same privilege.
+
+### SD7 — Scenes never touch live app state ✓
+
+A host launched by a scene (matching the `sceneLaunched` predicate: headless with a `scene-` component mark) always selects the in-memory persist backend. Apps need no scene guard of their own.
+
+### SD8 — Shared conformance kit ✓
+
+The headless frame harness moves to [`public/thestack/imzero2/egui2/egui2test`](../../public/thestack/imzero2/egui2/egui2test/egui2test.go). The app conformance kit lives in [`public/keelson/runtime/apptest`](../../public/keelson/runtime/apptest/apptest.go) and exports `MountContext`, `FrameContext`, `ManifestOK`, `HelpCorpus`, `HelpNamesCatalog`, `CatalogNotWithdrawn`, `FrameHeadless`, and `FrameAll`.
+
+`FrameAll` mounts every windowed app and runs two frames under the discard harness, failing on duplicate widget IDs or unbalanced pops. The harness binds frames to the test goroutine, and scene hosts run with the render-goroutine check enabled. Codelint's app and context rules cover whichever module invokes the gate via `--app-prefix`, `--ctx-prefix`, and `--ctx-baseline`.
+
+### SD9 — Bus clients as free functions plus capability helpers
+
+A request/reply service package exports its subject constants, one `…Cap(reason)` helper per capability, and free functions taking `ctx` and `app.BusI` first. Keep a client struct only when it implements a runtime interface (`persist.Client` implements `app.StorageI`) or holds per-instance state (`task.ForApp`).
 
 ### Deferred
 
-- Gate steps for capslock with an app prefix, for designlint and for the
-  widget conformance test with a root, and mechanising W18 and W19 of the
-  widget contract. Trigger: the first module that asks its gate for them.
-- CS020's generated-store check matches on the file name, so a hand-written
-  wrapper that hides `Begin` or `Flush` behind ctx-less methods is not
-  caught; recognising one needs the wrapper's call graph.
-- The log and trail viewer sources keep replacing on a second `Register`:
-  they are a slot a host fills at each boot, not an init-time registry,
-  and a process may boot more than once (tests do).
-- Breaking the crash loop of ADR-0386 (a workingset saved at a panic
-  reopens the window that panicked) is not addressed here.
+- **SD9 adoption across existing request/reply services.** Eight existing service packages (`headstore`, `watchbill`, `appstate`, `keelsonquery`, `llm`, `httpegress`, `agent`, `agentrun`) keep their `Client` structs until tiered `Stable`. Newer and refactored services follow SD9's free-function and `…Cap(reason)` pattern.
+- **Additional gate flags and widget rules.** Gate steps for capslock with an app prefix, designlint, widget conformance with a root, and automated checks for W18 and W19 of the widget contract. Trigger: the first downstream module that requests them from its gate.
+- **Wrapper detection in `CS020`.** `CS020`'s generated-store check matches by filename, so a hand-written wrapper hiding `Begin` or `Flush` behind context-free methods goes undetected; recognising it requires call-graph analysis.
+- **Boot-time host slots for log and trail viewer sources.** Log and trail viewer sources keep `atomic.Pointer.Store` replacement on repeated `Register` calls: they are boot-time slots filled each time a host boots (including repeated boots inside tests), not package-initialisation registries.
+- **Panic crash-loop recovery.** Breaking the crash loop described in [ADR-0386](./0386-panic-boundaries-at-runtime-owned-entry-points-and-what-the-in-process-bus-promises-a-requester.md), where a workingset saved during a panic reopens the window that panicked, is out of scope here.
+
+## Surfaces — Tier 1
+
+| Surface | Change | Moves with it |
+| --- | --- | --- |
+| Exported Go API: `public/keelson/runtime/app` | `Manifest.Alias`, `SubjectAlias`, `AliasOf`, `RegisterTopic`, `Topics`, `ValidateCapPattern`, `MountContextI`/`FrameContextI` capability methods, `OperationCall.Context()`, dead fields removed | `hostboot`, `tabhost`, all app manifests and test fakes, [doc/migration/2026-11-app-contract.md](../migration/2026-11-app-contract.md) |
+| Exported Go API: `public/keelson/runtime/registration` | added init-time failure collector checked before host startup | `app`, launch-kind probes, `httpegress`, `hostboot`, `notebookview`, `tabhost` |
+| Bus subject namespace (`runtime.*`, `app.*`, `ext.*`) | unified three-root grammar, `…Cap(reason)` helpers per service, per-key `persist.CapsFor` (tightened by ADR-0438) | runtime services, app manifests, audit queries |
+| Testing API: `public/keelson/runtime/apptest`, `public/thestack/imzero2/egui2/egui2test` | shared headless frame harness and app conformance suite (`MountContext`, `FrameContext`, `FrameAll`, help and catalog checks) | in-tree and downstream app conformance tests |
+| Scene host launch: `public/thestack/imzero2/scene` | `sceneLaunched` forces in-memory persist backend | scene runner and scene tests |
 
 ## Alternatives
 
-- **A required `Manifest.Alias`.** Killed: every manifest in every module
-  would change in the same commit for a value the derivation already gives
-  correctly in almost every case, and a typo in the new field would orphan
-  state exactly as a directory rename does.
-- **Namespacing launch kinds at registration.** Killed: a kind name is
-  written into every stored workingset record and launch config as the
-  facts vocabulary kind the bytes claim, so renaming orphans them. Two
-  apps declaring one kind is a feature ([ADR-0361](./0361-the-playground-is-a-launch-kind-the-runtime-owns-and-the-host-resolves.md)).
-  The collision that matters, two codecs for one kind, is refused by the
-  launch-kind probe registry as a registration failure.
-- **Panicking from `init` on a bad registration.** Killed: a panic in
-  `init` names one failure and takes down every binary linking the
-  package, a test binary included; collecting lets a host list them all and
-  lets a test registry inspect them.
-- **`MountContextBase` / `FrameContextBase` beside the static contexts.**
-  Killed: the static contexts are the only implementations and already
-  embeddable; a second pair of types would differ from them in name only.
-- **A `ClientCaps()` per package returning every capability.** Killed: an
-  app needs a subset, and the reason text is the app's, not the service's.
-- **A client type per service.** Killed for request/reply services: a type
-  wrapping a bus adds a constructor and a nil check and nothing else, and
-  the capability belongs to the manifest, not to the client.
-- **A disposable namespace for scenes on the live store.** Killed: it
-  still writes to the person's server, and needs cleanup a crashed scene
-  never runs.
+- **Required `Manifest.Alias`.** Rejected: every manifest in every module would need an immediate edit for a value `DerivedAlias` already computes cleanly in nearly all cases, and a typo in the new field would orphan user state just like a directory rename.
+- **Namespacing launch kinds at registration.** Rejected: a kind name is written into stored workingset records and launch configs as the facts vocabulary kind claimed by those bytes, so renaming orphans existing records. Two apps declaring one kind is intentional ([ADR-0361](./0361-the-playground-is-a-launch-kind-the-runtime-owns-and-the-host-resolves.md)). The harmful collision (two codecs for one kind) is rejected by the launch-kind probe registry as a registration failure.
+- **Panicking in `init` on a bad registration.** Rejected: an `init` panic reports only the first failure and aborts every binary linking the package, including test binaries. Collecting failures lets a host print all of them at once and lets tests inspect a registry directly.
+- **Separate `MountContextBase` and `FrameContextBase` types beside the static contexts.** Rejected: `StaticMountContext` and `StaticFrameContext` are the only concrete implementations and are already embeddable, so a second pair would differ in name only.
+- **One `ClientCaps()` per service returning every capability.** Rejected: most apps need a subset of a service's capabilities, and each app supplies its own reason text.
+- **One client struct per request/reply service.** Rejected for stateless request/reply services: a struct wrapping only a bus adds a constructor and a nil check without holding state, and capability declarations belong in the manifest.
+- **A disposable namespace for scenes on the live persist store.** Rejected: it still writes to the operator's server and requires cleanup that a crashed scene never runs.
 
 ## Consequences
 
 ### Positive
 
-- A module outside this one finds a collision, a bad manifest or a bad
-  catalog at its first start, listed in full.
-- A wrapper or fake context inherits capabilities added later.
-- A capability pattern says by its first token whose service it reaches.
+- External modules discover alias collisions, invalid manifests, and invalid catalogs on first start, reported in a single complete list.
+- Wrapper and fake contexts automatically inherit methods added later to `MountContextI` and `FrameContextI`.
+- The first token of any capability pattern immediately identifies whether it targets a runtime service, an app, or an external module.
 
 ### Negative
 
-- Every consumer of a renamed subject, a removed interface or a removed
-  manifest field changes in step; stored audit rows keep the old subject
-  names, so a query over history spans both.
-- A registration mistake that used to cost one app now stops the host.
+- Consumers of renamed subjects, removed context interfaces, or removed manifest fields must migrate in step. Historical audit rows keep the old subject names, so queries spanning the migration match both names.
+- A registration mistake stops the host at startup instead of silently omitting a single app.
 
 ### Neutral
 
-- An alias change still orphans stored state; the field makes a directory
-  rename survivable, it does not make an alias change one.
+- Changing an app's effective alias still orphans stored state. `Manifest.Alias` lets a directory rename preserve the old alias; it does not migrate state across alias changes.
 
 ## Migration — Tier 1
 
-- **Breaks.** `AppIdT.SubjectAlias` → `DerivedAlias` (hosts use
-  `Manifest.SubjectAlias` / `app.AliasOf`); `persist.NewClient(bus, id)` →
-  `persist.NewClient(bus, alias)`; the optional context interfaces and
-  `LifetimeOf` / `MountValueOf` → context methods;
-  `NewStaticFrameContext(mc, scope)` → `NewStaticFrameContext(mc)`; the
-  removed manifest fields; `app.AllTopics` → `app.Topics()`; the renamed
-  subjects.
-- **Path.** [doc/migration/2026-11-app-contract.md](../migration/2026-11-app-contract.md)
-  carries the old → new table and an app author's checklist.
-- **Regeneration.** The package-props table and `doc/SURFACE.md` for the
-  new packages; nothing crosses the FFI boundary.
-- **Old shape.** Removed outright; no compatibility names are kept.
+- **Breaks.** `AppIdT.SubjectAlias` becomes `DerivedAlias` (hosts call `Manifest.SubjectAlias` or `app.AliasOf`); `persist.NewClient(bus, id)` becomes `persist.NewClient(bus, alias)`; optional context interfaces and `LifetimeOf`/`MountValueOf` become methods on `MountContextI` and `FrameContextI`; `NewStaticFrameContext(mc, scope)` becomes `NewStaticFrameContext(mc)`; removed manifest and surface-hint fields; `app.AllTopics` becomes `app.Topics()`; renamed runtime subjects.
+- **Path.** [doc/migration/2026-11-app-contract.md](../migration/2026-11-app-contract.md) lists the old-to-new mappings and an app author's migration checklist.
+- **Regeneration.** Update the package-properties table and [`doc/SURFACE.md`](../SURFACE.md) for the new packages. Nothing crosses the FFI boundary.
+- **Old API.** Removed outright without compatibility shims.
 
 ## Verification plan — Tier 1
 
-- **Lane.** Default `go test`: the registry tests, the manifest tests
-  (alias, subject grammar), `apptest.FrameAll` over this tree's registry,
-  and the carousel test that the registration record is empty.
-- **What would fail.** A second app with an existing alias, a capability
-  outside the grammar, a withdrawn catalog, or an app whose two headless
-  frames push an id twice fails its test; a host started with a recorded
-  failure exits with the list.
-- **Gap.** A collision between modules that never link into one binary is
-  not detectable, and need not be: aliases are per process.
-
-## Choices for review
-
-- `Alias` is optional with the derivation as default (not required).
-- Launch kinds are left un-namespaced (see Alternatives).
-- The static contexts are the embeddable bases; no new type names.
-- `ContextOf` stays a function.
-- A queued command's context takes cancellation from the window and values
-  from the request, rather than the request's own (already ended) context.
-- `ext` as the reserved root for other modules' services.
-- Every runtime service keeps its old name under `runtime.` (`llm.complete`
-  → `runtime.llm.complete`) rather than being renamed further: one rule a
-  migrating module applies mechanically.
-- Topics extended by registration rather than kept closed by policy.
-- A registration failure stops the host rather than the app.
+- **Lane.** Default `go test`: registry tests, manifest validation tests (alias and subject grammar), `apptest.FrameAll` across this repository's registry, and the carousel test confirming `registration` records zero failures.
+- **What would fail.** A duplicate alias, a capability pattern outside the grammar, a withdrawn catalog, or an app whose two headless frames push a duplicate widget ID fails its test; a host started with a recorded registration failure exits printing the full list.
+- **Gap.** Alias collisions between modules that never link into the same binary are not detectable and need not be, because aliases are scoped per process.
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Accepted 2026-12-26. SD1 through SD8 are implemented and verified. SD9 is partially adopted, with eight existing request/reply services keeping `Client` structs until tiered `Stable`. Manifest validation under SD6 was tightened further by [ADR-0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md).
+
+Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place, Tier 2 dated `## Updates` entry, Tier 3 new superseding ADR).
 
 ## References
 
-- [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — the app runtime and capability subjects.
-- [ADR-0158](./0158-app-classification-topics-keywords-kind.md) — topics.
-- [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the operations catalog.
-- [ADR-0322](./0322-app-instances-drain-a-lifetime-scope-between-unmount-and-unload.md) — the lifetime scope; its `BackgroundTickHz` keep is undone here.
-- [ADR-0386](./0386-panic-boundaries-at-runtime-owned-entry-points-and-what-the-in-process-bus-promises-a-requester.md), [ADR-0394](./0394-library-packages-do-not-import-the-app-platform.md), [ADR-0395](./0395-io-takes-a-context.md).
+- [ADR-0026](./0026-app-runtime-and-capability-subjects.md): the app runtime and capability subjects.
+- [ADR-0158](./0158-app-classification-topics-keywords-kind.md): topics.
+- [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md): the operations catalog.
+- [ADR-0322](./0322-app-instances-drain-a-lifetime-scope-between-unmount-and-unload.md): the lifetime scope (its retention of `BackgroundTickHz` is reversed in SD5).
+- [ADR-0386](./0386-panic-boundaries-at-runtime-owned-entry-points-and-what-the-in-process-bus-promises-a-requester.md): panic boundaries at runtime-owned entry points.
+- [ADR-0394](./0394-library-packages-do-not-import-the-app-platform.md): library packages do not import the app platform.
+- [ADR-0395](./0395-io-takes-a-context.md): I/O takes a context.
+- [ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md): `MenuBarAppI` window menu bar contract.
+- [ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md): `RenderStage` and `StageResult` on `FrameContextI`.
+- [ADR-0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md): tightened manifest capability validation and per-key `persist.CapsFor`.

@@ -16,6 +16,7 @@ package play
 // on against the server, and written back as cells.
 
 import (
+	"bytes"
 	"strconv"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -80,22 +81,26 @@ func notebookOfBuffer(sql string, sink string) (out BufferNotebook, err error) {
 
 // bufferOfNotebook reads a loaded file as a notebook's records. isNotebook
 // is false for a file that holds no record cell: SQL, to be loaded as it is.
+// A file carrying YAML frontmatter (`---`) that fails to parse (for example a
+// newer notebook version or broken frontmatter) reports the read error instead
+// of being silently loaded as raw SQL.
 func bufferOfNotebook(body []byte) (sql string, isNotebook bool, err error) {
 	nb, rErr := mdnotebook.Read(body)
 	if rErr != nil {
+		if hasFrontmatterFence(body) {
+			return "", true, rErr
+		}
 		return "", false, nil
 	}
-	for i := range nb.Cells {
-		if nb.Cells[i].Kind == mdnotebook.CellKindRecord {
-			isNotebook = true
-			break
-		}
-	}
-	if !isNotebook {
+	if !nb.HoldsRecord() {
 		return "", false, nil
 	}
 	sql, err = mdnotebook.Buffer(nb)
 	return sql, true, err
+}
+
+func hasFrontmatterFence(body []byte) bool {
+	return bytes.HasPrefix(body, []byte("---\n")) || bytes.HasPrefix(body, []byte("---\r\n"))
 }
 
 // personCopyNotebook is the Query menu's "Copy as notebook".
@@ -103,7 +108,7 @@ func (inst *PlayApp) personCopyNotebook() {
 	out, err := notebookOfBuffer(inst.sql, "")
 	if err != nil {
 		inst.reportProblem(problemSourceCopy, problems.Problem{Code: "notebook_failed", Cause: err,
-			Message: "Nothing was copied: the buffer does not make a notebook's records."})
+			Message: "Nothing was copied: the buffer does not make a notebook's queries."})
 		return
 	}
 	inst.copyToClipboard("notebook", out.Markdown)

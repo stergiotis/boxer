@@ -6,55 +6,64 @@ reviewed-by: "p@stergiotis"
 reviewed-date: 2026-11-11
 ---
 
-# How boxer's bets meet the ISO 25010 product-quality model
+# ISO 25010 quality assessment of boxer
 
-A reading of the boxer repository's premises, paradigms, methods, and standing commitments against the nine product-quality characteristics of ISO/IEC 25010 — grading each pairing as facilitating, neutral, or counteracting, with the evidence drawn from the repository's own documents, ADR corpus, gates, and trials.
+This document grades boxer's engineering practices against the nine product-quality characteristics of ISO/IEC 25010:2023. Each cell is marked facilitating (`+`), neutral (`○`), or counteracting (`−`), using evidence verified at commit `75ebf6881`.
 
 ## Properties
 
-| field | value |
+| Field | Value |
 | --- | --- |
-| repo | github.com/stergiotis/boxer @ main (7d0870b8) |
-| assessed | 2026-08-24 |
-| corrected | 2026-09-14 — fn4's read-side figures did not survive checking against the trials they cited, so Performance efficiency × P3 moved from counteracting to neutral (Σ +42 → +43); fn1's trial tier and §b's data-tier sweep were corrected for a tier that was descoped. Every other figure was re-verified at 7d0870b8 and stands. 2026-11-20 — three statements corrected against `a04226707`: tag signing, the non-loopback bind, and the share of packages without tests (see Assessments). |
-| standard | ISO/IEC 25010:2023 product quality model |
-| sources | [README](../../README.md), [why-boxer](./why-boxer.md), [ARCHITECTURE](../ARCHITECTURE.md), [CODINGSTANDARDS](../../CODINGSTANDARDS.md), [ENGINEERING_PRACTICES](../ENGINEERING_PRACTICES.md), 199 ADRs, [doc/trials](../trials/README.md), `scripts/ci`, code survey |
-| companion | [iso25010-temperament.md](./iso25010-temperament.md) — the timeless reading: dispositions and tendencies, no figures; this page holds the dated evidence |
+| Repository | `github.com/stergiotis/boxer` @ `main` (`75ebf6881`) |
+| Assessed | 2026-12-26 (full re-assessment; initial assessment 2026-08-24 at `7d0870b8`) |
+| Standard | ISO/IEC 25010:2023 product quality model |
+| Sources | [README.md](../../README.md), [why-boxer.md](./why-boxer.md), [ARCHITECTURE.md](../ARCHITECTURE.md), [agentic-layer.md](./agentic-layer.md), [CODINGSTANDARDS.md](../../CODINGSTANDARDS.md), [ENGINEERING_PRACTICES.md](../ENGINEERING_PRACTICES.md), [VERSIONING.md](../../VERSIONING.md), [SECURITY.md](../../SECURITY.md), [doc/SURFACE.md](../SURFACE.md), 430 ADRs, 10 documented [doc/trials/README.md](../trials/README.md) protocols, `verification/formal/`, `.github/workflows/`, `scripts/ci/`, codebase audit |
+| Companion | [iso25010-temperament.md](./iso25010-temperament.md) (figure-free summary of design tendencies; this page holds the dated evidence) |
+
+## At a glance
+
+- **Score (`Σ +43`, unchanged from September 2026):** Strongest in Maintainability (`+8`), Flexibility (`+8`), Security (`+6`), and Performance efficiency (`+6`). Weakest in Compatibility (`+1`) and Interaction capability (`+2`), where boxer trades ecosystem familiarity for full-stack ownership.
+- **Scale at `75ebf6881`:** 1.91M Go lines (34.3% of non-test Go generated), 58.7k non-vendor Rust lines, 430 ADRs (396 accepted, 5 proposed), 16,715 Go tests, 299 headless UI scenes, 10 documented trials, and 3 formal models. Untested Go packages fell from 18.3% (November 2026) to 14.8%.
+- **Biggest gains since August 2026:** Live fault tolerance (panic boundaries, `fairlead` SQL gating, `loopback.Gate`, named-column schema checks), browser-tab WebAssembly apps, a governed agent layer with tamper-evident audit chains, and accepted ADR backlog cleanup (31 proposed ADRs reviewed and accepted).
+- **Main open risks:** Unprotected `main` branch with zero push/PR CI, no release tag since `v0.0.23` (2026-09-13, where `lint`, `test`, and `formal-pushout` failed), 23 unsigned tags, unbuilt remote-carrier auth/TLS (ADR-0082), an unchecked single-server ClickHouse requirement for CAS (ADR-0319), and `VERSIONING.md` stability promises still untagged and in draft.
 
 ## Assessments
 
-One row per reading. A figure here never outlives the row that produced it.
+One row per reading. Historical rows keep their original dates and frozen figures.
 
-| date | tree | what it did |
+| Date | Commit | Summary |
 | --- | --- | --- |
-| 2026-08-24 | `7d0870b8` | Initial assessment: the fourteen-practice × nine-characteristic matrix, the footnotes, and the section-d marginals. |
-| 2026-09-14 | `7d0870b8` (re-read) | Every figure re-checked against the tree at the assessed commit. Three did not survive: fn 4's read-side ratios, fn 1's trial tier, and the data-tier sweep in §b — all three leaning on a tier the trials had descoped. Performance efficiency × P3 moved from counteracting to neutral (Σ +42 → +43). The other ~32 checkable figures stand. |
-| 2026-11-20 | `a04226707` (three statements) | Three statements checked against the tree and corrected in place. **Signed tags:** all 23 tags are lightweight, so none carries a signature, and no script or workflow verifies a tag before building; signing is decided (ADR-0085) but not practised. **Non-loopback bind:** two Go listeners refuse one — the introspection HTTP server and the query-run transform endpoint — and the headless launcher refuses one in its shell script; the pprof listener, `boxer http serve`, the browser-tab server and svgserver bind the address they are given. **Packages without tests:** 144 of the 786 directories holding non-test Go files (18.3%; testdata and vendored trees excluded) have no `_test.go`, and 67 of those have at least 100 lines outside generated files and `package_props.go`; the ~33% figure did not hold. No grade changed: P1 × Security and ENF × Security stay facilitating on the mechanisms that remain, and fn 12's compensations were already graded as detective. |
+| 2026-08-24 | `7d0870b8` | Initial assessment: 14-practice × 9-characteristic matrix, footnotes, and section-d marginals (199 ADRs, 8,808 tests, 131 benchmarks, 7 workflows). |
+| 2026-09-14 | `7d0870b8` (re-read) | Re-checked all figures at `7d0870b8`. Corrected three claims tied to a descoped 100M trial tier (fn 1, fn 4, §b). `Performance efficiency × P3` moved from counteracting to neutral (`Σ +42 → +43`). |
+| 2026-11-20 | `a04226707` (three checks) | Corrected three statements in place. **Signed tags:** all 23 tags were lightweight and unsigned, with no verification gate (ADR-0085 decided, unpractised). **Non-loopback binds:** two Go listeners (introspection HTTP, query-run transform) and the headless launcher refused them; pprof, `http serve`, tab server, and svgserver bound any given address. **Untested packages:** 144 of 786 non-test Go directories (18.3%, excluding testdata/vendor) lacked `_test.go`, and 67 had ≥100 non-generated, non-`package_props.go` lines. Grades unchanged. |
+| 2026-12-26 | `75ebf6881` (full re-assessment) | Full re-read after four months of growth (430 ADRs with 396 accepted and 5 proposed, 16,715 Go tests, 299 scenes, 10 documented trials, 22 codelint rules, 20 `lint.sh` steps, browser-tab WASM, agent layer). Corrected four earlier errors: `packageprops.Review` markers (ADR-0131) are unbuilt; the leftover 100M claim in `Flexibility × P5` was replaced; musl-static (ADR-0206 M4) is unblocked and unverified (appliance images ship 7 glibc files); `staticcheck`/`errcheck` now fail on new issues via ratchet baselines. All 126 grades hold (`Σ +43`), with two new caveats (fn 12 on `Security × P7`; fn 16 on `Flexibility × P3`). Fault tolerance moved ahead of Supply-chain integrity in the top five strengths. [iso25010-temperament.md](./iso25010-temperament.md) passed its aging check unchanged. |
 
-## a — The grading matrix
+## a. The grading matrix
 
-Rows are the nine top-level characteristics of ISO/IEC 25010:2023 (the revision boxer's own trials protocol classifies findings against). Columns are the fourteen practices, premises, and bets that carry the project. Grades judge the *directional influence of the practice on the product quality characteristic*. A superscript marks a cell whose load-bearing caveat is in the footnotes; the recorded rationale for every graded cell is listed under [The rationales](#the-rationales).
+Rows are the nine characteristics of ISO/IEC 25010:2023. Columns are boxer's fourteen practices and technical commitments. Each grade reflects how a practice affects that quality characteristic at `75ebf6881`. Superscripts point to [Caveats](#caveats).
 
 ### The practices
 
-- **P1 · Dependency sovereignty** — Vendor, port, or reimplement every load-bearing dependency; airgapped builds; SBOM + license gate; the `extbin` chokepoint; signed tags (decided in ADR-0085; not practised at `a04226707`, see Assessments).
-- **P2 · Description languages & codegen** — Small problem-oriented languages (leeway plans, fffi2 IDL, nanopass passes); ~28% of the Go tree generated, checked in, drift-gated. Codegen over reflection.
-- **P3 · One data spine** — Everything durable lands facts-shaped in ClickHouse; a new fact kind is a DTO plus vocabulary, never a schema migration; the model is machine-readable at runtime.
-- **P4 · Dogfooding & self-measurement** — The toolkit observes itself; metrics, profiles, review findings, provenance, and ADR implementation-degree land as queryable data.
-- **P5 · Mechanical sympathy** — Structure-of-arrays end to end, cache-conscious layout, pre-allocation discipline, render budgets as design defaults.
-- **P6 · One architect, machine-checked** — Single author, AI-assisted, no external contributions; correctness carried by a verification mesh and recorded intent instead of reviewer headcount.
-- **P7 · Tiered interfaces** — Polished classic UI for simple tasks; deliberately disposable prototypes for medium ones; agentic machine-readable surfaces for complex ones.
-- **SC1/2 · Memory-safe pair, quarantined engine** — Go + Rust first-party tree; C-derived code sandboxed as WASM; ClickHouse deliberately outside the boundary as a separate process.
-- **SC3 · Immediate-mode UI over framed FFI** — egui, explicitly not a web stack; one interpreter body shared verbatim across desktop, remote, and appliance hosts.
-- **ADR · Decision record & design-before-code** — 199 ADRs, Diátaxis docs, QOC analysis, honest-status discipline, decision↔code traceability as data.
-- **ENF · Enforcement-as-code & default-deny** — Bespoke gates (codelint CS001–CS012, designlint, capslock, glyph coverage, wasm parity), mandatory registries (env vars, extbin, entry points), fail-closed contracts (ADR-0082/0142/0145).
-- **TRI · Trials & measured claims** — Reproducible measurement protocols with logbooks and ISO-25010-classified findings; 131 benchmarks; opt-in profiling; TLA+/Quint formal models.
-- **TBD · Trunk-based, CI at release only** — Direct-to-main, no PRs or branch protection; every workflow triggers on tags, schedules, or dispatch — never on push; staticcheck/errcheck warn-only.
-- **RET · Retirement discipline, alpha surface** — No compatibility shims, no lying stubs, wire-incompatible cuts in one commit; alpha maturity, no deprecation policy yet.
+| Code | Practice | State at `75ebf6881` |
+| --- | --- | --- |
+| **P1** | Dependency sovereignty | Vendor, port, or rewrite core dependencies; airgapped builds, CycloneDX license gate, `extbin` (21 programs), `rust-dep-sources` (ADR-0363), cooldown-gated updates, reproducible builds. Signed tags (ADR-0085) stay unpractised. |
+| **P2** | Description languages and codegen | Small domain languages (leeway, FFFI2 IDL, nanopass SQL, `recordstore`) generate 477,032 Go lines (34.3% of non-test Go), committed, drift-checked, and diffed against release contracts (ADR-0388). |
+| **P3** | Shared data model | Durable records use ClickHouse in the leeway facts layout (`boxer.facts`, `persiststate`, `watchbill`, `lading`, agent journal). New record types need no migration; ADR-0387 adds named reads/writes; ADR-0402 allows custom carrier tables. |
+| **P4** | Dogfooding and self-measurement | Boxer collects and displays its own telemetry, query runs, audit trails, window costs, coverage, provenance, and ADR status in its own apps (`imztop`, `imzrt`, `trailviewer`, `appcenter`, `chat` Analytics). |
+| **P5** | Mechanical sympathy | Columnar structure-of-arrays layouts end to end, pre-allocated scratch buffers, batched draw opcodes, and measured frame budgets. |
+| **P6** | Single architect, machine-checked | One maintainer with heavy AI assistance; no third-party PRs and no support channel. Automated checks and ADRs substitute for peer review. |
+| **P7** | Tiered interfaces | Classic UI apps (`apps/`, 31 directories), disposable SQL views (`play`, 74 `sqlapplet` files, `mdnotebook`), and a governed agent layer (`apps/chat`, `appops`, grants, ceilings, write-before-act journal). |
+| **SC1/2** | Memory-safe pair, external engine | Go 1.27.5 (`CGO_ENABLED=0`) and Rust 1.96 (`1.96.1` pinned); H3 sandboxed in WASM (`wazero`); ClickHouse (`>= 26.8`) out-of-process over HTTP (`fairlead`) and `chlocal` pipes; `ffmpeg` and `rclone` over stdio pipes. |
+| **SC3** | Immediate-mode UI over framed FFI | `egui` over FFFI2 with no web DOM stack. One Rust renderer targets desktop, headless mesh, headless CPU rasterizer, gokrazy appliance, SVG export, and WebAssembly browser tabs (ADR-0263, ADR-0278). |
+| **ADR** | Decision records and upfront design | 430 ADRs (396 accepted, 5 proposed, 16 superseded, 8 withdrawn, 5 deferred), Diátaxis docs, QOC tables, 10 `doc/migration/` guides, and `boxer adr` traceability. |
+| **ENF** | Automated gates and default-deny | 20 `scripts/ci/lint.sh` steps, 22 `codelint` rules (`CS001`–`CS022`: 13 Error, 9 Warn), 16 `doclint` rules, `staticcheck`/`errcheck` ratchets, `contracts.sh`, `loopback.Gate` (`CS018`), `fairlead`, and fail-closed runtime defaults. |
+| **TRI** | Trials and measured claims | 10 documented trials (1 `stable`, 9 `draft`; plus `timeseries-loadstudy`), 201 Go benchmarks, 48 fuzzers, 299 headless UI scenes, and 3 formal models (Quint, TLA+, Alloy 6). |
+| **TBD** | Trunk-based, workstation-first gates | Direct commits to unprotected `main`. Opt-in/timer local commit-worktree gates (`gate.sh`, `nightly.sh`, `fuzz_weekly.sh`, `release.sh`, ADR-0390). Ten GitHub workflows trigger on `v*` tags, schedules, or dispatch only; no tag since `v0.0.23` (2026-09-13). |
+| **RET** | Clean removals, alpha stability | Direct removals without shims outside the `Stable` tier (ADR-0194, ADR-0195, ADR-0202, ADR-0215, ADR-0268, ADR-0293). Stability tiers are accepted in ADR-0389, while [VERSIONING.md](../../VERSIONING.md) stays `draft` and no post-adoption release tag exists. |
 
 ### The matrix
 
-`+` facilitating · `○` neutral / balanced · `−` counteracting. A superscript links the footnote carrying that cell's load-bearing caveat; every recorded rationale is listed under *The rationales* below.
+`+` facilitating · `○` neutral / balanced · `−` counteracting. Superscripts refer to [Caveats](#caveats).
 
 | ISO 25010 ↓ · practice → | P1 | P2 | P3 | P4 | P5 | P6 | P7 | SC1/2 | SC3 | ADR | ENF | TRI | TBD | RET | Σ |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | --- |
@@ -63,324 +72,212 @@ Rows are the nine top-level characteristics of ISO/IEC 25010:2023 (the revision 
 | **Compatibility** | −⁵ | ○ | +⁶ | ○ | ○ | ○ | + | + | −⁷ | ○ | ○ | + | ○ | − | 4+ 7○ 3− **+1** |
 | **Interaction capability** | ○ | −⁸ | −⁸ | + | ○ | − | + | ○ | +⁹ | + | + | + | ○ | − | 6+ 4○ 4− **+2** |
 | **Reliability** | + | ○¹⁰ | + | + | ○ | −¹¹ | ○ | + | ○ | ○ | + | + | − | ○ | 6+ 6○ 2− **+4** |
-| **Security** | + | ○ | + | + | ○ | ○ | ○ | + | + | + | + | ○ | −¹² | ○ | 7+ 6○ 1− **+6** |
-| **Maintainability** | +¹³ | + | + | + | −¹⁴ | + | ○ | ○ | ○ | + | + | + | ○ | + | 9+ 4○ 1− **+8** |
-| **Flexibility** | + | + | + | ○ | + | ○ | ○ | + | + | ○ | + | + | ○ | ○ | 8+ 6○ 0− **+8** |
+| **Security** | + | ○ | + | + | ○ | ○ | ○¹² | + | + | + | + | ○ | −¹³ | ○ | 7+ 6○ 1− **+6** |
+| **Maintainability** | +¹⁴ | + | + | + | −¹⁵ | + | ○ | ○ | ○ | + | + | + | ○ | + | 9+ 4○ 1− **+8** |
+| **Flexibility** | + | + | +¹⁶ | ○ | + | ○ | ○ | + | + | ○ | + | + | ○ | ○ | 8+ 6○ 0− **+8** |
 | **Safety** | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | + | + | + | ○ | ○ | 3+ 11○ 0− **+3** |
 | **Σ practice (net)** | +3 | +3 | +5 | +6 | +1 | −1 | +3 | +5 | +3 | +5 | +7 | +8 | −3 | −2 | **Σ +43** |
 
-Safety row: boxer is a data-engineering toolkit, not a safety-related system, so ISO 25010's Safety characteristic applies only by analogy; cells are graded only where a practice concretely implements a fail-safe, hazard-warning, or risk-identification behaviour, and left neutral elsewhere.
+*Safety note:* Boxer is not safety-critical software, so Safety applies by analogy. Cells are graded only where a practice adds concrete fail-safe defaults, hazard warnings, or risk analysis.
 
 ### The rationales
 
-One line per graded cell that carries a reason; a cell with no line was graded without a recorded rationale. This content was hover text in the page this document replaces.
+Unlisted neutral cells have no direct effect on that characteristic.
 
 #### Functional suitability
 
-*completeness · correctness · appropriateness*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| P2 | + | One source of truth per surface: a generator defect is loud and central; golden files and drift gates pin emitted behaviour. |
-| P3 | +¹ | One model keeps memory, wire, and storage semantically identical; the trial loop caught silent read defects and produced ADR-0171. |
-| P4 | + | The pipeline is exercised end to end on the project's own workload before any external one touches it. |
-| P6 | ○ | The verification mesh carries correctness while single-author throughput bounds completeness — roughly a wash. |
-| P7 | + | Appropriateness by design: interface investment matched to task complexity. |
-| ADR | + | QOC and design-before-code weigh alternatives before code exists; appropriateness is argued, not assumed. |
-| ENF | + | Golden corpora (Go↔SQL bit-identical), the stateful-widget gate, and the default-deny result-frame contract catch wrong behaviour at build/test time. |
-| TRI | + | Fourteen queries reproduce a cross-engine oracle; findings are classified by functional correctness and completeness. |
-| TBD | −² | Lint and test gates are not a merge barrier: they run on tags, schedules, and dispatch only. |
-| RET | −³ | Capabilities are removed outright (parquet, puffin) rather than shimmed; completeness yields to honesty. |
+| P2 | + | One schema generates every target; goldens, drift gates, `CS022`, and `contracts.sh` (ADR-0388) catch mismatches centrally. |
+| P3 | +¹ | Memory, wire, and storage share one schema; trial runs caught silent read bugs and led to one SQL read layer (ADR-0171). |
+| P4 | + | Boxer runs on its own metrics and trails first, exposing pipeline defects early. |
+| P6 | ○ | Automated verification protects correctness while single-author bandwidth limits feature scope. |
+| P7 | + | UI effort matches task complexity across classic apps, SQL applets, sealed notebooks (ADR-0371), and agent operations (ADR-0269). |
+| ADR | + | Upfront design and QOC tables evaluate options in writing before code exists. |
+| ENF | + | Bit-identical Go/SQL goldens, `widgets/conformance`, `apptest`, stateful-widget checks (ADR-0013), and strict framing (ADR-0142). |
+| TRI | + | Cross-engine query oracles and trials verify real output; [image-upload-cost](../trials/image-upload-cost/README.md) caught a CPU-rasterizer redraw bug. |
+| TBD | −² | Zero hosted push/PR checks, opt-in local gate, and failing `lint`, `test`, and `formal-pushout` runs on the last tag `v0.0.23` (2026-09-13). |
+| RET | −³ | Features are deleted outright (`parquet`, `puffin_egui`, `egui-snarl`, retired CLI commands), trading breadth for a cleaner API. |
 
 #### Performance efficiency
 
-*time · resources · capacity*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| P2 | + | Codegen over reflection: no runtime reflection cost; per-call-site buffer memoization is generated in (ADR-0049). |
-| P3 | ○⁴ | A balanced cell, and the balance is measured: at 10M reads are at parity with native JSON held to the same declared schema (0.72–1.09×) at 0.958× its storage, and 1.03–1.38× against an indexed reference; the cost is on write — ~2× on insert in the fs store, and loosely so. |
-| P4 | + | Opt-in continuous profiling; the slow-frame signal gates on what the app can actually control. |
-| P5 | + | SoA end to end, cache-conscious layout, pre-allocation discipline, render budgets as design defaults — efficiency as a default property. |
-| SC1/2 | + | A columnar C++ engine does the heavy queries; native Go/Rust hosts; warm chlocal workers at 7.8 ms p50 vs 41.3 ms cold. |
-| SC3 | + | Immediate mode with measured frame costs (1.22 ms/frame software raster; reactive cadence cut idle CPU from 96.8% to 0.1% of a core). |
-| TRI | + | Performance is a measured claim: trials with acceptance gates, 131 benchmarks, a DFA cache bounded by actual size (ADR-0084). |
+| P2 | + | Codegen removes runtime reflection overhead and adds per-call-site buffer reuse (ADR-0049). |
+| P3 | ○⁴ | Measured balance: 10M read parity against schema-matched native JSON and deployment views, offset by an unpinned ~2× `lading` write cost (fn 4). |
+| P4 | + | Opt-in continuous profiling, slow-frame alerts, and per-window cost notices (ADR-0351). |
+| P5 | + | Columnar layouts, buffer reuse, batched draw opcodes, and frame budgets keep resource use low by default. |
+| SC1/2 | + | ClickHouse runs heavy queries; Go/Rust run natively; warm `chlocal` workers cut start time (7.8 ms p50 vs 41.3 ms cold, ADR-0028). |
+| SC3 | + | Measured budgets across GPU, CPU rasterizer, and WebGL 2 mesh streaming; reactive cadence cut idle CPU from 96.8% to 0.1%; tab WASM pays 3.6–4.4× native with < 1 ms deferred bridge cost. |
+| TRI | + | Performance relies on 10 trials, 201 Go benchmarks (`benchstat`), and a memory-bounded ANTLR DFA cache (ADR-0084). |
 
 #### Compatibility
 
-*co-existence · interoperability*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| P1 | −⁵ | The positioning states it: ecosystem breadth and a stable API are traded away. Standard escape hatches remain (Arrow, SQL, CBOR, CycloneDX). |
-| P2 | ○ | House description languages, but they emit standard targets: SQL DDL, Arrow, CBOR. |
-| P3 | +⁶ | Second-substrate trial: all fourteen queries reproduce on DuckDB and DataFusion within a 2–3× band — with four measured gaps. |
-| P7 | + | The agentic tier exists so machines can interoperate with the stack through introspectable, machine-readable surfaces. |
-| SC1/2 | + | ClickHouse co-exists as a separate self-hosted process speaking standard HTTP, SQL, and Arrow IPC. |
-| SC3 | −⁷ | Not a web stack, by commitment; the browser is reached through a video/mesh transport, not the DOM. |
-| TRI | + | Technology-neutrality is itself a measured property (the leeway-second-substrate trial exists to test it). |
-| RET | − | Wire-incompatible cuts ship in one commit; no dual-format grace periods, no compatibility shims. |
+| P1 | −⁵ | Trades ecosystem compatibility and idiomatic Go for ownership; Arrow IPC, SQL, CBOR, and CycloneDX stay for interchange. |
+| P2 | ○ | Custom description languages emit standard SQL DDL, Arrow, and CBOR; ADR-0387 by-name reads/writes tolerate additive schema changes. |
+| P3 | +⁶ | All 14 JSONBench queries reproduced on DuckDB (1.9×) and DataFusion (2.7×) on the canonical JSON mapping, with four documented gaps. |
+| P7 | + | Typed `appops` catalogs, `agentschema` views, offline `mdnotebook` files, and token-scoped `expose_dataset` (ADR-0407) expose structured interfaces. |
+| SC1/2 | + | ClickHouse runs out-of-process over HTTP, SQL, and Arrow IPC; `rclone` uses stdio SFTP pipes with no open port. |
+| SC3 | −⁷ | Outside the web DOM by design: browsers receive video/meshes or run WASM on a WebGL 2 canvas, so DOM embedding is out of scope. |
+| TRI | + | Cross-engine and cross-browser behaviour is tested in [leeway-second-substrate](../trials/leeway-second-substrate/README.md), [keelson-wasm-frame-cost](../trials/keelson-wasm-frame-cost/README.md), and [audio-lane-playout](../trials/audio-lane-playout/README.md). |
+| RET | − | Alpha API with frequent breaks (10 guides in `doc/migration/`); ADR-0389 tiers are accepted, while [VERSIONING.md](../../VERSIONING.md) stays `draft` and no post-adoption tag exists. |
 
 #### Interaction capability
 
-*learnability · operability · inclusivity · …*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| P2 | −⁸ | Each description language must be learned here — nothing transfers from elsewhere. |
-| P3 | −⁸ | The spine fronts every task: backbone/payload, sections, and memberships must be learned before the leverage appears. |
-| P4 | + | The system self-describes at runtime: dashboards, introspection tables, queryable state. |
-| P6 | − | No support channel, no roadmap influence — user assistance is explicitly not offered. |
-| P7 | + | The premise is interaction-capability policy: polish where discoverability pays, disposable UIs where assembly speed pays. |
-| SC3 | +⁹ | A design system enforced as code: OKLCh tokens, an Okabe-Ito colour-blind-safe palette gate, glyph-coverage gate, accessibility-tree export. |
-| ADR | + | For its developer-users, Diátaxis plus generated references keep documentation findable, executable, and honest. |
-| ENF | + | Design lint, glyph coverage, and palette gates make UI consistency and inclusivity CI properties. |
-| TRI | + | Operability and self-descriptiveness are finding categories in the trials protocol — usability is measured, not assumed. |
-| RET | − | Alpha surface: APIs break, sometimes in batches; there is no deprecation policy yet. |
+| P2 | −⁸ | Every description language is custom to boxer; prior experience elsewhere does not transfer. |
+| P3 | −⁸ | Newcomers must learn leeway concepts (backbone, payload, sections, memberships) before seeing value. |
+| P4 | + | Runtime state is visible inside the app via `keelson('…')` tables, `appcenter` Running view, `chat` Analytics, `trailviewer`, and `configview`. |
+| P6 | − | No support channel, no external PRs, and no community roadmap input. |
+| P7 | + | Tiered UI policy, non-modal host attention queue (ADR-0323, ADR-0324, ADR-0431), shared decision cards (ADR-0404), and hover-inspected `boxer:` links (ADR-0409). |
+| SC3 | +⁹ | Enforced design system: OKLCh tokens, Okabe-Ito colour-blind-safe palettes, `glyph-coverage`, font checksums, and AccessKit trees. |
+| ADR | + | Diátaxis layout, `doclint`, generated `doc/env-vars.md` and [doc/SURFACE.md](../SURFACE.md), and migration guides keep docs organized. |
+| ENF | + | `designlint`, `glyph-coverage`, `widgets/conformance`, and startup manifest checks (ADR-0396) enforce UI consistency mechanically. |
+| TRI | + | Operability and self-descriptiveness are tracked in trials; 299 headless `.scene.md` traces verify accessibility trees. |
+| RET | − | Frequent alpha API breaks; [VERSIONING.md](../../VERSIONING.md) guarantees begin only at the first release tag cut after adopting ADR-0389. |
 
 #### Reliability
 
-*faultlessness · availability · tolerance · recovery*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| P1 | + | No service tether: nothing rented can disappear; the supply-chain compromise class is reduced (xz-utils is the cited case). |
-| P2 | ○¹⁰ | A wrong generator is wrong everywhere at once — offset by loud central fixes and drift gates on every generated file. |
-| P3 | + | Append-only facts, one durable store, and commit protocols where a snapshot is complete exactly when its root row exists. |
-| P4 | + | Defects in the spine surface on the project's own screens before external workloads hit them. |
-| P6 | −¹¹ | A bus factor of one, mitigated but not removed by the records. |
-| SC1/2 | + | Memory safety removes whole crash classes; the one large unsafe component is quarantined out-of-process. |
-| SC3 | ○ | One interpreter body across hosts prevents divergence; a mismatched id stack still compiles clean and panics at render. |
-| ENF | + | Default-deny by construction: a missing terminal frame reads as incomplete; the introspection and query-run listeners refuse a non-loopback bind, loudly (other listeners do not; see Assessments, 2026-11-20). |
-| TRI | + | Bounded-workload rules for live-server tests; behaviour under load is measured, not assumed. |
-| TBD | − | Nothing gates an ordinary push; staticcheck and errcheck are warn-only; a red main is possible by design. |
+| P1 | + | Zero hosted-service dependencies; cooldown-gated local updates (ADR-0362) and atomic `egui` upgrades reduce upstream breakage. |
+| P2 | ○¹⁰ | One generator bug hits every generated target at once, balanced by central fixes, drift gates, `CS022`, and ADR-0387 checks. |
+| P3 | + | Append-only facts, explicit completion barriers (`lading` root row, write-before-act journal ADR-0308), boot-time trail retry (ADR-0408), and ADR-0387 named reads/writes. |
+| P4 | + | Core defects show up on boxer's own screens first; `trail_status`, `schema_tables`, and `app_problems` (ADR-0413) report degraded state live. |
+| P6 | −¹¹ | Bus factor of one limits maintenance continuity; ADRs and checks lower the risk without removing it. |
+| SC1/2 | + | Memory-safe Go and Rust prevent memory-corruption crashes; ClickHouse runs out-of-process and `chversion.Floor` refuses versions `< 26.8`. |
+| SC3 | ○ | One renderer prevents host divergence, while a mid-`Frame` panic (e.g. ID-stack mismatch, ADR-0321) still terminates the host process (ADR-0386 §SD2). |
+| ENF | + | Fail-closed defaults: missing terminal frames (ADR-0142), `ph` panic boundaries (ADR-0386), `registration.Fail` (ADR-0396), `CS018`, and `staticcheck`/`errcheck` ratchets. |
+| TRI | + | Throwaway pinned ClickHouse integration lane (`--strict-skips`), weekly local fuzzing across 48 targets, and Quint/TLA+ crash-recovery and cache-liveness models. |
+| TBD | − | Zero hosted push/PR checks, opt-in local gate, no `last-green` branch on origin, red `test.yaml` on `v0.0.21`–`v0.0.23`, `staticcheck` skips `componentview`, `nilaway` disabled. |
 
 #### Security
 
-*confidentiality · accountability · resistance · …*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| P1 | + | A minimized, audited trust surface: SBOM + license gate, the extbin chokepoint, airgapped builds. Tag signing is decided but not practised (Assessments, 2026-11-20). |
-| P3 | + | Accountability by architecture: grants, audit, and lifecycle land in one queryable, append-only fact trail. |
-| P4 | + | The audit trail is the same machinery the product ships; provenance is queryable from history. |
-| P5 | ○ | A small amount of unsafe, performance-motivated code exists and must carry its justification. |
-| P6 | ○ | Provenance trailers and adversarial review on one side; no independent second reviewer on the other. |
-| P7 | ○ | The agentic tier inherits LLM failure modes — stated, and leaned against the verification mesh. |
-| SC1/2 | + | Memory-safe first-party tree; C-derived code sandboxed as WASM; the C++ engine kept outside the safety boundary. |
-| SC3 | + | No DOM/JS injection surface; the browser receives pixels and meshes, and the served page carries no secret. |
-| ADR | + | Claims are scoped, not inflated: capabilities are 'hygiene, not security'; ADR-0087 refuses to claim isolation it does not have. |
-| ENF | + | capslock capability cross-check, fail-closed bind gate, sensitive-variable redaction, AEAD-sealed ad-hoc data, registry-derived confinement. |
-| TBD | −¹² | Direct-to-main with no branch protection concentrates write authority; accountability is preserved, control is not. |
+| P1 | + | Small auditable dependency boundary: CycloneDX license gate, `extbin` (`CS012`), `rust-dep-sources` (ADR-0363), OSV advisory scans, airgapped builds. Tag signing stays unpractised. |
+| P3 | + | Append-only audit trail with hash chains, anchored heads, per-entry vaulted bodies for cryptographic erasure (ADR-0314, ADR-0320, ADR-0327), and `trailviewer` checks (ADR-0350). |
+| P4 | + | Audit verification runs inside boxer (`trailviewer`, `keelson('listeners')`, `keelson('trail_status')`), and git `Co-Authored-By` trailers track provenance. |
+| P5 | ○ | Small, localized `unsafe` code at FFI/WASM/OS boundaries: 11 hand-written non-test Go files and 109 `unsafe` constructs across 6 non-vendor Rust files (82 in `rust/h3bridge/src/lib.rs`). |
+| P6 | ○ | Provenance trailers and ad-hoc adversarial reviews are offset by having no second reviewer; `packageprops.Review` markers (ADR-0131) are unbuilt. |
+| P7 | ○¹² | Untrusted LLM operator increases exposure, balanced by threat model (ADR-0307), TLP/integrity labels, exit gates, `fairlead` SQL checks, `JournalProof`, and ADR-0438 capability hardening. |
+| SC1/2 | + | Memory-safe Go/Rust core, WASM-sandboxed H3, out-of-process ClickHouse, and credential-free stdio `rclone` pipes. |
+| SC3 | + | No DOM/JS injection path from app content; browsers receive pixels or meshes, and tab mode runs client-side with an optional same-origin `/ch/` proxy. |
+| ADR | + | Security limits are stated candidly: ADR-0307 threat model, ADR-0087 non-isolation, unbuilt ADR-0082 auth/TLS, and self-audited capability fixes in ADR-0438. |
+| ENF | + | `capslock`, `extbin` (`CS012`), `loopback.Gate` (`CS018`), Rust `wscarrier.rs` bind/origin checks, `fairlead` + `taskread.Pass`, `JournalProof`, `CS014` clipboard broker, AEAD `O_TMPFILE` datasets, and `boxer_unattended` tag gating. |
+| TRI | ○ | Quint and Alloy 6 capability models (`verification/formal/keelson/capabilities`, ADR-0438) and 48 fuzzers exist, though capability models are outside hosted CI and fuzz coverage is incomplete. |
+| TBD | −¹³ | Unprotected `main`, no second reviewer, 23 unsigned tags, and no hosted `vuln.yaml`/`licenses.yaml` run since `v0.0.23` (2026-09-13); only weekly CodeQL and Scorecard run continuously. |
 
 #### Maintainability
 
-*modularity · analysability · modifiability · testability*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| P1 | +¹³ | Everything load-bearing is in-tree and auditable — at the price of carrying maintenance an ecosystem would amortize. |
-| P2 | + | The editing surface is the description, not the ~263k generated lines; a schema change is a regeneration, not a hand-edit sweep. |
-| P3 | + | A new durable fact kind is a DTO plus vocabulary entries, never a schema migration. |
-| P4 | + | Code volume, coverage, review state, provenance, and ADR implementation-degree are queryable data about the repo itself. |
-| P5 | −¹⁴ | 'Data-oriented shapes are less ergonomic than idiomatic object graphs' — an admitted modifiability cost. |
-| P6 | + | Recorded intent replaces tribal knowledge: 199 ADRs, adversarial-review markers, drift-triggered re-review. |
-| SC3 | ○ | The custom UI stack is owned maintenance burden, but the IDL, headless drivers, and frame-hash captures make it unusually testable. |
-| ADR | + | Analysability par excellence: append-only decisions, supersession discipline, decision↔code traceability as data. |
-| ENF | + | Naming, error style, iterators, mutexes, env access, exec access — machine-checked (CS001–CS012); drift gates on all generated code. |
-| TRI | + | Claims that decay must be dated or live; frozen numbers are never refreshed — the record stays trustworthy. |
-| TBD | ○ | Small single-concern commits with rationale help analysis; the absent merge gate means regressions can sit until release. |
-| RET | + | Removal goes all the way through the public API; no shims, no lying stubs, and the rationale is captured in an ADR. |
+| P1 | +¹⁴ | Critical code is in-tree and auditable from source, at the cost of maintaining 1.91M Go lines and 58.7k Rust lines alone. |
+| P2 | + | Developers edit compact descriptions and regenerate 477,032 Go lines; `contracts.sh` flags unintended schema or wire changes. |
+| P3 | + | Adding a durable record kind takes a struct and vocabulary entries without a migration; ADR-0402 supports custom carrier tables via `CS021`. |
+| P4 | + | Code volume, coverage, provenance, ADR status, and `packageprops` tables are queryable data (`packageprops.Review` excluded as unbuilt). |
+| P5 | −¹⁵ | Columnar layouts, pre-allocation, and scratch buffers make routine Go edits heavier than idiomatic structs. |
+| P6 | + | 430 ADRs and automated linters preserve intent in place of tribal knowledge (without built ADR-0131 review markers). |
+| SC3 | ○ | Custom Rust/Go UI stack adds maintenance burden, balanced by IDL codegen, `widgets/conformance`, `imzero2 drive`, 299 `.scene.md` tests, and frame-hash captures. |
+| ADR | + | 430 append-only ADRs (396 accepted, only 5 proposed), clear supersession/withdrawal states, `boxer adr` traceability, and 10 `doc/migration/` guides. |
+| ENF | + | 22 `codelint` rules, 16 `doclint` rules, `staticcheck`/`errcheck` ratchets, `contracts.sh`, `packageprops` stability checks, and drift gates prevent convention decay. |
+| TRI | + | Quantitative claims must be dated or live, frozen numbers are never overwritten, and trial §0 sections bind every figure to its test conditions. |
+| TBD | ○ | Small, typed, single-concern commits help diagnosis, offset by the lack of a merge gate on `main`. |
+| RET | + | Full removals clear dead compatibility code and record the reason in an ADR and `doc/migration/`. |
 
 #### Flexibility
 
-*adaptability · scalability · installability · replaceability*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| P1 | + | Offline and airgapped installability; a single binary; 109–119 MB appliance images. |
-| P2 | + | One IDL emits Rust, Go, and docs; codecs regenerate against new targets (the anchor schema proved generator portability). |
-| P3 | + | The model is the durable investment: projections adapt it; the second substrate ran it on DuckDB and DataFusion. |
-| P5 | + | SoA shapes scale with the columnar engine; measured across 1M→100M tiers with a footprint ratio stable to 0.2%. |
-| SC1/2 | + | CGO_ENABLED=0 static Go; the musl-static path cleared; leeway's read queries reproduced on two other engines within a measured 2–3× band — the mapping's read path only, not the runtime's other uses of the engine. |
-| SC3 | + | The same app source runs unchanged on desktop, browser, and appliance — placement is the host's call, not the app's. |
-| ENF | + | Per-package wasm-amenability (packageprops) makes portability a drift-checked property of every package. |
-| TRI | + | Replaceability is tested where it is claimed, not asserted: the second-substrate trial measures it for leeway's read path. |
+| P1 | + | Offline builds (`GOPROXY=off`, `GOTOOLCHAIN=local`), static Go binaries, reproducible build checks, and small gokrazy images (109–119 MB base; 380 MB with `clickhouse-local`). |
+| P2 | + | One IDL emits Go, Rust (desktop, headless, browser WASM), and docs; `recordstore` generates both facts-bound and store-owned tables. |
+| P3 | +¹⁶ | Flexible schema model with ADR-0402 carrier tables, ADR-0387 checks, and leeway read portability, bounded by an unchecked single-server ClickHouse requirement for CAS (ADR-0319). |
+| P5 | + | Columnar layouts scale cleanly in ClickHouse (1M→10M JSONBench storage ratio improved from 1.44× to 0.886×) and across 5k–20k particle and 4–64 MiB texture trials. |
+| SC1/2 | + | Static Go, dual Go `wasip1` + Rust `wasm32` browser targets, and verified leeway read portability; tempered by dynamic glibc on native Rust hosts (musl-static ADR-0206 M4 unverified) and single-server CAS. |
+| SC3 | + | One Go app source runs unchanged across six deployment modes: desktop, headless mesh, headless CPU, appliance mesh, appliance video, and browser-tab WASM. |
+| ENF | + | `packageprops` WASM and `Stability` checks, `tab_build` compilation gate, `repro_build_parity`, and `chversion.Floor` enforce portability mechanically. |
+| TRI | + | Portability and cross-host costs are measured in [leeway-second-substrate](../trials/leeway-second-substrate/README.md), [facts-read-through-a-view](../trials/facts-read-through-a-view/README.md), and [keelson-wasm-frame-cost](../trials/keelson-wasm-frame-cost/README.md). |
 
 #### Safety
 
-*fail safe · hazard warning · risk identification*
-
-| practice | | rationale |
+| Practice | | Rationale |
 | --- | :-: | --- |
-| ADR | + | Risk identification as practice: every premise names its failure mode; withdrawn and deferred ADRs record dead ends; unbuilt security is labelled 'decided but unbuilt'. |
-| ENF | + | Fail-safe defaults (fail-closed binds, default-deny contracts); hazard warnings live at the knob (sensitive env vars document their own hazard). |
-| TRI | + | Severity-classified findings; formal TLA+/Quint models including deliberately unsafe variants checked for divergence. |
-
-### Footnotes — the load-bearing caveats
-
-1. **Functional suitability × P3.** The spine's correctness is earned, not free: the [jsonbench-on-facts](../trials/jsonbench-on-facts/README.md) trial — 10M tier, the 100M tier having been descoped — found two *silent* read defects in leeway's own read path. The grade is facilitating because the finding loop exists and produced a structural fix (ADR-0171 names the single read surface); the same evidence shows the defect class is real.
-
-2. **Functional suitability × TBD.** All seven CI workflows trigger on `v*` tags, weekly schedules, or manual dispatch — never on push or PR. The documented compensation is "local is the working gate", which relies on author discipline rather than mechanism.
-
-3. **Functional suitability × RET.** ADR-0195 removes an opcode entirely rather than leaving a no-op, "a stub that lies to its caller"; ADR-0202 removes parquet support and its flags. Deliberate completeness reductions in exchange for an honest surface.
-
-4. **Performance efficiency × P3.** Measured by the project itself, and — per the trial's own rule — no figure travels without the pair of arms it compares ([jsonbench-on-facts](../trials/jsonbench-on-facts/README.md) §0, 10M tier, the five backbone paths `MATERIALIZED`): against native `JSON` declaring the same five typed paths and no index, facts runs the five queries at **0.72–1.09×** the latency — parity — at 0.99–1.15× its peak memory and 0.958× its storage; against that reference *plus* a clustered index on exactly the five queried columns, 1.03–1.38× slower. The 1M tier is a harness smoke test, not evidence, and the trial disclaims by name the reading that the model is 5–16× slower than native JSON — that was its own open-coded read path, and rewriting the query removed all of it. So the counteraction sits on the write side: the [fs snapshot store](../trials/fs-snapshot-store-m0/README.md) measures the facts shape "roughly 2× slower" on insert at 1 MiB blocks, loosely — six repeats ranged 1.3×–5.4× and the trial declares the ratio unpinned, with a re-run on a quiet host as its own open milestone — while the 184 side columns compress to 39 KiB beside 7.7 MiB of block data. Neither trial is reviewed or replicated: one workstation, one run per configuration. Hence the neutral grade: measured read parity and a favourable storage ratio against a real but unpinned write cost. This cell read *counteracting* until 2026-09-14, on a read-side tax the trials it cited do not support.
-
-5. **Compatibility × P1.** The foil is stated in the positioning: boxer trades "ecosystem breadth and a stable API" for a stack one team can read end to end. House idioms (eb/eh errors, house bus, house caching) replace ecosystem defaults; a consumer inherits them. Interchange still runs on standards: Arrow IPC, SQL, CBOR, CycloneDX SBOMs.
-
-6. **Compatibility × P3.** The [second-substrate trial](../trials/leeway-second-substrate/README.md)'s own verdict: "reasonably technology-neutral, yes, with a 2–3× band" — and "unlocking the technology's full potential, no, not yet", with four measured gaps (bytes lanes typed BLOB break two of fourteen queries on leeway's own writer output; encoding aspects don't cross the Parquet seam).
-
-7. **Compatibility × SC3.** The browser is a supported *transport target* (WebSocket + WebCodecs video, or WebGL2 meshes), not a web platform integration; embedding boxer UI into an existing web app, or web tooling into boxer, is out of scope by design (ADR-0024, SC3).
-
-8. **Interaction capability × P2/P3.** Both costs are the project's own words: "each description language must be learned here — nothing transfers from elsewhere"; "the spine fronts every task — its concepts must be learned before the leverage appears." The adoption-cost register in why-boxer is effectively a self-graded learnability assessment.
-
-9. **Interaction capability × SC3.** Facilitating for inclusivity and consistency (enforced palette and glyph gates, AccessKit accessibility-tree export, coordinate-free actuation); the cost is forgoing the web platform's mature assistive-technology ecosystem, which the accessibility-tree work partly rebuilds.
-
-10. **Reliability × P2.** "Generators are compilers, with compiler-grade defect surface; a wrong generator is wrong everywhere at once." The balancing forces: a central fix propagates everywhere at once too, and every generated file is drift-checked in CI (post-test clean-tree gate, wasm byte-parity).
-
-11. **Reliability × P6.** The premise names its own failure mode: "P6 fails with its bus factor; the written record and the machine mesh are the mitigation, and a mitigation is not an absence." This grades maintenance availability, not runtime availability.
-
-12. **Security × TBD.** No branch protection, no second reviewer, direct-to-main — one compromised credential or workstation writes to trunk. Compensations are detective, not preventive: provenance trailers and weekly Scorecard/CodeQL; signed release tags with verify-before-build are decided (ADR-0085) but not practised (Assessments, 2026-11-20). Accountability is strong; access control is thin.
-
-13. **Maintainability × P1.** Facilitating for the ISO sub-characteristics (everything is analysable and modifiable from source, in one tree); the offsetting cost is economic, not structural: "reimplementation and maintenance burden mainstream projects amortize across an ecosystem; fewer external hands exercising the same code paths."
-
-14. **Maintainability × P5.** CODINGSTANDARDS itself concedes the ergonomics: SoA layouts, pre-allocation ceremony, and scratch-buffer fields make routine modification heavier than idiomatic Go, and a small amount of justified unsafe code exists. Uniform conventions and codelint recover part of the cost.
-
-## b — Conclusions
-
-Read as a whole, boxer is a system that has chosen its quality profile explicitly rather than inherited one: it concentrates its bets on maintainability, security, and flexibility, deliberately pays for them in compatibility and learnability, and — unusually — measures its own counteractions. One structural observation frames everything below: the repository's trials protocol already classifies findings by ISO 25010 (2023) characteristic, so quality measurement in this project is endogenous, not something an external audit bolts on.
-
-### Where the practices converge: maintainability as the centre of gravity
-
-Every column except two grades neutral-or-facilitating on the maintainability row, and the concentration is on analysability: the ADR corpus records *why* (199 decisions, append-only, with a supersession discipline), the `boxer adr` tooling makes decision↔code traceability queryable, the "claims that decay" rules keep prose contradictable, and the project measures its own code volume, provenance, and review state as data. Testability is carried by the enforcement mesh — 8,808 test functions, golden corpora that must decode bit-identically across Go and SQL, frame-hash deterministic screenshot capture, a headless UI driver — and modifiability by the description-language bet: roughly 28% of the Go tree is generated, and the editing surface is the description, not the emitted code. The two dissents are honest ones: mechanical sympathy's data-oriented shapes are admittedly less ergonomic to modify (fn 14), and dependency sovereignty converts ecosystem maintenance into owned maintenance (fn 13).
-
-### Security: strong by construction, thin at one process seam
-
-The sovereignty premise is, at bottom, a security premise — authenticity and supply-chain integrity via SBOM + license gate, the `extbin` chokepoint for every external binary, and airgapped builds, with signed tags and verify-before-build decided but not practised (Assessments, 2026-11-20). Accountability and non-repudiation fall out of the data spine: grants, audits, and lifecycle events land in one append-only fact trail, and authorship provenance lives in git trailers. Confidentiality mechanisms are unusually literal — ad-hoc datasets are AEAD-sealed with keys that never touch disk, "ephemeral by cryptography" even across a crash. Just as valuable for an assessor: the claims are scoped, not inflated ("hygiene, not security" for capabilities; ADR-0087's refusal to claim compositor isolation). The genuine counteraction sits in process, not architecture: direct-to-main with no branch protection or second reviewer concentrates write authority in one credential (fn 12) — and some decided security (carrier auth/TLS, ADR-0082) is candidly labelled built-nowhere-yet.
-
-### Reliability and functional correctness: facilitated by construction, counteracted by process
-
-The default-deny pattern recurs independently in three places — a query result without a terminal frame reads as *incomplete*, the introspection and query-run listeners refuse a non-loopback bind (others bind what they are given), confinement is derived from a registry rather than sniffed from SQL text — and that is precisely what ISO means by fault tolerance: nothing has to go right for a failure to be visible. Recoverability is architectural (append-only facts; a snapshot is complete exactly when its root row exists). Functional correctness is guarded by drift gates, golden files, and cross-engine oracles rather than by reviewers. The counteracting column is the same in both rows: CI is a release gate, not a merge gate — nothing runs on an ordinary push, staticcheck and errcheck are warn-only, staticcheck additionally skips a named list of packages, and nilaway is commented out (fn 2). The project declares this openly (ENGINEERING_PRACTICES §10's register of deliberate absences) and names it "the assumption to revisit first if the repo ever takes external contributions"; declared or not, it is the widest gap between the quality the practices could enforce and the quality they do enforce. A second, quieter counteraction: about one package in five carries no test file (18.3% at `a04226707`), and fuzz targets exist with no scheduled fuzz lane — faultlessness coverage is uneven beneath a strong headline apparatus.
-
-### Performance efficiency: a method that measures, a bet that prices itself
-
-Mechanical sympathy makes resource efficiency a default property (SoA end to end, pre-allocation discipline, render budgets), and the trials culture makes time behaviour a dated, reproducible claim rather than folklore — down to details like bounding the ANTLR DFA cache by actual size so adversarial SQL cannot exhaust memory (capacity). Against that stands the central data bet — though the trials price it lower than the bet's reputation: at the 10M tier with the backbone materialized, reads are at parity with native `JSON` held to the same declared schema (0.72–1.09×), and 1.03–1.38× against a reference additionally indexed on the queried columns; the measured cost is on write, ~2× on insert in the fs store and loosely so (fn 4). What is methodologically notable is that every one of those numbers comes from the project's own published trials, complete with the conditions that bound it — and that checking them against those trials is what moved this cell from counteracting to balanced: the cost is priced, bounded, and paid where the measurements actually put it.
-
-### Compatibility and interaction capability: the deliberately paid bill
-
-These are the two rows where the premises knowingly counteract. Interoperability with the surrounding ecosystem is traded for ownership — house idioms replace ecosystem defaults, the UI is explicitly not a web stack, retirements cut wires in one commit with no shims (fn 5, fn 7) — while interoperability *of the data* is actively cultivated and even trial-verified across DuckDB and DataFusion (fn 6). On interaction capability, learnability takes the hit: novel vocabulary, description languages that "transfer from nowhere", a spine that fronts every task (fn 8), no support channel, and an alpha surface with no deprecation policy. The compensations are real but partial: self-descriptiveness through runtime introspection, inclusivity through an enforced colour-blind-safe palette and accessibility-tree export, and the tiered-interface premise, which is itself an operability policy. The why-boxer "what this costs you" register amounts to a self-graded assessment of this row — the project agrees with the minus signs.
-
-### Flexibility: the quiet second winner
-
-The 2023 model's Flexibility characteristic (formerly Portability) is facilitated from more directions than one would expect for a stack this opinionated: installability by airgapped bundles, static binaries, and 109–119 MB appliance images; adaptability by one app source running unchanged on desktop, browser, and appliance; replaceability measured rather than asserted where it has been tried — leeway's read queries on two other engines, within a 2–3× band, with the runtime's coordination, retention and governance uses of the engine outside that measurement; scalability measured across a 10× data-tier sweep (1M smoke to the 10M reportable tier; 100M descoped). The wasm-amenability of every package is tracked as drift-checked metadata — portability treated as a queryable property, the same move the project makes everywhere else.
-
-### Safety: applicable only by analogy — but the analogues are present
-
-Boxer is not a safety-related system, so this row stays mostly neutral. Where ISO's vocabulary does map, the project happens to comply by temperament: fail-safe behaviour in the fail-closed defaults, hazard warning at the point of use (sensitive env vars document their own hazard in the registry), and risk identification as a standing discipline — every premise names its own failure mode, and the formal-verification corner even model-checks deliberately unsafe variants to confirm the checker would catch divergence.
-
-### The meta-conclusion
-
-Three patterns generalize across the table. First, **enforcement over exhortation**: nearly every convention that matters ships with a gate that fails the build, which converts style rules into testability and correctness properties. Second, **measurement over assertion**: performance, portability, and even the project's own defects are dated, reproducible claims — the counteracting cells in this table are largely *the project's own numbers*. Third, **declared counteractions**: the absences register, the adoption-cost list, and the per-premise failure modes mean almost no minus sign in this matrix was discovered by this analysis; nearly all were disclosed. Disclosure does not neutralize a counteraction — the CI-at-release-only gap and the bus factor remain the two findings a certification-minded assessor would press hardest — but it converts unknown risk into priced risk, which is itself the behaviour ISO 25010's measurement model exists to produce.
-
-## c — The finer-grained criteria, as I read them
-
-ISO/IEC 25010:2023 defines nine product-quality characteristics, each decomposed into sub-characteristics. The 2023 revision renamed Usability to Interaction Capability and Portability to Flexibility, added Safety as a ninth characteristic, and added Resistance under Security. The summaries below are my working understanding, condensed for this assessment — not the normative text.
-
-### Functional suitability
-
-How well the delivered functions match stated and implied needs — is everything there, is it right, is it fit for the task.
-
-- **Functional completeness** — The function set covers all specified tasks and intended user objectives — nothing the user needs is missing.
-- **Functional correctness** — The product produces correct results, at the degree of precision the use requires.
-- **Functional appropriateness** — The functions actually facilitate the tasks — accomplishing a goal takes no unnecessary steps or detours.
-
-### Performance efficiency
-
-Performance relative to the resources consumed, under stated conditions.
-
-- **Time behaviour** — Response times, processing times, and throughput meet requirements while the product performs its functions.
-- **Resource utilization** — The amounts and types of resources (CPU, memory, storage, energy) used are appropriate to the requirements.
-- **Capacity** — The maximum limits — items stored, concurrent users, data volume, bandwidth — meet requirements and degrade predictably at the edge.
-
-### Compatibility
-
-How well the product lives alongside and exchanges with other systems.
-
-- **Co-existence** — The product performs its functions efficiently while sharing an environment and resources with other products, without harming them.
-- **Interoperability** — Two or more systems can exchange information and — the harder half — actually use the information that was exchanged.
-
-### Interaction capability · 2011: Usability
-
-How well specified users can interact with the product to achieve their goals — effectively, efficiently, safely, and satisfyingly.
-
-- **Appropriateness recognizability** — Users can tell, before committing, whether the product suits their need.
-- **Learnability** — Specified users can learn to use the product within a specified amount of time — the on-ramp is proportionate.
-- **Operability** — The product has attributes that make it easy to operate and control in day-to-day use.
-- **User error protection** — The product protects users against making errors, and against errors having irreversible consequences.
-- **User engagement** — The presentation of functions and information invites and motivates continued interaction.
-- **Inclusivity** — The product is usable by people with the widest practical range of characteristics and capabilities — accessibility in the broad sense.
-- **User assistance** — Users can get help — documentation, guidance, support — proportionate to their needs when they are stuck.
-- **Self-descriptiveness** — The product presents appropriate information about itself — its state, its capabilities, what it is doing — so users can operate it without external help.
-
-### Reliability
-
-How well the product performs its functions under stated conditions for a stated period.
-
-- **Faultlessness · 2011: Maturity** — The product performs its functions without faults under normal operation — few defects escape into use.
-- **Availability** — The product is operational and accessible when it is required for use.
-- **Fault tolerance** — The product operates as intended despite hardware or software faults and malformed input — failures are contained and visible rather than silent.
-- **Recoverability** — After an interruption or failure, the product can recover its data and re-establish its state.
-
-### Security
-
-How well the product protects information and data so that access is appropriate to authorization, and defends itself while doing so.
-
-- **Confidentiality** — Data is accessible only to those authorized to have access.
-- **Integrity** — The system and its data are protected against unauthorized modification — accidental or malicious.
-- **Non-repudiation** — Actions or events can be proven to have taken place, so they cannot be denied later.
-- **Accountability** — Actions of an entity can be traced uniquely back to that entity.
-- **Authenticity** — The identity of a subject or resource can be proved to be the one claimed.
-- **Resistance · new in 2023** — The product sustains its operation while under attack — brute force, denial of service, resource exhaustion.
-
-### Maintainability
-
-How effectively and efficiently the product can be modified — corrected, improved, adapted — by its intended maintainers.
-
-- **Modularity** — The product is composed of discrete components such that a change to one has minimal impact on the others.
-- **Reusability** — Assets can be used in more than one system, or in building other assets.
-- **Analysability** — How easily one can assess the impact of an intended change, diagnose a deficiency or failure cause, or identify what must be modified — the quality of the system's legibility to its maintainers.
-- **Modifiability** — The product can be modified without introducing defects or degrading existing quality.
-- **Testability** — Test criteria can be established for the product, and tests can be performed effectively to determine whether they are met.
-
-### Flexibility · 2011: Portability
-
-How well the product adapts to changes in requirements, contexts of use, and environments.
-
-- **Adaptability** — The product can be adapted to different or evolving hardware, software, operational, and usage environments.
-- **Scalability** — The product handles growing or shrinking workloads, and its resource demand adapts accordingly.
-- **Installability** — The product can be installed and uninstalled effectively and efficiently in a specified environment.
-- **Replaceability** — The product can replace another product for the same purpose in the same environment — and, in mirror, its own components can be swapped for equivalents.
-
-### Safety · new in 2023
-
-How well the product avoids states that endanger life, health, property, or environment under defined conditions — primarily aimed at safety-related systems, applicable to others by analogy.
-
-- **Operational constraint** — The product constrains its operation to within safe parameters when facing an operational hazard.
-- **Risk identification** — The product (and its engineering) identifies events and operations that could expose people, property, or environment to unacceptable risk.
-- **Fail safe** — On failure, the product automatically places itself in a safe operating mode, or reverts to a safe condition.
-- **Hazard warning** — The product warns of unacceptable risks in time for operators to react safely.
-- **Safe integration** — The product maintains safety during and after integration with other components or systems.
-
-> **Method and scope caveats.** ISO 25010 models *product* quality; most of boxer's premises are *process and architecture* stances, so each grade judges the practice's directional influence on the product characteristic, not a conformance measurement. Grades are qualitative and evidence comes from the repository's committed documents, ADRs, CI scripts, and code as of 2026-08-24 (commit 7d0870b8) — including numbers the project measured about itself, quoted with their original dates per its own "never refresh a frozen number" rule. The criteria summaries in this section are paraphrases for working use, not the ISO normative text.
-
-## d — Marginals & top strengths
-
-### Marginalized characteristics — the row sums
-
-Each characteristic marginalized over the fourteen practice columns, counting facilitating as +1, neutral as 0, counteracting as −1 (the same totals shown in the matrix's Σ column). The net is a crude ordinal aggregate: it weights every practice equally and hides magnitude — a −1 from the absent merge gate and a −1 from a missing support channel count the same — so read it as a shape, not a score.
-
-| rank | characteristic | facilitating | neutral | counteracting | net |
+| ADR | + | Every premise documents its failure modes, ADR-0307 lists agent adversaries, withdrawn ADRs record dead ends, and unbuilt security is labelled clearly. |
+| ENF | + | Fail-closed defaults (binds, `taskread.Pass`, `BOXER_TRAIL_REQUIRED`, `boxer_unattended` build tag) and hazard notes on 768 registered env vars. |
+| TRI | + | ISO-25010 severity-classified findings and three formal suites that test deliberately unsafe models to confirm violations are caught. |
+
+### Caveats
+
+1. **Functional suitability × P3.** [jsonbench-on-facts](../trials/jsonbench-on-facts/README.md) (10M tier; 100M descoped) exposed two silent read bugs in leeway's old read path. The grade is `+` because the trial caught them and led to one SQL read layer (ADR-0171), while showing the bug class is real.
+2. **Functional suitability × TBD.** All 10 GitHub Actions workflows run on `v*` tags, weekly schedules, or manual dispatch only. Local commit-worktree gates (`gate.sh`, `nightly.sh`, `release.sh`, ADR-0390) improve workstation checks, though `gate.sh` is opt-in, `nightly.sh` depends on a local timer, and `last-green` is absent from GitHub. No tag has been cut since `v0.0.23` (2026-09-13), where `lint.yaml`, `test.yaml`, and `formal-pushout.yaml` failed (`test.yaml` also failed on `v0.0.21` and `v0.0.22`; `watermark.yaml` has zero runs).
+3. **Functional suitability × RET.** ADR-0195 deletes `showPuffinProfiler` and `puffin_egui`; ADR-0202 removes Arrow Parquet writing; ADR-0194 removes `egui-snarl`; `doc/migration/2026-12-removed-commands.md` deletes retired CLI commands.
+4. **Performance efficiency × P3.** Balanced across three trials (each cited with both compared arms):
+   - [jsonbench-on-facts](../trials/jsonbench-on-facts/README.md) (§0, `stable`, 10M tier, five backbone paths `MATERIALIZED`, one host, one run per arm): vs native `JSON` declaring the same five typed paths with no index (arm A0), facts runs at **0.72–1.09×** latency, 0.99–1.15× peak memory, and 0.958× storage; vs that reference plus a clustered index on those five columns (arm A), 1.03–1.38× slower. The trial rejects quoting its old open-coded read path (arm B, 5–16× slower) as the data model's cost.
+   - [facts-read-through-a-view](../trials/facts-read-through-a-view/README.md) (§0, `draft`, 2.0M facts, ClickHouse 26.9, one host, five runs): a one-hour log read through a deployment view over a table partitioned by month and ordered by `(tenant, ts)` reads 12,012 rows vs 16,370 on `boxer.facts` directly; computing `ts` from an `Int64` reads 172,990 rows (one month), and omitting `ts` from the key reads 2,006,481 rows (the whole tenant). Reads by row ID alone scan all 2.0M rows because `ORDER BY ts` leads (ADR-0397).
+   - [fs-snapshot-store-m0](../trials/fs-snapshot-store-m0/README.md) (`draft`, one host): inserts of 1 MiB blocks run ~2× slower than a custom table (unpinned: 1.3×–5.4× across six repeats), while 184 unused side columns compress to 39 KiB beside 7.7 MiB of block data.
+5. **Compatibility × P1.** [why-boxer.md](./why-boxer.md) explicitly trades ecosystem compatibility and idiomatic Go (`eb`/`eh` errors, house bus, columnar structs) for a codebase a small team can audit end to end. Arrow IPC, SQL, CBOR, and CycloneDX remain for interchange.
+6. **Compatibility × P3.** [leeway-second-substrate](../trials/leeway-second-substrate/README.md) (§0, `draft`, 10M JSONBench rows, hot runs, arity 1, one host): all 14 queries matched the ClickHouse oracle within a 2–3× band (1.24 s on ClickHouse native vs 3.31 s as Parquet on DataFusion, 2.7× on five path-named queries; 1.50 s on ClickHouse vs 2.92 s as Parquet on DuckDB, 1.9× on six data-path queries), with four measured gaps (`BLOB`-typed bytes lanes break two queries on leeway's writer output; encoding aspects do not cross Parquet). The trial covers leeway's canonical JSON read path only, excluding `boxer.facts`, writes, and runtime coordination.
+7. **Compatibility × SC3.** Both the WebSocket carrier (ADR-0024, ADR-0128) and browser-tab WASM mode (ADR-0263, ADR-0278) draw to a WebGL 2 canvas or video element, never the DOM. Embedding boxer widgets in DOM web apps is out of scope.
+8. **Interaction capability × P2/P3.** [why-boxer.md](./why-boxer.md) states both onboarding costs directly: repo-specific description languages and leeway's vocabulary must be learned before their benefits pay off.
+9. **Interaction capability × SC3.** Colour-blind-safe palettes, glyph checks, and AccessKit trees aid inclusivity, while forgoing native web assistive-technology tooling that AccessKit only partially replaces.
+10. **Reliability × P2.** One code-generator bug hits every generated file at once. Central fixes, `gotest.sh --check-drift`, `idl-check`, `CS022`, and ADR-0387 checks offset that risk.
+11. **Reliability × P6.** Bus factor of one is a stated failure mode in [why-boxer.md](./why-boxer.md). ADRs and tests ease hand-off without removing single-author continuity risk. This grades maintenance continuity, separate from runtime uptime.
+12. **Security × P7.** The agent layer places an untrusted LLM inside the user's cell, guarded by a threat model (ADR-0307), TLP/integrity labels (ADR-0311), exit gates (ADR-0312, ADR-0317), tamper-evident journal and `JournalProof` (ADR-0314, ADR-0357), `fairlead` + `taskread.Pass` (ADR-0367, ADR-0403), and the `boxer_unattended` build tag (ADR-0298). Four limits keep this cell neutral at `75ebf6881`:
+    - The 2026-12-24 capability audit (ADR-0438, now accepted) found and fixed composition bugs in earlier checks (non-monotonic root moderator clamps, taint ignored by unattended approvals and `cell.Decide`, non-atomic revocation, weak pattern validation, missing sender checks), though its Quint/Alloy formal suite (`verification/formal/keelson/capabilities`) stays outside hosted CI.
+    - Single-harness enforcement (ADR-0318) is a review rule with no automated check.
+    - `taskread.Pass` relies on apps attaching task identity, so strict SQL isolation still needs a separate ClickHouse user ([agentic-layer.md](./agentic-layer.md)).
+    - Compiling in `boxer_unattended` automates approvals within preset bounds.
+13. **Security × TBD.** Direct pushes to unprotected `main` (`protected=false`) with no second reviewer concentrate write access in one workstation and credential. Mitigations are mostly detective (`Co-Authored-By` trailers, weekly CodeQL and Scorecard). All 23 tags are unsigned, and hosted `vuln.yaml`/`licenses.yaml` have not run since `v0.0.23` (2026-09-13).
+14. **Maintainability × P1.** In-tree ownership aids auditing and modification while placing maintenance of 1.91M Go lines and 58.7k Rust lines on one team.
+15. **Maintainability × P5.** [CODINGSTANDARDS.md](../../CODINGSTANDARDS.md) notes that columnar layouts and scratch buffers make routine edits heavier than idiomatic Go. Uniform rules and `codelint` offset part of that friction.
+16. **Flexibility × P3.** The schema model adapts well (no migrations for new fact kinds, ADR-0402 carrier tables, ADR-0387 checks, DuckDB/DataFusion read trials). However, `watchbill` job claims (ADR-0223) and `idlease` allocations (ADR-0319) require a **single, non-replicated ClickHouse server** for compare-and-set linearizability, with no runtime check against a replicated cluster ([ARCHITECTURE.md §3.1](../ARCHITECTURE.md#31-two-engines-no-shared-state)). That limits horizontal scaling and engine replacement for the runtime layer.
+
+## b. Conclusions
+
+Between August and December 2026, boxer doubled its ADR count (199 → 430) and Go tests (8,808 → 16,715) while adding browser-tab WASM execution, the agent control plane, `fairlead`, `watchbill`, `mdnotebook`, contract snapshots, and stability tiers. Every grade in the matrix holds (`Σ +43`), with clearer evidence on both strengths and open risks.
+
+- **Maintainability (`+8`, 9 facilitations):** Still boxer's strongest area, driven by 430 ADRs (396 accepted, only 5 proposed after a 31-record review sweep), `boxer adr` traceability, 16 `doclint` rules, 22 `codelint` rules, and a drop in untested Go packages from 18.3% (November 2026) to 14.8% (126/850; 63 with ≥100 hand-written lines). One earlier claim was retracted: `packageprops.Review` markers (ADR-0131) remain unbuilt.
+- **Flexibility (`+8`, 0 counteractions):** Ties Maintainability at the top. Browser-tab WASM (Go `wasip1` + Rust `wasm32` in one Web Worker painting WebGL 2) brings single-source apps to six deployment modes. Three limits bound it: native Rust hosts still link glibc dynamically (`ADR-0206` M4 musl-static unverified; 7 glibc files in appliance images), browser tabs download a multi-dozen-MB WASM bundle, and `watchbill`/`idlease` assume one non-replicated ClickHouse server with no runtime guard (fn 16).
+- **Security (`+6`, 1 counteraction):** Runtime controls tightened through [`public/net/loopback`](../../public/net/loopback) (`CS018`), Rust `wscarrier.rs` bind/origin checks, [`public/db/fairlead`](../../public/db/fairlead) + `taskread.Pass`, hash-chained tamper-evident journals with vaulted erasure, and accepted ADR-0438 capability hardening (though its Quint/Alloy formal suite stays outside hosted CI, fn 12). Unbuilt carrier auth/TLS (ADR-0082), 23 unsigned tags, and unprotected `main` remain open.
+- **Performance efficiency (`+6`, 0 counteractions):** Ten documented trials (up from three) now measure both storage and UI costs. On storage, `jsonbench-on-facts` (`stable`) shows 10M read parity and `facts-read-through-a-view` confirms key-pruning parity on `(tenant, ts)` views, beside an unpinned ~2× `lading` write cost (fn 4). Five UI trials verified concrete speedups: batched `paintSegments` cut Go flow-particle time from 42–47 ms to 3.6–5.0 ms at 5,000 particles (`flow-particles-frame-cost`), pre-projected map geometry cut Go `fill` from 9.1 to 2.2 ms (`portolan-land-frame-cost`), block pixel reads cut client upload sampling from 48–61% to 4–7% (`image-upload-cost`), `map-tile-addressing` benchmarked 1024-px tiles vs bbox queries, and `keelson-wasm-frame-cost` measured tab Go WASM at 3.6–4.4× native with < 1 ms deferred bridge cost. Nine of ten trials remain unreviewed `draft` runs on one or two hosts.
+- **Reliability and correctness (`+4`, `+5`):** Fail-fast runtime checks improved (`ph` panic boundaries, `registration.Fail`, `chversion.Floor`, ADR-0387 named-column checks, ADR-0408 trail retries, and `staticcheck`/`errcheck` ratchets). Process enforcement (`TBD`) stays the primary weak spot: local commit-worktree scripts are opt-in or timer-bound, GitHub runs zero push/PR checks, `last-green` is absent from origin, `lint`, `test`, and `formal-pushout` failed on the last tag `v0.0.23` (2026-09-13), `staticcheck` skips `componentview` (Go 1.27 bug), and `nilaway` stays disabled.
+- **Compatibility (`+1`) and Interaction capability (`+2`):** Intentional trade-offs remain at the bottom. Ownership replaces standard Go idioms and web DOM tooling, and newcomers face custom languages and leeway vocabulary upfront. ADR-0389 is now accepted and [doc/SURFACE.md](../SURFACE.md) classifies 794 declared packages (78 `Stable`, 319 `Experimental`, ~90% outside `Stable`), while the host attention queue improves operability; [VERSIONING.md](../../VERSIONING.md) stays `draft` and API guarantees begin only at the first post-adoption release tag.
+- **Safety (`+3`, 11 neutrals):** Applies by analogy through explicit failure modes, ADR-0307 threat models, hazard notes on 768 env vars, opt-in `boxer_unattended`, and three formal suites testing deliberately unsafe models.
+
+### Overall takeaways
+
+1. **Automated checks over prose rules:** 22 `codelint` rules, 20 `lint.sh` steps, ratchet baselines, `contracts.sh`, `fairlead`, and `loopback.Gate` enforce conventions mechanically.
+2. **Measured claims over assertions:** 10 trials, 201 benchmarks, 299 headless scenes, and 3 formal suites test claims directly, even where nine trials remain unreviewed drafts.
+3. **Candid disclosure alongside a trunk-enforcement gap:** Almost every weakness here was first documented by the repo itself. Unprotected `main`, zero push CI, unsigned tags, untagged stability guarantees, and three months without a green release-tag CI run remain the top findings an external auditor would raise.
+
+## c. ISO 25010:2023 criteria
+
+Working summary of the nine ISO/IEC 25010:2023 characteristics (paraphrased, distinct from the normative standard).
+
+| Characteristic | Sub-characteristics | Working meaning |
+| --- | --- | --- |
+| **Functional suitability** | Completeness, correctness, appropriateness | Covers user tasks, gives accurate results, and avoids unnecessary detours. |
+| **Performance efficiency** | Time behaviour, resource utilization, capacity | Speed, resource use, and limits meet requirements and degrade predictably. |
+| **Compatibility** | Co-existence, interoperability | Shares environments cleanly and exchanges usable data with other systems. |
+| **Interaction capability** *(2011: Usability)* | Appropriateness recognizability, learnability, operability, user error protection, engagement, inclusivity, user assistance, self-descriptiveness | Users can judge fit, learn the tool, operate it safely, get help, see system state, and use it across diverse needs. |
+| **Reliability** | Faultlessness *(2011: Maturity)*, availability, fault tolerance, recoverability | Runs with few faults, stays available, contains failures visibly, and recovers state cleanly. |
+| **Security** | Confidentiality, integrity, non-repudiation, accountability, authenticity, resistance *(new in 2023)* | Protects data, resists tampering, traces actions, proves identity, and withstands attack or exhaustion. |
+| **Maintainability** | Modularity, reusability, analysability, modifiability, testability | Maintainers can isolate impact, reuse parts, diagnose defects, change code safely, and verify results. |
+| **Flexibility** *(2011: Portability)* | Adaptability, scalability, installability, replaceability | Adapts to new environments, scales with workload, installs cleanly, and replaces or swaps components. |
+| **Safety** *(new in 2023)* | Operational constraint, risk identification, fail safe, hazard warning, safe integration | Identifies risk, stays within safe bounds, warns operators, and reverts to a safe state on failure (applied by analogy). |
+
+> **Method and scope:** ISO 25010 evaluates *product* quality; most boxer premises are *architecture and process* choices, so grades judge directional influence on product quality at `75ebf6881` (2026-12-26). Trial figures are quoted with their §0 conditions and compared arms. Historical rows in [Assessments](#assessments) keep their frozen figures.
+
+## d. Marginals and top five strengths
+
+### Characteristic marginals (row sums)
+
+Counting `+` as `+1`, `○` as `0`, and `−` as `−1`. Net totals weight all practices equally and ignore magnitude, so read them as a coarse profile.
+
+| Rank | Characteristic | Facilitating | Neutral | Counteracting | Net |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Maintainability | 9 | 4 | 1 | +8 |
 | 1 | Flexibility | 8 | 6 | 0 | +8 |
@@ -392,71 +289,46 @@ Each characteristic marginalized over the fourteen practice columns, counting fa
 | 8 | Interaction capability | 6 | 4 | 4 | +2 |
 | 9 | Compatibility | 4 | 7 | 3 | +1 |
 
-The row marginals confirm the section-b reading with numbers: maintainability and flexibility tie at the top (+8 — maintainability with the broadest support at 9 facilitations), security and performance efficiency follow at +6, three characteristics draw no counteraction at all (flexibility, performance efficiency, safety), and the two deliberately-paid bills land exactly where the premises put them: interaction capability (+2, and the row with the most counteractions at 4) and compatibility (+1, the lowest net). Safety's +3 with eleven neutrals reflects limited applicability, not weakness.
+Maintainability and Flexibility tie at `+8` (Maintainability leads with 9 facilitations), followed by Security and Performance efficiency at `+6`. Three rows have zero counteractions, while the two intentional trade-offs rank lowest: Interaction capability (`+2`, 4 counteractions) and Compatibility (`+1`).
 
-### Marginalized practices — the column sums
+### Practice marginals (column sums)
 
-The same marginalization over the nine characteristic rows, per practice (shown in the matrix's footer row).
-
-| rank | practice | facilitating | neutral | counteracting | net |
+| Rank | Practice | Facilitating | Neutral | Counteracting | Net |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **TRI** · trials & measured claims | 8 | 1 | 0 | +8 |
-| 2 | **ENF** · enforcement-as-code & default-deny | 7 | 2 | 0 | +7 |
-| 3 | **P4** · dogfooding & self-measurement | 6 | 3 | 0 | +6 |
-| 4 | **SC1/2** · memory-safe pair, quarantined engine | 5 | 4 | 0 | +5 |
-| 4 | **ADR** · decision record & design-before-code | 5 | 4 | 0 | +5 |
-| 4 | **P3** · one data spine | 6 | 2 | 1 | +5 |
+| 1 | **TRI** · trials and measured claims | 8 | 1 | 0 | +8 |
+| 2 | **ENF** · automated gates and default-deny | 7 | 2 | 0 | +7 |
+| 3 | **P4** · dogfooding and self-measurement | 6 | 3 | 0 | +6 |
+| 4 | **SC1/2** · memory-safe pair, external engine | 5 | 4 | 0 | +5 |
+| 4 | **ADR** · decision records and upfront design | 5 | 4 | 0 | +5 |
+| 4 | **P3** · shared data model | 6 | 2 | 1 | +5 |
 | 7 | **P1** · dependency sovereignty | 4 | 4 | 1 | +3 |
-| 7 | **P2** · description languages & codegen | 4 | 4 | 1 | +3 |
+| 7 | **P2** · description languages and codegen | 4 | 4 | 1 | +3 |
 | 7 | **SC3** · immediate-mode UI over framed FFI | 4 | 4 | 1 | +3 |
 | 7 | **P7** · tiered interfaces | 3 | 6 | 0 | +3 |
 | 11 | **P5** · mechanical sympathy | 2 | 6 | 1 | +1 |
-| 12 | **P6** · one architect, machine-checked | 1 | 6 | 2 | −1 |
-| 13 | **RET** · retirement discipline, alpha surface | 1 | 5 | 3 | −2 |
-| 14 | **TBD** · trunk-based, CI at release only | 0 | 6 | 3 | −3 |
+| 12 | **P6** · single architect, machine-checked | 1 | 6 | 2 | −1 |
+| 13 | **RET** · clean removals, alpha stability | 1 | 5 | 3 | −2 |
+| 14 | **TBD** · trunk-based, workstation-first gates | 0 | 6 | 3 | −3 |
 
-The column marginals expose a clean split: the three strongest facilitators (TRI, ENF, P4) are the *meta*-practices — how the project measures, enforces, and records — while the substantive architectural bets net positive but pay real costs somewhere; the one data spine reaches the +5 tie with SC1/2 and ADR only because its remaining cost lands on learnability rather than on performance. The only net-negative columns are pure process choices: trunk-based CI-at-release (−3, the sole practice with zero facilitations), the alpha/no-shim surface (−2), and the single-architect model (−1). Every *architectural* commitment nets positive.
+Every architectural commitment nets positive, led by measurement (`TRI`), automated enforcement (`ENF`), and dogfooding (`P4`). The three net-negative columns are pure process and lifecycle choices: workstation-first / release-tag CI (`TBD`, `−3`), alpha removals (`RET`, `−2`), and single-author organization (`P6`, `−1`).
 
-### Top five fine-grained quality strengths
+### Top five quality strengths
 
-Ranked from the fine-grained evidence — the per-cell rationales, footnotes, and section-b analysis — not the coarse marginals. A sub-characteristic ranks high when three things coincide: several *independent* practices' facilitating evidence names it, the property is held by a gate that fails the build rather than by convention, and there is measured or recorded evidence in the tree. The count in each entry is the number of distinct practice columns whose cell rationale lands on that sub-characteristic.
+Ranked by converging practices, live automated enforcement, and verified evidence in the codebase.
 
-#### 1. Analysability — Maintainability
+1. **Analysability (Maintainability)** *(6 converging practices, enforced, measured)*: 430 ADRs (396 accepted, only 5 proposed), `boxer adr` traceability, `doclint`, introspection tables, `trailviewer`, provenance trailers, dated trial rules, and in-tree dependencies make impact analysis clear. Caveat: `packageprops.Review` markers (ADR-0131) remain unbuilt.
+2. **Testability (Maintainability)** *(6 converging practices, enforced, measured)*: 16,715 Go tests, 201 benchmarks, 48 fuzzers, 454 Rust tests, and 299 headless `.scene.md` traces pair with bit-identical Go/SQL goldens, reproducible parity checks, `widgets/conformance`, `apptest`, `contracts.sh`, and a throwaway ClickHouse integration lane (`--strict-skips`). Untested Go packages fell from 18.3% (November 2026) to 14.8% (126/850).
+3. **Fault tolerance (Reliability)** *(4 converging practices, enforced in live code)*: Moved ahead of supply-chain integrity at `75ebf6881` because every control runs in production: strict query framing (ADR-0142), `fairlead` + `taskread.Pass`, `loopback.Gate` (`CS018`), `wscarrier.rs` bind/origin gates, `JournalProof`, `BOXER_TRAIL_REQUIRED` retry, `ph` non-`Frame` panic guards (ADR-0386), `registration.Fail` (ADR-0396), `chversion.Floor`, and ADR-0387 named-column checks.
+4. **Supply-chain integrity and authenticity (Security)** *(4 converging practices, mostly enforced)*: CycloneDX license gate, `extbin` (`CS012`, 21 programs), `rust-dep-sources` (ADR-0363), SHA-256 font checks, reproducible `h3.wasm` and host builds, OSV advisory scans, cooldown-gated updates, and airgapped bundles. Ranked fourth because SSH-signed tags (ADR-0085 SD8) stay unpractised across all 23 tags and hosted `vuln.yaml`/`licenses.yaml` have not run since `v0.0.23` (2026-09-13).
+5. **Installability (Flexibility)** *(4 converging practices, measured)*: Airgapped builds, static Go binaries, reproducible build checks, empty `./tags`, small gokrazy images (109–119 MB base; 380 MB with `clickhouse-local`), and zero-install browser-tab WASM bundles. Caveats: native Rust hosts link glibc dynamically (7 glibc files in appliance images; musl-static M4 unverified), and browser tabs download a multi-dozen-MB WASM bundle.
 
-*6 converging practices · enforced · measured*
-
-The single strongest quality in the repository. Six columns converge on it: the ADR corpus records why (199 append-only decisions with supersession discipline); `boxer adr` makes decision↔code traceability queryable data (mandatory ADR-NNNN markers, implementation-degree crossed against status); dogfooding lands code volume, coverage, review state, and provenance as facts; the trials rules keep quantitative prose contradictable ("dated or live", "never refresh a frozen number"); sovereignty puts every load-bearing line in-tree and readable; and the single-architect premise compensates itself with recorded intent. Enforced by doclint's invariant→enforcer table and drift-triggered re-review; measured by the weekly codestat lane.
-
-#### 2. Testability — Maintainability
-
-*6 converging practices · enforced · measured*
-
-8,808 test functions and — more telling — the bespoke apparatus: golden corpora that must decode bit-identically across Go and SQL (ADR-0106), byte-reproducible WASM parity, the stateful-widget gate that fails `go test` before a rendering bug can surface (ADR-0013), frame-hash deterministic screenshot capture (ADR-0057), a headless accessibility-tree driver that tests the GUI without a compositor (ADR-0154), property-based testing, and Tier-1 ADRs that must name "the lane that goes red". The mirror caveat from the fine-grained analysis stands: the apparatus is deep where it exists, and about one package in five carries no test file (18.3% at `a04226707`).
-
-#### 3. Integrity & authenticity of the supply chain — Security
-
-*4 converging practices · enforced · measured*
-
-The sovereignty premise operationalized end to end: CycloneDX SBOM feeding an in-tree license gate, SSH-signed release tags with verify-before-build refusal decided in ADR-0085 but not practised (Assessments, 2026-11-20), every external binary resolved through the audited `extbin` chokepoint (codelint CS012 at Error), SHA256-pinned fonts and assets, pinned toolchains with Dependabot cooldowns, and airgapped build bundles whose non-vendorable residue is named rather than hidden. The xz-utils class of attack is the explicitly cited adversary, and the whole chain is mechanized, not policy prose.
-
-#### 4. Fault tolerance — Reliability
-
-*4 converging practices · enforced by construction*
-
-Default-deny recurs independently in three subsystems — a query result without its terminal frame reads as *incomplete*, never complete (ADR-0142); the introspection and query-run listeners refuse a non-loopback bind and fail loudly (ADR-0082; other listeners bind what they are given, Assessments 2026-11-20); confinement of sealed data derives from a registry lookup, never a heuristic over SQL text (ADR-0145). Around that: memory safety removes whole crash classes, the one large unsafe component runs quarantined out-of-process, and commit protocols make partial state unrepresentable ("a snapshot is complete exactly when its root row exists"). The failing party is never required to report its own failure.
-
-#### 5. Installability — Flexibility
-
-*4 converging practices · measured*
-
-An unusually strong showing for a stack this deep: fully offline/airgapped builds (`GOPROXY=off`, vendored sysroots, `GOTOOLCHAIN=local`), `CGO_ENABLED=0` static Go binaries with the musl-static path cleared, an empty required build-tag set so a consumer needs no flags, and bootable appliance images at a measured 109–119 MB whose runtime surface is countable (`ldd` lists four files for the software rasterizer). The A/B image pair even isolates its one variable — the two images differ by exactly one file — so the installation story is itself experimentally controlled.
-
-Near misses, in order: accountability (the append-only fact trail plus per-commit provenance trailers — kept out of the five only because it overlaps the supply-chain entry), adaptability (one app source unchanged across desktop, browser, and appliance), self-descriptiveness (runtime introspection tables, generated registries), and resource utilization (mechanical sympathy's measured defaults). The symmetric bottom of the fine-grained ranking, for contrast: learnability and ecosystem-facing interoperability — the two costs the premises explicitly agreed to pay.
+**Near misses and weak spots:** Accountability and tamper-evidence, Adaptability, Self-descriptiveness, and Resource utilization rank just behind the top five. Learnability and ecosystem compatibility rank lowest, matching boxer's stated trade-offs.
 
 ## Further reading
 
-- [why-boxer](./why-boxer.md) — the seven premises with their costs and failure modes; the source of the P-columns.
-- [positioning-statement](./positioning-statement.md) — the same bets stated for a prospective adopter.
-- [iso25010-temperament](./iso25010-temperament.md) — the companion: the same reading with the figures removed, written to age differently.
-- [ENGINEERING_PRACTICES](../ENGINEERING_PRACTICES.md) — the CI surface, the gates, and §10's register of deliberate absences.
-- [doc/trials](../trials/README.md) — the measurement protocols every quantitative cell here draws on.
+- [why-boxer.md](./why-boxer.md): the seven premises, costs, and failure modes.
+- [positioning-statement.md](./positioning-statement.md): summary for prospective adopters.
+- [agentic-layer.md](./agentic-layer.md): chat coordinator, grants, journal, labels, exits, and SQL bounds.
+- [iso25010-temperament.md](./iso25010-temperament.md): figure-free companion written to outlive dated measurements.
+- [ENGINEERING_PRACTICES.md](../ENGINEERING_PRACTICES.md): local gates, GitHub workflows, static analysis, and known absences.
+- [doc/trials/README.md](../trials/README.md): measurement protocol and §0 citation rules.

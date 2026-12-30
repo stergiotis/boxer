@@ -69,7 +69,7 @@ func TestCacheHeaderIsStable(t *testing.T) {
 	hdr := buf.Bytes()[:headerBytes]
 	id := testIdentity()
 	require.Equal(t, "BXPK", string(hdr[offMagic:offMagic+4]))
-	require.Equal(t, uint32(1), binary.LittleEndian.Uint32(hdr[offVersion:offVersion+4]))
+	require.Equal(t, uint32(2), binary.LittleEndian.Uint32(hdr[offVersion:offVersion+4]))
 	require.Equal(t, id.Hash[:], hdr[offHash:offHash+32])
 	require.Equal(t, uint64(id.SizeBytes), binary.LittleEndian.Uint64(hdr[offSize:offSize+8]))
 	require.Equal(t, uint64(id.ModTimeUnixNano), binary.LittleEndian.Uint64(hdr[offModTime:offModTime+8]))
@@ -156,6 +156,11 @@ func TestCacheRejectsMalformedFiles(t *testing.T) {
 			msg:  "version",
 		},
 		{
+			name: "oneByteVersion",
+			file: patched(func(file []byte) { binary.LittleEndian.PutUint32(file[offVersion:], 1) }),
+			msg:  "version",
+		},
+		{
 			name: "reserved",
 			file: patched(func(file []byte) { binary.LittleEndian.PutUint16(file[offReserved:], 1) }),
 			msg:  "reserved",
@@ -177,7 +182,7 @@ func TestCacheRejectsMalformedFiles(t *testing.T) {
 		},
 		{
 			name: "outOfRangePeak",
-			file: patched(func(file []byte) { file[headerBytes+4] = 0x80 }),
+			file: patched(func(file []byte) { binary.LittleEndian.PutUint16(file[headerBytes+4:], 0x8000) }),
 			msg:  "out of range",
 		},
 		{
@@ -188,25 +193,27 @@ func TestCacheRejectsMalformedFiles(t *testing.T) {
 		{
 			name: "minExceedsMax",
 			file: patched(func(file []byte) {
-				// Level 0 channel 0 mins start at headerBytes; maxs follow binCounts[0] bytes later.
+				// Level 0 channel 0 mins start at headerBytes; maxs follow binCounts[0] values later.
 				bins0 := int(p.Bins(0))
-				hi := int8(50)
-				lo := int8(-50)
-				file[headerBytes] = byte(hi)
-				file[headerBytes+bins0] = byte(lo)
+				hi := int16(50)
+				lo := int16(-50)
+				binary.LittleEndian.PutUint16(file[headerBytes:], uint16(hi))
+				binary.LittleEndian.PutUint16(file[headerBytes+2*bins0:], uint16(lo))
 			}),
 			msg: "min exceeds max",
 		},
 		{
 			name: "parentDisagreesWithChildren",
 			file: patched(func(file []byte) {
-				// The last byte of the file is the top-level max of the last channel.
-				last := len(file) - 1
-				if int8(file[last]) == 127 {
-					file[last] = byte(int8(126))
+				// The last value of the file is the top-level max of the last channel.
+				last := file[len(file)-2:]
+				v := int16(binary.LittleEndian.Uint16(last))
+				if v == peaks.QuantFullScale {
+					v--
 				} else {
-					file[last] = byte(int8(file[last]) + 1)
+					v++
 				}
+				binary.LittleEndian.PutUint16(last, uint16(v))
 			}),
 			msg: "parent bin disagrees",
 		},

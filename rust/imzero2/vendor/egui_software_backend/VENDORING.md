@@ -35,10 +35,11 @@ one egui minor bump measured so far cost zero lines in the render core.
 
 ## Deltas against upstream
 
-Everything below is a deletion, a version pin or an API adaptation, with two
-exceptions that change behaviour: the last two rows. One adds a term to the
-primitive cache's key; the other narrows which triangle pairs are drawn as
-rectangles. No raster routine was touched.
+Everything below is a deletion, a version pin or an API adaptation, with three
+exceptions that change behaviour: the last three rows. One adds a term to the
+primitive cache's key; one narrows which triangle pairs are drawn as
+rectangles; one corrects which texel a nearest texture shows. No raster routine
+was touched.
 
 | What | Why |
 | --- | --- |
@@ -55,6 +56,7 @@ rectangles. No raster routine was touched.
 | `EguiSoftwareRender::{set_textures, free_textures}` widened from private to `pub` | the host has to apply a pass's texture deltas on frames nobody consumes pixels for — deltas are incremental, so dropping them corrupts a later viewer's texture state. Both call sites are marked `// boxer delta:` in `src/lib.rs`. |
 | the primitive cache key includes a per-texture revision (`texture_revisions`, `texture_epoch`), bumped by every delta `set_textures` applies and dropped by `free_textures` | upstream keys a cached primitive on the texture's *id*; a texture replaced or patched in place under an unchanged mesh then keeps its cached raster and the old pixels stay on screen — observed on the host with an image re-uploaded under a still frame (`doc/trials/image-upload-cost`), and pinned by `softraster::tests::texture_mutated_in_place_still_repaints`. The cost: a pass that adds a glyph to the font atlas rasterizes the text it draws again once. Marked `// boxer delta:` in `src/lib.rs`; not yet offered upstream. |
 | a triangle pair is drawn as a rectangle only when its texture runs along the screen axes in the same sense as its corners (`tri_uvs_follow_corners`) | `draw_rect` steps the texture from the least uv at the least corner. Text turned by a quarter turn is still made of axis-aligned quads, with the texture turned inside them, and the quads whose rotated corners came out exactly on the rectangle were drawn with the upright glyph stretched into the turned box. Such a pair now stays two triangles, which interpolate the texture as given. Marked `// boxer delta:` in `src/render.rs`; not yet offered upstream. |
+| `sample_bilinear` hands a nearest, clamped texture to `sample_nearest` | the half texel a bilinear blend subtracts was applied to nearest textures too, so they were drawn half a texel off. On a ring texture drawn in two parts the left edge showed the newest column. Pinned by `softraster::tests::a_nearest_texture_shows_the_texel_under_the_uv`. Marked `// boxer delta:` in `src/egui_texture.rs`; not yet offered upstream. |
 
 ## How this copy is built
 

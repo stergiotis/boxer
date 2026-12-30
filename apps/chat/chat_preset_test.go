@@ -267,11 +267,9 @@ func TestCeilingNote_namesTheServerToAWindowThatCanReachIt(t *testing.T) {
 	assert.Empty(t, sessionDestinationOfURL(""))
 }
 
-// The server named to the model is the one a play window opens on:
-// CLICKHOUSE_ENDPOINT before CLICKHOUSE_URL, and the right to keep session
-// data sets on it is named with the same host and port.
+// The server named to the model is the one a play window opens on, and the
+// right to keep session data sets on it is named with the same host and port.
 func TestTheServerNamedIsTheOnePlayOpensOn(t *testing.T) {
-	envtest.Set(t, clickhouseenv.URL, "http://localhost:8123/")
 	envtest.Set(t, clickhouseenv.Endpoint, "http://ch.example:9000")
 	assert.Equal(t, "clickhouse:ch.example:9000", serverDestination())
 	assert.Equal(t, "clickhouse-session:ch.example:9000", sessionDestination())

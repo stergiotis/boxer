@@ -73,8 +73,8 @@ func TestViewHidesDotNamesSortsDirsFirstAndFilters(t *testing.T) {
 
 	st.SetSort(SortBySize, true)
 	rows = st.view(st.read(fsys, "."), false, nil, nil)
-	assert.Equal(t, []string{"zeta", "src", "empty", "docs", "big.bin", "readme.md"}, names(rows),
-		"descending flips within each group and directories stay first")
+	assert.Equal(t, []string{"docs", "empty", "src", "zeta", "big.bin", "readme.md"}, names(rows),
+		"directories stay first, and in name order: they have no size")
 }
 
 func TestFilterMatchesAnswersForAnyPath(t *testing.T) {
@@ -194,13 +194,13 @@ func TestKeepDecidesWhatIsARow(t *testing.T) {
 	}
 
 	re := regexp.MustCompile(`(?i)\.go$`)
-	res, err := walkSearch(context.Background(), fsys, ".", re, false, noSrc, &searchFeed{}, noReport)
+	res, err := walkSearch(context.Background(), fsys, ".", re, false, false, noSrc, &searchFeed{}, noReport)
 	require.NoError(t, err)
 	assert.Empty(t, res.rows, "a refused directory is not walked, so nothing beneath it matches")
 
 	m := &matchFS{MapFS: fixture()}
 	onlyMain := func(e Entry) bool { return e.Name == "main.go" }
-	res, err = runSearch(context.Background(), m, ".", re, false, onlyMain, &searchFeed{}, noReport)
+	res, err = runSearch(context.Background(), m, ".", re, false, false, onlyMain, &searchFeed{}, noReport)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"src/main.go"}, paths(res.rows), "a store's answer passes the predicate match by match")
 }
@@ -231,7 +231,7 @@ func TestWalkSearchFindsMatchesAtAnyDepth(t *testing.T) {
 		notes = append(notes, note)
 	}
 	feed := &searchFeed{}
-	res, err := walkSearch(ctx, fsys, ".", re, false, nil, feed, report)
+	res, err := walkSearch(ctx, fsys, ".", re, false, false, nil, feed, report)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"src/main.go", "src/util/u.go"}, sortedPaths(res.rows))
 	assert.False(t, res.more)
@@ -242,28 +242,28 @@ func TestWalkSearchFindsMatchesAtAnyDepth(t *testing.T) {
 	assert.Equal(t, uint64(progressScale), shares[len(shares)-1], "and ends whole")
 	assert.Contains(t, notes[len(notes)-1], "2 matches")
 
-	res, err = walkSearch(ctx, fsys, ".", regexp.MustCompile("(?i)keep"), false, nil, &searchFeed{}, noReport)
+	res, err = walkSearch(ctx, fsys, ".", regexp.MustCompile("(?i)keep"), false, false, nil, &searchFeed{}, noReport)
 	require.NoError(t, err)
 	assert.Empty(t, res.rows, "a dot-name is hidden, below the root as at it")
-	res, err = walkSearch(ctx, fsys, ".", regexp.MustCompile("(?i)keep"), true, nil, &searchFeed{}, noReport)
+	res, err = walkSearch(ctx, fsys, ".", regexp.MustCompile("(?i)keep"), true, false, nil, &searchFeed{}, noReport)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"empty/.keep"}, paths(res.rows), "unless hidden names are shown")
 
-	res, err = walkSearch(ctx, fsys, "src", regexp.MustCompile(`(?i)u\.go$`), false, nil, &searchFeed{}, noReport)
+	res, err = walkSearch(ctx, fsys, "src", regexp.MustCompile(`(?i)u\.go$`), false, false, nil, &searchFeed{}, noReport)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"src/util/u.go"}, paths(res.rows), "under the directory given, through one the pattern does not name")
 	assert.Equal(t, "util/u.go", relTo("src", res.rows[0].Path), "and shown relative to it")
 
-	res, err = walkSearch(ctx, fsys, "src", regexp.MustCompile("(?i)^zeta"), false, nil, &searchFeed{}, noReport)
+	res, err = walkSearch(ctx, fsys, "src", regexp.MustCompile("(?i)^zeta"), false, false, nil, &searchFeed{}, noReport)
 	require.NoError(t, err)
 	assert.Empty(t, res.rows, "the search is rooted at the directory given")
 
-	_, err = walkSearch(ctx, fsys, "no/such", re, false, nil, &searchFeed{}, noReport)
+	_, err = walkSearch(ctx, fsys, "no/such", re, false, false, nil, &searchFeed{}, noReport)
 	assert.Error(t, err, "an unreadable first directory is the search's error")
 
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
-	_, err = walkSearch(gone, fsys, ".", re, false, nil, &searchFeed{}, noReport)
+	_, err = walkSearch(gone, fsys, ".", re, false, false, nil, &searchFeed{}, noReport)
 	assert.ErrorIs(t, err, context.Canceled, "a cancelled walk stops before its next read")
 }
 
@@ -273,12 +273,12 @@ func TestWalkSearchSaysWhichCapStoppedIt(t *testing.T) {
 	for i := 0; i < walkMaxDirs+10; i++ {
 		wide["d"+strconv.Itoa(i)+"/hit.txt"] = &fstest.MapFile{}
 	}
-	res, err := walkSearch(context.Background(), wide, ".", regexp.MustCompile(`hit`), false, nil, &searchFeed{}, noReport)
+	res, err := walkSearch(context.Background(), wide, ".", regexp.MustCompile(`hit`), false, false, nil, &searchFeed{}, noReport)
 	require.NoError(t, err)
 	assert.True(t, res.more, "more matches than the list shows: the pattern is too wide")
 	assert.False(t, res.unread)
 
-	res, err = walkSearch(context.Background(), wide, ".", regexp.MustCompile(`nothing-is-called-this`), false, nil, &searchFeed{}, noReport)
+	res, err = walkSearch(context.Background(), wide, ".", regexp.MustCompile(`nothing-is-called-this`), false, false, nil, &searchFeed{}, noReport)
 	require.NoError(t, err)
 	assert.True(t, res.unread, "directories left unread: the tree is too big, whatever the pattern")
 	assert.False(t, res.more)
@@ -297,7 +297,7 @@ func TestRunSearchAsksTheFileSystemFirst(t *testing.T) {
 	re := regexp.MustCompile(`(?i)\.GO$`)
 
 	var totals []uint64
-	res, err := runSearch(ctx, m, ".", re, false, nil, &searchFeed{}, func(_, total uint64, _ string) { totals = append(totals, total) })
+	res, err := runSearch(ctx, m, ".", re, false, false, nil, &searchFeed{}, func(_, total uint64, _ string) { totals = append(totals, total) })
 	require.NoError(t, err)
 	assert.Equal(t, 1, m.calls, "one call answers")
 	assert.Equal(t, []uint64{0}, totals, "of a length nobody can see into: indeterminate")
@@ -305,12 +305,12 @@ func TestRunSearchAsksTheFileSystemFirst(t *testing.T) {
 	assert.False(t, res.rows[0].ModTime.IsZero(), "rows carry the info the answer had")
 
 	m.err = errors.ErrUnsupported
-	res, err = runSearch(ctx, m, ".", regexp.MustCompile(`(?i)u\.go$`), false, nil, &searchFeed{}, noReport)
+	res, err = runSearch(ctx, m, ".", regexp.MustCompile(`(?i)u\.go$`), false, false, nil, &searchFeed{}, noReport)
 	require.NoError(t, err, "ErrUnsupported is the cue to walk")
 	assert.Equal(t, []string{"src/util/u.go"}, paths(res.rows))
 
 	m.err = errors.New("server gone")
-	_, err = runSearch(ctx, m, ".", re, false, nil, &searchFeed{}, noReport)
+	_, err = runSearch(ctx, m, ".", re, false, false, nil, &searchFeed{}, noReport)
 	assert.ErrorContains(t, err, "server gone", "any other failure is reported, not walked around")
 }
 
@@ -515,12 +515,12 @@ func TestOutlineErrorIsAChildRow(t *testing.T) {
 }
 
 func TestHumanBytesAndTime(t *testing.T) {
-	assert.Equal(t, "0 B", humanBytes(0))
-	assert.Equal(t, "1023 B", humanBytes(1023))
-	assert.Equal(t, "1.0 KiB", humanBytes(1024))
-	assert.Equal(t, "1.5 MiB", humanBytes(3<<19))
-	assert.Equal(t, "", formatTime(time.Time{}))
-	assert.Len(t, formatTime(time.Unix(0, 0)), len("2006-01-02 15:04"))
+	assert.Equal(t, "0 B", SizeText(0))
+	assert.Equal(t, "1023 B", SizeText(1023))
+	assert.Equal(t, "1.0 KiB", SizeText(1024))
+	assert.Equal(t, "1.5 MiB", SizeText(3<<19))
+	assert.Equal(t, "", TimeText(time.Time{}))
+	assert.Len(t, TimeText(time.Unix(0, 0)), len("2006-01-02 15:04"))
 }
 
 func TestApplySelectionModes(t *testing.T) {

@@ -112,20 +112,53 @@ func (inst ApprovalPolicy) Path(t agentrun.TierE) ApprovalTierE {
 //
 // The decision is one of the harness's three (ADR-0310 §SD3); the guard
 // only refuses or asks, it never widens what a caller may do.
-func Decide(label agentrun.Label, sink Sink, policy ApprovalPolicy) (d harness.DecisionE, tier ApprovalTierE, reason string) {
-	if label.Tier <= sink.Clearance {
+func decideConfidentiality(tier agentrun.TierE, sink Sink, policy ApprovalPolicy) (d harness.DecisionE, path ApprovalTierE, reason string) {
+	if tier <= sink.Clearance {
 		return harness.DecisionAllow, ApprovalTierFree, ""
 	}
-	where := label.Tier.String() + " content leaves by " + sink.Kind.String() + " " + sink.Edge + " (cleared " + sink.Clearance.String() + ")"
-	switch tier = policy.Path(label.Tier); tier {
-	case ApprovalTierFree:
-		return harness.DecisionDeny, tier, where + " only below the clearance: the policy maps " + label.Tier.String() + " to free, which opens nothing above it"
-	case ApprovalTierPerson:
-		return harness.DecisionAsk, tier, where + " only with the person's recorded justification"
-	case ApprovalTierOrganisation:
-		return harness.DecisionDeny, tier, where + " only with an organisation approver's decision, and no organisation path is wired"
+	evalTier := func(t agentrun.TierE) (harness.DecisionE, ApprovalTierE, string) {
+		where := t.String() + " content leaves by " + sink.Kind.String() + " " + sink.Edge + " (cleared " + sink.Clearance.String() + ")"
+		switch p := policy.Path(t); p {
+		case ApprovalTierFree:
+			return harness.DecisionDeny, p, where + " only below the clearance: the policy maps " + t.String() + " to free, which opens nothing above it"
+		case ApprovalTierPerson:
+			return harness.DecisionAsk, p, where + " only with the person's recorded justification"
+		case ApprovalTierOrganisation:
+			return harness.DecisionDeny, p, where + " only with an organisation approver's decision, and no organisation path is wired"
+		default:
+			return harness.DecisionDeny, ApprovalTierNever, t.String() + " content never leaves by " + sink.Kind.String() + " " + sink.Edge + " (cleared " + sink.Clearance.String() + ")"
+		}
 	}
-	return harness.DecisionDeny, ApprovalTierNever, label.Tier.String() + " content never leaves by " + sink.Kind.String() + " " + sink.Edge + " (cleared " + sink.Clearance.String() + ")"
+	// Evaluate the target tier first; if it already denies, keep its exact
+	// path and reason. Otherwise verify monotonicity across every lower tier
+	// above the clearance so a higher tier can never receive a looser verdict
+	// than a lower tier blocked above the same clearance.
+	d, path, reason = evalTier(tier)
+	if d == harness.DecisionDeny {
+		return d, path, reason
+	}
+	for mid := sink.Clearance + 1; mid < tier; mid++ {
+		md, mp, mr := evalTier(mid)
+		if md == harness.DecisionDeny {
+			return md, mp, tier.String() + " content is blocked above " + sink.Clearance.String() + " because " + mr
+		}
+	}
+	return d, path, reason
+}
+
+func Decide(label agentrun.Label, sink Sink, policy ApprovalPolicy) (d harness.DecisionE, tier ApprovalTierE, reason string) {
+	confDecision, confPath, confReason := decideConfidentiality(label.Tier, sink, policy)
+	if confDecision == harness.DecisionDeny {
+		return confDecision, confPath, confReason
+	}
+	if sink.CheckLevel && label.Level > sink.MaxLevel {
+		intReason := label.Level.String() + " integrity content requires the person's endorsement before leaving by " + sink.Kind.String() + " " + sink.Edge + " (max " + sink.MaxLevel.String() + ")"
+		if confDecision == harness.DecisionAsk {
+			return harness.DecisionAsk, ApprovalTierPerson, confReason + "; " + intReason
+		}
+		return harness.DecisionAsk, ApprovalTierPerson, intReason
+	}
+	return confDecision, confPath, confReason
 }
 
 // Approval is an exit above a channel's free tier that was approved: the

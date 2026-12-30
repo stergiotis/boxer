@@ -15,7 +15,10 @@
 // beside the medians of both sides in the matrix's own units.
 //
 // Noise — a label of −1 — is left out of the tree's fit and counted, and is
-// part of the rest a contrast compares against. Results are a function of
-// the input alone: candidate splits tie-break by feature then threshold,
-// ranks tie by averaging, and the fit is single-threaded.
+// part of the rest a contrast compares against. For binary item matrices
+// rather than continuous features, [ExplainItems] computes per-item Fisher
+// exact association statistics and beam-searched conjunctions ranked by
+// weighted relative accuracy. Results are a function of the input alone:
+// candidate splits tie-break by feature then threshold, ranks tie by
+// averaging, and the fit is single-threaded.
 package explain

@@ -2,6 +2,7 @@ package rutter
 
 import (
 	"cmp"
+	"context"
 	"slices"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -50,13 +51,13 @@ type OrderOptions struct {
 }
 
 func (inst OrderOptions) withDefaults() OrderOptions {
-	if inst.Balance <= 0 || inst.Balance >= 0.5 {
+	if !(inst.Balance > 0 && inst.Balance < 0.5) {
 		inst.Balance = 0.25
 	}
 	if inst.LeafSize <= 0 {
 		inst.LeafSize = 32
 	}
-	if inst.Directions == nil {
+	if len(inst.Directions) == 0 {
 		inst.Directions = [][2]float64{{1, 0}, {0, 1}, {1, 1}, {1, -1}}
 	}
 	return inst
@@ -127,6 +128,8 @@ func (u undirected) numNodes() int32 { return int32(len(u.first) - 1) }
 // works on subsets of the global adjacency, told apart by a stamp per
 // node, so no induced subgraph is ever copied.
 type dissector struct {
+	ctx  context.Context
+	err  error
 	u    undirected
 	x, y []float64
 	opts OrderOptions
@@ -161,11 +164,24 @@ type dissector struct {
 // coordinates per node. Disconnected input is fine: components are
 // ordered one after another.
 func InertialFlowOrder(g *Graph, x, y []float64, opts OrderOptions) (o Order) {
+	o, _ = InertialFlowOrderContext(context.Background(), g, x, y, opts)
+	return
+}
+
+// InertialFlowOrderContext is [InertialFlowOrder] with context cancellation.
+func InertialFlowOrderContext(ctx context.Context, g *Graph, x, y []float64, opts OrderOptions) (o Order, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	opts = opts.withDefaults()
 	u := newUndirected(g)
 	n := u.numNodes()
+	if len(x) < int(n) || len(y) < int(n) {
+		panic("rutter.InertialFlowOrder: coordinate slices shorter than graph nodes")
+	}
 	d := &dissector{
-		u: u, x: x, y: y, opts: opts,
+		ctx: ctx,
+		u:   u, x: x, y: y, opts: opts,
 		rank:   make([]int32, n),
 		next:   n,
 		active: make([]int32, n),
@@ -181,17 +197,27 @@ func InertialFlowOrder(g *Graph, x, y []float64, opts OrderOptions) (o Order) {
 		d.rank[v] = -1
 	}
 	d.dissect(all)
+	if d.err != nil {
+		return Order{}, d.err
+	}
 	o.Rank = d.rank
 	o.Node = make([]int32, n)
 	for v, r := range o.Rank {
 		o.Node[r] = int32(v)
 	}
-	return
+	return o, nil
 }
 
 // dissect orders the nodes of one part. The slice is the dissector's to
 // reuse once the call returns.
 func (d *dissector) dissect(nodes []int32) {
+	if d.err != nil {
+		return
+	}
+	if err := d.ctx.Err(); err != nil {
+		d.err = err
+		return
+	}
 	k := int32(len(nodes))
 	if k == 0 {
 		return
@@ -210,6 +236,9 @@ func (d *dissector) dissect(nodes []int32) {
 	if len(comps) > 1 {
 		for _, c := range comps {
 			d.dissect(c)
+			if d.err != nil {
+				return
+			}
 		}
 		return
 	}
@@ -291,7 +320,12 @@ func (d *dissector) bisect(nodes []int32, id int32) (sep, rest []int32) {
 			d.proj[i] = dir[0]*d.x[v] + dir[1]*d.y[v]
 			d.order[i] = int32(i)
 		}
-		slices.SortFunc(d.order, func(a, b int32) int { return cmp.Compare(d.proj[a], d.proj[b]) })
+		slices.SortFunc(d.order, func(a, b int32) int {
+			if c := cmp.Compare(d.proj[a], d.proj[b]); c != 0 {
+				return c
+			}
+			return cmp.Compare(nodes[a], nodes[b])
+		})
 		sources := make([]int32, b)
 		for i := range b {
 			sources[i] = nodes[d.order[i]]

@@ -28,11 +28,8 @@ func (p *Plot) SetupAxisNotation(axis AxisE, notator finddivisions.NotatorI) *Pl
 	if p.warnIfLocked("SetupAxisNotation") {
 		return p
 	}
-	if axis == AxisY1 {
-		p.st.y.notator = notator
-	} else {
-		p.st.x.notator = notator
-	}
+	p.activateAxis(axis)
+	p.st.axis(axis).notator = notator
 	return p
 }
 

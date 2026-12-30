@@ -54,7 +54,7 @@ func newServiceFixture(t *testing.T) (f *serviceFixture) {
 	require.NoError(t, err)
 	require.NoError(t, f.w.Start(context.Background()))
 	t.Cleanup(f.w.Stop)
-	f.client = NewClient(f.bus.NewClient("apps/consumer", ClientCaps()))
+	f.client = NewClient(f.bus.NewClient("apps/consumer", ClientCapsFor("svc.kind")))
 	return
 }
 
@@ -71,7 +71,7 @@ func (f *serviceFixture) eventually(t *testing.T, id string, state string) {
 	require.Eventually(t, func() bool { return f.state(t, id) == state }, 2*time.Second, 5*time.Millisecond, "job %s should reach %s", id, state)
 }
 
-// An app with ClientCaps and no store handle enqueues, and the worker
+// An app with ClientCapsFor and no store handle enqueues, and the worker
 // claims within the wake rather than the poll; the row it gets back is
 // attributed to the sender (ADR-0234 §SD1).
 func TestClientEnqueueIsAttributedAndWakesTheWorker(t *testing.T) {
@@ -140,7 +140,8 @@ func TestClientCancelAndRetry(t *testing.T) {
 	assert.False(t, found)
 }
 
-// The list verb filters by state and kind and honours the limit.
+// The list verb filters by state and kind and honours the limit; an admin
+// client sees every kind while a kind-scoped client sees only its declared kinds.
 func TestClientList(t *testing.T) {
 	f := newServiceFixture(t)
 	later := time.Now().Add(time.Hour)
@@ -150,22 +151,29 @@ func TestClientList(t *testing.T) {
 	}
 	require.NoError(t, f.store.Enqueue(context.Background(), watchbillstore.Job{ID: "other", Kind: "other.kind", State: watchbillstore.StateDiscarded, Queue: "default"}))
 
-	all, err := f.client.List(t.Context(), nil, nil, 0)
+	// Kind-scoped consumer sees only svc.kind rows.
+	mine, err := f.client.List(t.Context(), nil, nil, 0)
+	require.NoError(t, err)
+	assert.Len(t, mine, 3)
+
+	// Admin client sees all kinds.
+	admin := NewClient(f.bus.NewClient("apps/admin", AdminCaps()))
+	all, err := admin.List(t.Context(), nil, nil, 0)
 	require.NoError(t, err)
 	assert.Len(t, all, 4)
-	queued, err := f.client.List(t.Context(), []string{watchbillstore.StateQueued}, nil, 0)
+	queued, err := admin.List(t.Context(), []string{watchbillstore.StateQueued}, nil, 0)
 	require.NoError(t, err)
 	assert.Len(t, queued, 3)
 	two, err := f.client.List(t.Context(), nil, []string{"svc.kind"}, 2)
 	require.NoError(t, err)
 	assert.Len(t, two, 2)
-	other, err := f.client.List(t.Context(), []string{watchbillstore.StateDiscarded}, []string{"other.kind"}, 0)
+	other, err := admin.List(t.Context(), []string{watchbillstore.StateDiscarded}, []string{"other.kind"}, 0)
 	require.NoError(t, err)
 	require.Len(t, other, 1)
 	assert.Equal(t, "other", other[0].ID)
 }
 
-// A client without ClientCaps is refused by the bus before the worker
+// A client without ClientCapsFor is refused by the bus before the worker
 // hears anything; a payload whose op disagrees with its subject, or an
 // unknown backoff class, is refused with a reason rather than dropped.
 func TestServiceRefusals(t *testing.T) {
@@ -175,7 +183,7 @@ func TestServiceRefusals(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, inprocbus.ErrPermissionViolation)
 
-	raw := f.bus.NewClient("apps/raw", ClientCaps())
+	raw := f.bus.NewClient("apps/raw", ClientCapsFor("svc.kind"))
 	payload, err := buscodec.Encode(watchbillrequest.WatchbillRequest{Op: watchbillrequest.OpCancel, Id: "x"})
 	require.NoError(t, err)
 	b, err := raw.Request(t.Context(), SubjectJob(watchbillrequest.OpGet), payload)
@@ -190,6 +198,68 @@ func TestServiceRefusals(t *testing.T) {
 	assert.Contains(t, err.Error(), "backoff")
 	_, err = f.client.Enqueue(t.Context(), Request{})
 	require.Error(t, err)
+}
+
+// Kind-prefix capabilities isolate unrelated apps while letting collaborating
+// apps share a declared kind namespace across enqueue, get, list, cancel, and retry.
+func TestKindIsolationEnforcedAcrossAllVerbs(t *testing.T) {
+	f := newServiceFixture(t)
+	later := time.Now().Add(time.Hour)
+
+	mailA := NewClient(f.bus.NewClient("apps/mail", ClientCapsFor("mail.")))
+	mailB := NewClient(f.bus.NewClient("apps/mailsync", ClientCapsFor("mail.")))
+	other := NewClient(f.bus.NewClient("apps/other", ClientCapsFor("other.")))
+	unscoped := NewClient(f.bus.NewClient("apps/unscoped", ClientCapsFor()))
+
+	// Collaborating apps sharing "mail." can enqueue, inspect, list, cancel, and retry each other's mail.* jobs.
+	job, err := mailA.Enqueue(t.Context(), Request{Kind: "mail.sync", Subject: "acct-1", RunAfter: later})
+	require.NoError(t, err)
+	got, found, err := mailB.Get(t.Context(), job.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "mail.sync", got.Kind)
+
+	// Unrelated app cannot enqueue into mail.*, nor get, list, cancel, or retry the mail job.
+	_, err = other.Enqueue(t.Context(), Request{Kind: "mail.sync", RunAfter: later})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not authorised")
+
+	_, _, err = other.Get(t.Context(), job.ID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not authorised")
+	assert.NotContains(t, err.Error(), "mail.sync", "refused get must not leak the job's kind")
+
+	_, err = other.List(t.Context(), nil, []string{"mail.sync"}, 0)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not authorised")
+
+	listed, err := other.List(t.Context(), nil, nil, 0)
+	require.NoError(t, err)
+	assert.Empty(t, listed, "unfiltered list excludes kinds the sender is not authorised for")
+
+	_, err = other.Cancel(t.Context(), job.ID, "hijack")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not authorised")
+	assert.NotContains(t, err.Error(), "mail.sync", "refused cancel must not leak the job's kind")
+	assert.Equal(t, watchbillstore.StateQueued, f.state(t, job.ID), "refused cancel must not mutate job")
+
+	// Collaborator cancels the job, then unrelated app cannot retry it.
+	ok, err := mailB.Cancel(t.Context(), job.ID, "legit")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, watchbillstore.StateCancelled, f.state(t, job.ID))
+
+	_, err = other.Retry(t.Context(), job.ID, "hijack")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not authorised")
+	assert.NotContains(t, err.Error(), "mail.sync", "refused retry must not leak the job's kind")
+	assert.Equal(t, watchbillstore.StateCancelled, f.state(t, job.ID), "refused retry must not mutate job")
+
+	// Empty ClientCapsFor() grants no kind access (fail-closed), and SubjectKindPattern("") is empty.
+	assert.Empty(t, SubjectKindPattern(""))
+	_, err = unscoped.Enqueue(t.Context(), Request{Kind: "mail.sync", RunAfter: later})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not authorised")
 }
 
 // keelson('watchbill_worker') is one row for this process's worker: what

@@ -6,41 +6,74 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 )
 
-// SubjectAllowed returns true if any cap in caps with a matching direction
-// covers the given subject under NATS-style pattern matching. dir is the
-// caller's intent (CapDirectionPub when publishing, CapDirectionSub when
-// subscribing); a cap with CapDirectionBoth satisfies either.
+// SubjectAllowed returns true iff dir is a valid non-zero direction bitmask
+// (Pub, Sub, or Both) and every requested direction bit is satisfied by at
+// least one structurally valid cap in caps.
 //
-// Subscribing to _INBOX.* subjects via public Subscribe is always refused,
-// even when a client's cap slice names _INBOX: reply inboxes are bound
-// internally by Request/OpenInbox so no client can eavesdrop on another's
-// replies.
+//   - For Pub: subject must be concrete (ValidateSubject == nil) and matched
+//     by a cap carrying CapDirectionPub.
+//   - For Sub: subject must be a valid pattern (ValidatePattern == nil) that
+//     does not overlap _INBOX (including wildcard patterns starting with '*'
+//     or '>'), covered without wildcard escalation (PatternCovers) by a cap
+//     carrying CapDirectionSub.
+//   - For Both: both Pub and Sub must hold independently, so separate Pub and
+//     Sub caps combine as an exact bitmask union.
 func SubjectAllowed(caps []app.SubjectFilter, subject string, dir app.CapDirectionE) (allowed bool) {
-	if dir == app.CapDirectionSub && (subject == app.SubjectRootInbox || strings.HasPrefix(subject, InboxPrefix)) {
+	if !dir.IsValid() {
 		return false
 	}
-	for _, c := range caps {
-		if !directionAllows(c.Direction, dir) {
-			continue
+	if dir&app.CapDirectionPub != 0 {
+		if ValidateSubject(subject) != nil {
+			return false
 		}
-		if dir == app.CapDirectionSub {
-			if PatternCovers(c.Pattern, subject) {
-				allowed = true
-				return
-			}
-		} else if Match(c.Pattern, subject) {
-			allowed = true
-			return
+		if !allowedPub(caps, subject) {
+			return false
 		}
 	}
-	return
+	if dir&app.CapDirectionSub != 0 {
+		if ValidatePattern(subject) != nil || overlapsInbox(subject) {
+			return false
+		}
+		if !allowedSub(caps, subject) {
+			return false
+		}
+	}
+	return true
 }
 
-func directionAllows(have, want app.CapDirectionE) (ok bool) {
-	if have == app.CapDirectionBoth {
-		ok = true
-		return
+func allowedPub(caps []app.SubjectFilter, subject string) bool {
+	for _, c := range caps {
+		if !c.Direction.IsValid() || c.Direction&app.CapDirectionPub == 0 {
+			continue
+		}
+		if ValidatePattern(c.Pattern) != nil {
+			continue
+		}
+		if Match(c.Pattern, subject) {
+			return true
+		}
 	}
-	ok = have == want
-	return
+	return false
+}
+
+func allowedSub(caps []app.SubjectFilter, pattern string) bool {
+	for _, c := range caps {
+		if !c.Direction.IsValid() || c.Direction&app.CapDirectionSub == 0 {
+			continue
+		}
+		if ValidatePattern(c.Pattern) != nil {
+			continue
+		}
+		if PatternCovers(c.Pattern, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// overlapsInbox reports whether pattern could match any _INBOX subject,
+// including wildcard patterns whose first token is '*' or '>'.
+func overlapsInbox(pattern string) bool {
+	first, _, _ := strings.Cut(pattern, ".")
+	return first == "" || first == app.SubjectRootInbox || first == "*" || first == ">"
 }

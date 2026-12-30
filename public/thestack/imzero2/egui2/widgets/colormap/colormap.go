@@ -69,14 +69,25 @@ const (
 type Config struct {
 	// Palette holds RGBA u32 stops in 0xRRGGBBAA layout. Length ≥ 2.
 	Palette []uint32
+	// Boundaries optionally defines explicit ascending discrete band edges
+	// b_0 < b_1 < ... < b_k (length ≥ 2, all finite). When valid, values in
+	// [b_j, b_{j+1}) (and b_k in the top band) map to band j of k = len-1
+	// discrete palette levels, and Range() reports [b_0, b_k]. Takes
+	// precedence over Bins.
+	Boundaries []float64
 	// DataMin / DataMax delimit the sample range that maps to [0, 1] of
 	// the palette. Samples outside this range are recoloured via
-	// UnderflowColor / OverflowColor.
+	// UnderflowColor / OverflowColor. Ignored as range endpoints when valid
+	// Boundaries are configured.
 	DataMin float64
 	DataMax float64
 	// LinThresh sets the linear core half-width for ScaleSymLogE. Non-positive
 	// values default to 1.0 (see EffectiveLinThresh). Ignored by other scales.
 	LinThresh float64
+	// Bins optionally quantizes the normalized [0, 1] palette domain into
+	// Bins uniform discrete bands (active when Bins >= 2 and Boundaries is
+	// not configured). Zero or 1 keeps continuous interpolation.
+	Bins uint16
 	// BadColor substitutes samples that are NaN or ±Inf (matplotlib
 	// set_bad equivalent). Default transparent (Map zero-allocs on this).
 	BadColor color.NRGBA
@@ -108,9 +119,126 @@ func NewConfig(palette []uint32, min, max float64) *Config {
 	}
 }
 
-// Range returns the data range [DataMin, DataMax] this config maps onto the
-// palette. A legend widget uses it as the value axis.
-func (inst *Config) Range() (min, max float64) { return inst.DataMin, inst.DataMax }
+// validBoundaries reports whether b defines at least one valid discrete band
+// (at least two finite, strictly ascending thresholds).
+func validBoundaries(b []float64) bool {
+	if len(b) < 2 {
+		return false
+	}
+	prev := b[0]
+	if math.IsNaN(prev) || math.IsInf(prev, 0) {
+		return false
+	}
+	for i := 1; i < len(b); i++ {
+		cur := b[i]
+		if math.IsNaN(cur) || math.IsInf(cur, 0) || !(cur > prev) {
+			return false
+		}
+		prev = cur
+	}
+	return true
+}
+
+// HasValidBoundaries reports whether Boundaries holds at least two strictly
+// ascending finite thresholds.
+func (inst *Config) HasValidBoundaries() bool {
+	return validBoundaries(inst.Boundaries)
+}
+
+// IsDiscrete reports whether the configuration maps values into discrete
+// bands (via valid Boundaries or Bins >= 2).
+func (inst *Config) IsDiscrete() bool {
+	return validBoundaries(inst.Boundaries) || inst.Bins >= 2
+}
+
+// BandCount returns the number of discrete bands (len(Boundaries)-1 when valid
+// Boundaries are set, int(Bins) when Bins >= 2, or 0 for continuous mode).
+func (inst *Config) BandCount() int {
+	if validBoundaries(inst.Boundaries) {
+		return len(inst.Boundaries) - 1
+	}
+	if inst.Bins >= 2 {
+		return int(inst.Bins)
+	}
+	return 0
+}
+
+// BandColor returns the packed RGBA (0xRRGGBBAA) colour assigned to discrete
+// band index j in [0, BandCount()-1], clamping out-of-range indices. When the
+// configuration is continuous (BandCount() == 0), returns Palette[0].
+func (inst *Config) BandColor(j int) uint32 {
+	if len(inst.Palette) == 0 {
+		return 0
+	}
+	k := inst.BandCount()
+	if k <= 0 {
+		return inst.Palette[0]
+	}
+	if j < 0 {
+		j = 0
+	}
+	if j >= k {
+		j = k - 1
+	}
+	return bandPaletteColor(inst.Palette, j, k)
+}
+
+func bandPaletteColor(palette []uint32, j, k int) uint32 {
+	if k <= 1 {
+		return paletteLerp(palette, 0.5)
+	}
+	return paletteLerp(palette, float64(j)/float64(k-1))
+}
+
+func quantizeNormalized(t float64, bins int) float64 {
+	if bins < 2 {
+		return t
+	}
+	j := int(math.Floor(t * float64(bins)))
+	if j < 0 {
+		j = 0
+	}
+	if j >= bins {
+		j = bins - 1
+	}
+	return float64(j) / float64(bins-1)
+}
+
+// boundaryBand finds the band index j in [0, len(b)-2] for a finite value v
+// given strictly ascending boundaries b (len >= 2). Values below b[0] report
+// under=true (band 0); values above b[len-1] report over=true (band len-2).
+func boundaryBand(b []float64, v float64) (band int, under, over bool) {
+	k := len(b) - 1
+	if v < b[0] {
+		return 0, true, false
+	}
+	if v > b[k] {
+		return k - 1, false, true
+	}
+	if v == b[k] {
+		return k - 1, false, false
+	}
+	// Binary search for largest j in [0, k-1] with b[j] <= v.
+	lo, hi := 0, k-1
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		if b[mid] <= v {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo, false, false
+}
+
+// Range returns the active data range [min, max] this config maps onto the
+// palette. When valid Boundaries are set, returns [Boundaries[0], Boundaries[last]].
+func (inst *Config) Range() (min, max float64) {
+	if validBoundaries(inst.Boundaries) {
+		return inst.Boundaries[0], inst.Boundaries[len(inst.Boundaries)-1]
+	}
+	return inst.DataMin, inst.DataMax
+}
 
 // IsLog reports whether the scale is logarithmic, so a legend can place
 // log-spaced ticks. Db is linear in decibels, so it reports false.
@@ -125,55 +253,56 @@ func (inst *Config) EffectiveLinThresh() float64 {
 	return inst.LinThresh
 }
 
-// Normalize returns the 0..1 palette position for value under the configured
-// scale, clamped to [0, 1] — the single-value form of the per-scale math in Map.
-// Domain-invalid values (non-positive under Log/Db, negative under Sqrt),
-// NaN, and degenerate ranges return 0.
+// Normalize returns the continuous 0..1 palette position for value under the
+// configured scale, clamped to [0, 1] — the single-value form of the per-scale
+// math in Map. Domain-invalid values (non-positive under Log/Db, negative under
+// Sqrt), NaN, and degenerate ranges return 0.
 func (inst *Config) Normalize(value float64) (t float64) {
+	dataMin, dataMax := inst.Range()
 	switch inst.Scale {
 	case ScaleLogE:
-		if value <= 0 || inst.DataMin <= 0 || inst.DataMax <= 0 {
+		if value <= 0 || dataMin <= 0 || dataMax <= 0 {
 			return 0
 		}
-		logMin := math.Log10(inst.DataMin)
-		logSpan := math.Log10(inst.DataMax) - logMin
+		logMin := math.Log10(dataMin)
+		logSpan := math.Log10(dataMax) - logMin
 		if !(logSpan > 0) {
 			return 0
 		}
 		t = (math.Log10(value) - logMin) / logSpan
 	case ScaleDbE:
-		span := inst.DataMax - inst.DataMin
+		span := dataMax - dataMin
 		if !(span > 0) || value <= 0 {
 			return 0
 		}
-		t = (10*math.Log10(value) - inst.DataMin) / span
+		t = (10*math.Log10(value) - dataMin) / span
 	case ScaleSqrtE:
-		if value < 0 || inst.DataMin < 0 || !(inst.DataMax > inst.DataMin) {
+		if value < 0 || dataMin < 0 || !(dataMax > dataMin) {
 			return 0
 		}
-		sMin := math.Sqrt(inst.DataMin)
-		sSpan := math.Sqrt(inst.DataMax) - sMin
+		sMin := math.Sqrt(dataMin)
+		sSpan := math.Sqrt(dataMax) - sMin
 		if !(sSpan > 0) {
 			return 0
 		}
 		t = (math.Sqrt(value) - sMin) / sSpan
 	case ScaleSymLogE:
-		if !(inst.DataMax > inst.DataMin) {
+		if !(dataMax > dataMin) {
 			return 0
 		}
 		lt := inst.EffectiveLinThresh()
-		tMin := finddivisions.SymLogForward(inst.DataMin, lt)
-		tSpan := finddivisions.SymLogForward(inst.DataMax, lt) - tMin
+		tMin := finddivisions.SymLogForward(dataMin, lt)
+		tSpan := finddivisions.SymLogForward(dataMax, lt) - tMin
 		if !(tSpan > 0) {
 			return 0
 		}
 		t = (finddivisions.SymLogForward(value, lt) - tMin) / tSpan
 	default: // ScaleLinearE
-		span := inst.DataMax - inst.DataMin
+		span := dataMax - dataMin
 		if !(span > 0) {
 			return 0
 		}
-		t = (value - inst.DataMin) / span
+		t = (value - dataMin) / span
 	}
 	if !(t > 0) {
 		t = 0
@@ -184,27 +313,38 @@ func (inst *Config) Normalize(value float64) (t float64) {
 	return
 }
 
-// At returns the interpolated palette colour (0xRRGGBBAA) for value — the
-// gradient sample a legend draws, and the per-cell colour the implot heatmap
-// routes take. Uses the same Normalize + palette lerp as Map, so the legend
-// matches the rendered texture exactly.
+// At returns the palette colour (0xRRGGBBAA) for value — the gradient sample
+// a legend draws, and the per-cell colour the implot heatmap and scatter
+// routes take. Uses the same scaling and discrete quantization (Boundaries or
+// Bins) as Map, so the legend matches the rendered data exactly.
 //
-// NaN and ±Inf substitute BadColor, as they do in Map. Without that guard a
-// non-number reached paletteLerp as a NaN palette position, where int(NaN) is
-// math.MinInt64 and the palette index panicked — which is what a sparse
-// heatmap (a grid with a cell nothing filled) did to every caller.
-//
-// Values OUTSIDE [DataMin, DataMax] clamp to the palette endpoints here rather
-// than substituting UnderflowColor / OverflowColor as Map does. That
-// divergence is deliberate and is the reason this is not simply Map-of-one: At
-// is also the gradient sampler a legend walks and the fill a treemap cell
-// takes, and those callers want the endpoint colour — the substitution colours
-// default to transparent, which would blank them.
+// NaN and ±Inf substitute BadColor, as they do in Map. Values outside the
+// active range clamp to the palette endpoints here rather than substituting
+// UnderflowColor / OverflowColor as Map does.
 func (inst *Config) At(value float64) uint32 {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return nrgbaToRGBAu32(inst.BadColor)
 	}
-	return paletteLerp(inst.Palette, inst.Normalize(value))
+	if validBoundaries(inst.Boundaries) {
+		k := len(inst.Boundaries) - 1
+		if (inst.Scale == ScaleLogE || inst.Scale == ScaleDbE) && value <= 0 {
+			return bandPaletteColor(inst.Palette, 0, k)
+		}
+		if inst.Scale == ScaleSqrtE && value < 0 {
+			return bandPaletteColor(inst.Palette, 0, k)
+		}
+		v := value
+		if inst.Scale == ScaleDbE {
+			v = 10.0 * math.Log10(value)
+		}
+		j, _, _ := boundaryBand(inst.Boundaries, v)
+		return bandPaletteColor(inst.Palette, j, k)
+	}
+	t := inst.Normalize(value)
+	if inst.Bins >= 2 {
+		t = quantizeNormalized(t, int(inst.Bins))
+	}
+	return paletteLerp(inst.Palette, t)
 }
 
 // IndexAt quantizes value to the nearest of n equispaced palette slots. Used by
@@ -257,6 +397,59 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 	underRGBA := nrgbaToRGBAu32(inst.UnderflowColor)
 	overRGBA := nrgbaToRGBAu32(inst.OverflowColor)
 
+	var bandLUT [256]uint32
+	if validBoundaries(inst.Boundaries) {
+		b := inst.Boundaries
+		k := len(b) - 1
+		if k <= len(bandLUT) {
+			for j := range k {
+				bandLUT[j] = bandPaletteColor(inst.Palette, j, k)
+			}
+		}
+		for i, v := range src {
+			f := float64(v)
+			switch {
+			case math.IsNaN(f) || math.IsInf(f, 0):
+				stats.BadSamples++
+				dst[i] = badRGBA
+			case (inst.Scale == ScaleLogE || inst.Scale == ScaleDbE) && f <= 0:
+				stats.Underflow++
+				dst[i] = underRGBA
+			case inst.Scale == ScaleSqrtE && f < 0:
+				stats.Underflow++
+				dst[i] = underRGBA
+			default:
+				val := f
+				if inst.Scale == ScaleDbE {
+					val = 10.0 * math.Log10(f)
+				}
+				j, under, over := boundaryBand(b, val)
+				switch {
+				case under:
+					stats.Underflow++
+					dst[i] = underRGBA
+				case over:
+					stats.Overflow++
+					dst[i] = overRGBA
+				default:
+					if k <= len(bandLUT) {
+						dst[i] = bandLUT[j]
+					} else {
+						dst[i] = bandPaletteColor(inst.Palette, j, k)
+					}
+				}
+			}
+		}
+		return
+	}
+
+	bins := int(inst.Bins)
+	if bins >= 2 && bins <= len(bandLUT) {
+		for j := range bins {
+			bandLUT[j] = bandPaletteColor(inst.Palette, j, bins)
+		}
+	}
+
 	switch inst.Scale {
 	case ScaleLinearE:
 		span := inst.DataMax - inst.DataMin
@@ -279,7 +472,7 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 				dst[i] = overRGBA
 			default:
 				t := (f - min) * invSpan
-				dst[i] = paletteLerp(inst.Palette, t)
+				dst[i] = sampleColor(inst.Palette, &bandLUT, bins, t)
 			}
 		}
 	case ScaleLogE:
@@ -306,7 +499,7 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 				dst[i] = overRGBA
 			default:
 				t := (math.Log10(f) - logMin) * invLogSpan
-				dst[i] = paletteLerp(inst.Palette, t)
+				dst[i] = sampleColor(inst.Palette, &bandLUT, bins, t)
 			}
 		}
 	case ScaleDbE:
@@ -335,7 +528,7 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 					dst[i] = overRGBA
 				default:
 					t := (dBVal - inst.DataMin) * invSpan
-					dst[i] = paletteLerp(inst.Palette, t)
+					dst[i] = sampleColor(inst.Palette, &bandLUT, bins, t)
 				}
 			}
 		}
@@ -363,7 +556,7 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 				dst[i] = overRGBA
 			default:
 				t := (math.Sqrt(f) - sMin) * invSpan
-				dst[i] = paletteLerp(inst.Palette, t)
+				dst[i] = sampleColor(inst.Palette, &bandLUT, bins, t)
 			}
 		}
 	case ScaleSymLogE:
@@ -404,13 +597,33 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 				} else {
 					t = (finddivisions.SymLogForward(f, lt) - tMin) / tSpan
 				}
-				dst[i] = paletteLerp(inst.Palette, t)
+				dst[i] = sampleColor(inst.Palette, &bandLUT, bins, t)
 			}
 		}
 	default:
 		panic("colormap: unknown Scale value")
 	}
 	return
+}
+
+func sampleColor(palette []uint32, bandLUT *[256]uint32, bins int, t float64) uint32 {
+	if bins < 2 {
+		return paletteLerp(palette, t)
+	}
+	var j int
+	if t > 0 {
+		j = int(math.Floor(t * float64(bins)))
+		if j < 0 {
+			j = 0
+		}
+		if j >= bins {
+			j = bins - 1
+		}
+	}
+	if bins <= len(bandLUT) {
+		return bandLUT[j]
+	}
+	return bandPaletteColor(palette, j, bins)
 }
 
 // paletteLerp samples palette at t ∈ [0, 1] with per-channel linear

@@ -2,10 +2,12 @@ package algo
 
 import (
 	"context"
+	"math"
 	"math/rand/v2"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -38,7 +40,7 @@ type BetweennessResult struct {
 	Sources int
 	// Sampled reports that Score is an estimate.
 	Sampled bool
-	Truncation
+	limit.Truncation
 }
 
 // bcChunk is the fixed number of sources per job. Partials are folded in
@@ -52,13 +54,16 @@ const bcChunk = 16
 // order after every wave.
 func Betweenness(ctx context.Context, e *engine.Engine, g *csr.Graph, opts BetweennessOptions) (r BetweennessResult, err error) {
 	e = engineOrDefault(e)
+	if opts.Pivots < 0 {
+		err = eb.Build().Int("pivots", opts.Pivots).Errorf("pivots must be non-negative")
+		return
+	}
 	n := g.NumVertices()
 	r.Score = make([]float64, n)
 	if n == 0 {
 		return
 	}
 	var sources []int32
-	scale := 1.0
 	switch {
 	case opts.Sources != nil:
 		for _, s := range opts.Sources {
@@ -77,7 +82,6 @@ func Betweenness(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Betwe
 			sources = allSlots(n)
 		} else {
 			sources = samplePivots(n, k, opts.Seed)
-			scale = float64(n) / float64(k)
 			r.Sampled = true
 		}
 	default:
@@ -106,7 +110,7 @@ func Betweenness(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Betwe
 	}
 	for wave := 0; wave < chunks; wave += workers {
 		if engine.ContextDone(ctx) {
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			break
 		}
 		used := min(workers, chunks-wave)
@@ -122,9 +126,10 @@ func Betweenness(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Betwe
 		r.Sources += min(used*bcChunk, len(sources)-wave*bcChunk)
 	}
 	if r.Sampled && !r.Truncated {
-		r.Truncation = truncatedBy(LimitPivots)
+		r.Truncation = truncatedBy(limit.LimitPivots)
 	}
-	if scale != 1 {
+	if r.Sampled && r.Sources > 0 {
+		scale := float64(n) / float64(r.Sources)
 		for v := range n {
 			r.Score[v] *= scale
 		}
@@ -140,25 +145,31 @@ func allSlots(n int) []int32 {
 	return s
 }
 
-// samplePivots draws k distinct slots with a seeded generator, in the order
-// drawn.
+// samplePivots draws k distinct slots uniformly without replacement in O(k)
+// time and space via Floyd's algorithm with a seeded generator.
 func samplePivots(n, k int, seed uint64) []int32 {
 	rng := rand.New(rand.NewPCG(seed, seed^0x9E3779B97F4A7C15))
-	perm := rng.Perm(n)
-	s := make([]int32, k)
-	for i := range k {
-		s[i] = int32(perm[i])
+	chosen := make(map[int32]struct{}, k)
+	s := make([]int32, 0, k)
+	for j := n - k; j < n; j++ {
+		t := int32(rng.IntN(j + 1))
+		if _, dup := chosen[t]; dup {
+			t = int32(j)
+		}
+		chosen[t] = struct{}{}
+		s = append(s, t)
 	}
 	return s
 }
 
 type bcScratch struct {
-	dist  []int32
-	sigma []float64
-	delta []float64
-	order []int32 // BFS visitation order
-	queue []int32
-	buf   []int32
+	dist     []int32
+	sigma    []float64
+	logSigma []float64
+	delta    []float64
+	order    []int32 // BFS visitation order
+	queue    []int32
+	buf      []int32
 }
 
 func newBCScratch(n int) *bcScratch {
@@ -172,6 +183,19 @@ func newBCScratch(n int) *bcScratch {
 	}
 }
 
+func logAddExp(a, b float64) float64 {
+	if math.IsInf(a, -1) {
+		return b
+	}
+	if math.IsInf(b, -1) {
+		return a
+	}
+	if a < b {
+		a, b = b, a
+	}
+	return a + math.Log1p(math.Exp(b-a))
+}
+
 // brandesSource accumulates the dependencies of source s into acc.
 func brandesSource(g *csr.Graph, dir engine.DirectionE, s int32, sc *bcScratch, acc []float64) {
 	fill(sc.dist, -1)
@@ -182,6 +206,7 @@ func brandesSource(g *csr.Graph, dir engine.DirectionE, s int32, sc *bcScratch, 
 	sc.dist[s] = 0
 	sc.sigma[s] = 1
 	sc.queue = append(sc.queue, s)
+	overflowed := false
 	for head := 0; head < len(sc.queue); head++ {
 		v := sc.queue[head]
 		sc.order = append(sc.order, v)
@@ -192,15 +217,52 @@ func brandesSource(g *csr.Graph, dir engine.DirectionE, s int32, sc *bcScratch, 
 			}
 			if sc.dist[w] == sc.dist[v]+1 {
 				sc.sigma[w] += sc.sigma[v]
+				if math.IsInf(sc.sigma[w], 0) {
+					overflowed = true
+				}
+			}
+		}
+	}
+	if !overflowed {
+		for i := len(sc.order) - 1; i >= 0; i-- {
+			w := sc.order[i]
+			coeff := (1 + sc.delta[w]) / sc.sigma[w]
+			for _, v := range engine.Backward(g, w, dir, &sc.buf) {
+				if sc.dist[v] == sc.dist[w]-1 {
+					sc.delta[v] += sc.sigma[v] * coeff
+				}
+			}
+			if w != s {
+				acc[w] += sc.delta[w]
+			}
+		}
+		return
+	}
+	if len(sc.logSigma) < len(sc.sigma) {
+		sc.logSigma = make([]float64, len(sc.sigma))
+	}
+	negInf := math.Inf(-1)
+	for _, v := range sc.order {
+		sc.logSigma[v] = negInf
+	}
+	sc.logSigma[s] = 0
+	for _, v := range sc.order {
+		dv := sc.dist[v]
+		lsv := sc.logSigma[v]
+		for _, w := range engine.Forward(g, v, dir, &sc.buf) {
+			if sc.dist[w] == dv+1 {
+				sc.logSigma[w] = logAddExp(sc.logSigma[w], lsv)
 			}
 		}
 	}
 	for i := len(sc.order) - 1; i >= 0; i-- {
 		w := sc.order[i]
-		coeff := (1 + sc.delta[w]) / sc.sigma[w]
+		dw := sc.dist[w]
+		lsw := sc.logSigma[w]
+		factor := 1 + sc.delta[w]
 		for _, v := range engine.Backward(g, w, dir, &sc.buf) {
-			if sc.dist[v] == sc.dist[w]-1 {
-				sc.delta[v] += sc.sigma[v] * coeff
+			if sc.dist[v] == dw-1 {
+				sc.delta[v] += math.Exp(sc.logSigma[v]-lsw) * factor
 			}
 		}
 		if w != s {

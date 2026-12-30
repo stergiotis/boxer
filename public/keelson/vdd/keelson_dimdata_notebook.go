@@ -32,6 +32,10 @@ var (
 	// last one in use.
 	MembNotebookLaunchHistory = KeelsonHrNkRegistry.MustBegin("notebookLaunchHistory", 292).
 					MustAddRestriction("textArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
+	// MembNotebookLaunchDraft names the draft the text is of (ADR-0441). The
+	// ordinal continues after mdeditLaunchBook.
+	MembNotebookLaunchDraft = KeelsonHrNkRegistry.MustBegin("notebookLaunchDraft", 294).
+				MustAddRestriction("u64Array", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
 )
 
 // The launch config of the notebook creator, an app that is gone (ADR-0424,

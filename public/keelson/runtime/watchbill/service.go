@@ -9,11 +9,17 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/watchbillreply"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/watchbillrequest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
+
+// busCapsLookupI is the narrow live-cap lookup satisfied by *inprocbus.Client.
+type busCapsLookupI interface {
+	ClientCapsOf(appId app.AppIdT, instanceKey uint64) (caps []app.SubjectFilter, ok bool)
+}
 
 // ErrUnattested refuses an enqueue whose on-behalf-of context the
 // dispatcher did not confirm — or that no dispatcher could confirm
@@ -48,11 +54,41 @@ func (inst *Worker) attest(msg *app.Msg, req watchbillrequest.WatchbillRequest) 
 	return
 }
 
+// senderCaps returns the sender's live bus caps (or, on non-inprocbus
+// transports without live cap lookup, its registered manifest caps). A closed
+// inprocbus client returns ok=false rather than falling back to static caps.
+func (inst *Worker) senderCaps(msg *app.Msg) (caps []app.SubjectFilter, ok bool) {
+	if msg == nil || msg.Sender == "" {
+		return nil, false
+	}
+	if lookup, hasLookup := inst.cfg.Bus.(busCapsLookupI); hasLookup {
+		return lookup.ClientCapsOf(msg.Sender, msg.SenderInstance)
+	}
+	if m, found := app.DefaultRegistry.LookupManifest(msg.Sender); found {
+		return m.Caps, true
+	}
+	return nil, false
+}
+
+// senderMayAccessKind reports whether msg's sender holds a live bus capability
+// (or, on non-inprocbus transports, a registered manifest capability) covering
+// SubjectKindPrefix + kind for publishing.
+func (inst *Worker) senderMayAccessKind(msg *app.Msg, kind string) (ok bool) {
+	if kind == "" {
+		return false
+	}
+	caps, hasCaps := inst.senderCaps(msg)
+	if !hasCaps {
+		return false
+	}
+	return inprocbus.SubjectAllowed(caps, SubjectKindPrefix+kind, app.CapDirectionPub)
+}
+
 // The client protocol is served by the worker (ADR-0234 §SD1): the process
 // that holds the store answers `runtime.watchbill.job.<op>` on the bus, so an app
-// with a bus client and [ClientCaps] reaches the queue without a store
-// handle. The five verbs are River's client verbs. Every answer is a
-// watchbillreply.WatchbillReply: a refusal is Ok false with a Reason.
+// with a bus client and [ClientCapsFor] reaches its declared job-kind namespaces
+// without a store handle. The five verbs are River's client verbs. Every answer
+// is a watchbillreply.WatchbillReply: a refusal is Ok false with a Reason.
 //
 // Attribution is the envelope's: an enqueue records Msg.Sender as the
 // job's owner app, and a cancel or retry names the sender in its event
@@ -83,11 +119,11 @@ func (inst *Worker) handleRequest(msg *app.Msg) {
 	op := strings.TrimPrefix(msg.Subject, SubjectJobPrefix)
 	req, err := buscodec.Decode[watchbillrequest.WatchbillRequest](msg.Payload)
 	if err != nil {
-		inst.refuse(msg.Reply, "watchbill: malformed request: "+err.Error())
+		inst.refuse(msg, "watchbill: malformed request: "+err.Error())
 		return
 	}
 	if req.Op != "" && req.Op != op {
-		inst.refuse(msg.Reply, "watchbill: op in subject ("+op+") and payload ("+req.Op+") disagree")
+		inst.refuse(msg, "watchbill: op in subject ("+op+") and payload ("+req.Op+") disagree")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
@@ -97,23 +133,23 @@ func (inst *Worker) handleRequest(msg *app.Msg) {
 	case watchbillrequest.OpEnqueue:
 		reply, err = inst.opEnqueue(ctx, msg, req)
 	case watchbillrequest.OpCancel:
-		reply, err = inst.opVerb(ctx, msg.Sender, req, RequestCancel)
+		reply, err = inst.opVerb(ctx, msg, req, RequestCancel)
 	case watchbillrequest.OpRetry:
-		reply, err = inst.opVerb(ctx, msg.Sender, req, Retry)
+		reply, err = inst.opVerb(ctx, msg, req, Retry)
 	case watchbillrequest.OpGet:
-		reply, err = inst.opGet(ctx, req)
+		reply, err = inst.opGet(ctx, msg, req)
 	case watchbillrequest.OpList:
-		reply, err = inst.opList(ctx, req)
+		reply, err = inst.opList(ctx, msg, req)
 	default:
-		inst.refuse(msg.Reply, "watchbill: unknown op: "+op)
+		inst.refuse(msg, "watchbill: unknown op: "+op)
 		return
 	}
 	if err != nil {
 		inst.log.Warn().Err(err).Str("op", op).Str("sender", string(msg.Sender)).Msg("watchbill: request failed")
-		inst.refuse(msg.Reply, err.Error())
+		inst.refuse(msg, err.Error())
 		return
 	}
-	inst.reply(msg.Reply, reply)
+	inst.reply(msg, reply)
 }
 
 // opEnqueue writes the row, rings its own doorbell and announces the row,
@@ -121,6 +157,12 @@ func (inst *Worker) handleRequest(msg *app.Msg) {
 // owes for every row it flushes.
 func (inst *Worker) opEnqueue(ctx context.Context, msg *app.Msg, req watchbillrequest.WatchbillRequest) (reply watchbillreply.WatchbillReply, err error) {
 	sender := msg.Sender
+	if req.Kind == "" {
+		return reply, errors.New("watchbill: enqueue needs a job kind")
+	}
+	if !inst.senderMayAccessKind(msg, req.Kind) {
+		return reply, errors.New("watchbill: sender is not authorised for job kind " + req.Kind)
+	}
 	obo, err := inst.attest(msg, req)
 	if err != nil {
 		return
@@ -165,14 +207,24 @@ func (inst *Worker) opEnqueue(ctx context.Context, msg *app.Msg, req watchbillre
 	return
 }
 
-// opVerb is cancel or retry: the verb on the row, the sender in the
-// note, a wake so a cancel of this worker's own job is honoured now, and
-// the announcement after the event row.
-func (inst *Worker) opVerb(ctx context.Context, sender app.AppIdT, req watchbillrequest.WatchbillRequest, verb func(context.Context, StoreI, string, string, string, time.Time) (bool, error)) (reply watchbillreply.WatchbillReply, err error) {
+// opVerb is cancel or retry: check kind authorisation on the target job before
+// mutating it, then apply the verb with the sender in the note, wake the
+// worker, and announce the row.
+func (inst *Worker) opVerb(ctx context.Context, msg *app.Msg, req watchbillrequest.WatchbillRequest, verb func(context.Context, StoreI, string, string, string, time.Time) (bool, error)) (reply watchbillreply.WatchbillReply, err error) {
 	if req.Id == "" {
 		return reply, eh.Errorf("watchbill: the verb needs a job id")
 	}
-	note := "asked by " + string(sender)
+	existing, found, err := inst.cfg.Store.Get(ctx, req.Id)
+	if err != nil {
+		return
+	}
+	if !found {
+		return replyOf(inst.now(), false, "watchbill: no such job", nil), nil
+	}
+	if !inst.senderMayAccessKind(msg, existing.Kind) {
+		return replyOf(inst.now(), false, "watchbill: sender is not authorised for this job", nil), nil
+	}
+	note := "asked by " + string(msg.Sender)
 	if req.Note != "" {
 		note += ": " + req.Note
 	}
@@ -195,7 +247,7 @@ func (inst *Worker) opVerb(ctx context.Context, sender app.AppIdT, req watchbill
 	return replyOf(inst.now(), false, "watchbill: the job is "+job.State+", which the verb does not apply to", []watchbillstore.Job{job}), nil
 }
 
-func (inst *Worker) opGet(ctx context.Context, req watchbillrequest.WatchbillRequest) (reply watchbillreply.WatchbillReply, err error) {
+func (inst *Worker) opGet(ctx context.Context, msg *app.Msg, req watchbillrequest.WatchbillRequest) (reply watchbillreply.WatchbillReply, err error) {
 	if req.Id == "" {
 		return reply, eh.Errorf("watchbill: get needs a job id")
 	}
@@ -206,15 +258,40 @@ func (inst *Worker) opGet(ctx context.Context, req watchbillrequest.WatchbillReq
 	if !found {
 		return replyOf(inst.now(), false, "watchbill: no such job", nil), nil
 	}
+	if !inst.senderMayAccessKind(msg, job.Kind) {
+		return replyOf(inst.now(), false, "watchbill: sender is not authorised for this job", nil), nil
+	}
 	return replyOf(inst.now(), true, "", []watchbillstore.Job{job}), nil
 }
 
-func (inst *Worker) opList(ctx context.Context, req watchbillrequest.WatchbillRequest) (reply watchbillreply.WatchbillReply, err error) {
-	jobs, err := inst.cfg.Store.List(ctx, watchbillstore.ListFilter{States: req.States, Kinds: req.Kinds}, int(req.Limit))
+func (inst *Worker) opList(ctx context.Context, msg *app.Msg, req watchbillrequest.WatchbillRequest) (reply watchbillreply.WatchbillReply, err error) {
+	caps, hasCaps := inst.senderCaps(msg)
+	for _, k := range req.Kinds {
+		if !hasCaps || k == "" || !inprocbus.SubjectAllowed(caps, SubjectKindPrefix+k, app.CapDirectionPub) {
+			return replyOf(inst.now(), false, "watchbill: sender is not authorised for job kind "+k, nil), nil
+		}
+	}
+	if !hasCaps {
+		return replyOf(inst.now(), true, "", nil), nil
+	}
+	storeLimit := int(req.Limit)
+	if storeLimit > 0 && len(req.Kinds) == 0 {
+		storeLimit = 0
+	}
+	jobs, err := inst.cfg.Store.List(ctx, watchbillstore.ListFilter{States: req.States, Kinds: req.Kinds}, storeLimit)
 	if err != nil {
 		return
 	}
-	return replyOf(inst.now(), true, "", jobs), nil
+	filtered := make([]watchbillstore.Job, 0, len(jobs))
+	for _, j := range jobs {
+		if j.Kind != "" && inprocbus.SubjectAllowed(caps, SubjectKindPrefix+j.Kind, app.CapDirectionPub) {
+			filtered = append(filtered, j)
+			if req.Limit > 0 && len(filtered) >= int(req.Limit) {
+				break
+			}
+		}
+	}
+	return replyOf(inst.now(), true, "", filtered), nil
 }
 
 // announce publishes the changed subject for id; the row is already
@@ -225,13 +302,24 @@ func (inst *Worker) announce(id string) {
 	}
 }
 
-func (inst *Worker) refuse(replySubject string, reason string) {
-	inst.reply(replySubject, replyOf(inst.now(), false, reason, nil))
+func (inst *Worker) refuse(msg *app.Msg, reason string) {
+	inst.reply(msg, replyOf(inst.now(), false, reason, nil))
 }
 
-func (inst *Worker) reply(replySubject string, r watchbillreply.WatchbillReply) {
-	if err := buscodec.Reply(inst.cfg.Bus.Publish, replySubject, r); err != nil {
-		inst.log.Warn().Err(err).Str("reply", replySubject).Msg("watchbill: publish reply")
+func (inst *Worker) reply(msg *app.Msg, r watchbillreply.WatchbillReply) {
+	b, err := buscodec.Encode(r)
+	if err != nil {
+		inst.log.Warn().Err(err).Str("reply", msg.Reply).Msg("watchbill: encode reply")
+		return
+	}
+	if replier, ok := inst.cfg.Bus.(app.BusReplyI); ok {
+		if err = replier.Reply(msg, b); err != nil {
+			inst.log.Warn().Err(err).Str("reply", msg.Reply).Msg("watchbill: reply")
+		}
+		return
+	}
+	if err = inst.cfg.Bus.Publish(msg.Reply, b); err != nil {
+		inst.log.Warn().Err(err).Str("reply", msg.Reply).Msg("watchbill: publish reply")
 	}
 }
 

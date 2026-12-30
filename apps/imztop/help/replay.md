@@ -20,7 +20,7 @@ of them are on the same historical cursor.
 ## The four states
 
 The session is in one of four states, which `get_view` reports as
-`Replay.State` and the chip in the top bar draws; the chip opens the graph
+`Replay.State` and the chip in the status row draws; the chip opens the graph
 of the states and the history of what this window saw, and `replay_state`
 and `replay_machine` serve the same to an agent (the **Operations** page):
 
@@ -30,10 +30,10 @@ and `replay_machine` serve the same to an agent (the **Operations** page):
   never on the render thread. The live panels stay on screen meanwhile, and
   the transport row shows a spinner, *Opening replay…* and **Cancel**.
 - **on** — the session is playing, paused, or parked at the end of its
-  window. The banner reads *REPLAY — stored history for `host`, not live*.
-- **failed** — opening did not succeed; the status carries why. The banner
-  reads *REPLAY UNAVAILABLE — showing live*, the transport row shows a
-  problem badge and **Dismiss**, the top bar's problem chip says what
+  window. The top row reads *Replay of `host`, not live*.
+- **failed** — opening did not succeed; the status carries why. The top row
+  reads *Replay unavailable, showing live data*, the transport row shows a
+  problem badge and **Dismiss**, the problem chip in the status row says what
   failed, and the panels keep drawing live data. The chip or the badge opens
   the list with the cause.
 
@@ -53,21 +53,20 @@ says why on the **Operations** page.
 An empty frame has three causes, and they call for different things, so
 the window does not say the same thing for each:
 
-- *Imztop: waiting for first sample…* — live, and no bundle has arrived
-  from the scraper yet.
+- *Waiting for the first sample.* — live, and no bundle has arrived
+  from the program that reads the machine.
 - *Replaying — waiting for the first stored sample…* — the session is on
   and playback has not reached the first bundle in the window yet.
 - *No stored history for `host` in this window.* — the session is on and
   the transport reached the end of the window without folding a single
-  bundle. `get_view` reports this as `Replay.Empty`, and the banner reads
-  *REPLAY — nothing recorded for `host`*. It is not an error: a host the
+  bundle. `get_view` reports this as `Replay.Empty`, and the top row reads
+  *Replay: nothing recorded for `host`*. It is not an error: a host the
   tee never ran for is a host with no history. Jog to an earlier window, or
   leave replay.
 
 A panel can be empty in replay for a reason about the recording rather than
 the machine: the tee stores no sensors kind, so the Sensors tab in replay
-says *Temperatures are not recorded — replay shows only what the tee
-stored* instead of reading as a host with no temperatures. `get_hardware`
+says *Temperatures are not recorded, so a replay cannot show them* instead of reading as a host with no temperatures. `get_hardware`
 returns no sensors in replay for the same reason.
 
 ## Two clocks

@@ -171,7 +171,7 @@ func TestDistPlotHeightNeverExceedsPane(t *testing.T) {
 		"a tall pane does not stretch the box past its preferred height")
 
 	d.paneH = 255 // the applet result pane that surfaced this
-	assert.Equal(t, float32(255-distPaneSlack), d.plotHeight())
+	assert.Equal(t, float32(255-distPaneSlack-distReadoutH), d.plotHeight(), "the line under the plot has its room")
 
 	// The property, over every pane the probe can plausibly report. It holds
 	// down to the floor; below that no height helps — implot lays its gutters
@@ -277,12 +277,31 @@ func TestDistBandNoteFollowsTheView(t *testing.T) {
 	d := NewDistDriver(c.NewWidgetIdStack())
 	d.sharedGrid = true
 	d.series = make([]distSeries, 2)
-	assert.Contains(t, d.statusLine(), "DKW 95% simultaneous, per series")
+	assert.Contains(t, d.statusLine(), "95% confidence band (DKW) of each series")
 	d.view = 1
-	assert.Contains(t, d.statusLine(), "per comparison")
+	assert.Contains(t, d.statusLine(), "of each comparison")
 	d.view = 2
 	assert.NotContains(t, d.statusLine(), "band")
 	d.view = 0
 	d.series = make([]distSeries, distMaxBandsAll+1)
-	assert.Contains(t, d.statusLine(), "selected series only")
+	assert.Contains(t, d.statusLine(), "of the selected series")
+	d.view = 1
+	assert.Contains(t, d.statusLine(), "of each comparison", "as many comparisons as may all have a band")
+	d.series = make([]distSeries, distMaxBandsAll+2)
+	assert.Contains(t, d.statusLine(), "whose chip is hovered")
+}
+
+// The fold names the series by what tells them apart; the whole label stays
+// what the rest of the window and the operations know the series by.
+func TestDistFoldShortensLabels(t *testing.T) {
+	schema := distTestSchema()
+	k, reason := resolveDistColumns(schema)
+	require.Empty(t, reason)
+	grid := []float64{0.25, 0.75}
+	d := NewDistDriver(c.NewWidgetIdStack())
+	d.rebuild(distTestRecord(t, schema, []string{"ms · a", "ms · b"}, []uint64{9, 9},
+		[][]float64{grid, grid}, [][]float64{grid, grid}), schema, k)
+	assert.Equal(t, "ms", d.valueAxisTitle())
+	assert.Equal(t, "ms · b", d.series[1].label)
+	assert.Equal(t, "b", d.series[1].short)
 }

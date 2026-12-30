@@ -56,10 +56,26 @@ const (
 	tolNanosPerHour = 3600e9
 )
 
-// tolerancePaneFill sizes the chart's width; its height follows the rows.
+// tolerancePaneFill sizes the chart's width; its height follows the rows,
+// whose height toleranceRowHeight takes from the pane. The chrome is what the
+// chart draws around its rows: the legend above, the axis below.
 var tolerancePaneFill = paneFill{
 	slack: 12, minW: 420, maxW: 1600, minH: 200,
 	fallbackW: 900, fallbackH: 400,
+	chrome: 90,
+}
+
+// Bounds of a service's row in points: under the least a row's two lines of
+// text touch the next row's, over the most the rows only drift apart.
+const (
+	tolRowMinH float32 = 42
+	tolRowMaxH float32 = 62
+)
+
+// toleranceRowHeight shares the height left for the rows among them, so a
+// longer list fits the pane before it has to scroll.
+func toleranceRowHeight(rowsH float32, services int) float32 {
+	return min(max(rowsH/float32(max(services, 1)), tolRowMinH), tolRowMaxH)
 }
 
 // toleranceClaim is the panel's channel claim.
@@ -88,7 +104,7 @@ type ToleranceDriver struct {
 	// the cap.
 	conflicts, duplicates, skipped, dropped int
 
-	paneW float32
+	paneW, paneH float32
 
 	forExecuted     time.Time
 	forSchema       *arrow.Schema
@@ -320,14 +336,14 @@ func (inst *ToleranceDriver) render(rec arrow.RecordBatch, schema *arrow.Schema,
 		inst.state.SetSelected(impacttolerance.NoPoint)
 	}
 	c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
-	if w, _, ok := c.CapturePaneSize(inst.ids.PrepareHighEntropy(tolPaneProbeSalt).Derive()); ok {
-		inst.paneW = w
+	if w, h, ok := c.CapturePaneSize(inst.ids.PrepareHighEntropy(tolPaneProbeSalt).Derive()); ok {
+		inst.paneW, inst.paneH = w, h
 	}
-	w, _ := tolerancePaneFill.box(inst.paneW, 0)
+	w, rowsH := tolerancePaneFill.box(inst.paneW, inst.paneH)
 	res := impacttolerance.Render(impacttolerance.Input{
 		Ids: inst.ids, ScopeKey: "play-tolerance",
 		Model: &inst.model, State: &inst.state,
-		Width: w,
+		Width: w, RowHeight: toleranceRowHeight(rowsH, len(inst.model.Services)),
 	})
 	if res.Clicked.Valid() {
 		if row, ok := inst.rowAt[res.Clicked]; ok && row != k.selRow {
@@ -338,17 +354,27 @@ func (inst *ToleranceDriver) render(rec arrow.RecordBatch, schema *arrow.Schema,
 
 func (inst *ToleranceDriver) statusLine() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d services · %d scenarios", len(inst.model.Services), len(inst.model.Scenarios))
-	breaching := 0
+	ns, nk := len(inst.model.Services), len(inst.model.Scenarios)
+	fmt.Fprintf(&b, "%d %s · %d %s", ns, plural(ns, "service", "services"), nk, plural(nk, "scenario", "scenarios"))
+	breaching, unestimated := 0, 0
 	for s := range inst.model.Services {
+		breach, estimate := false, false
 		for sc := range inst.model.Scenarios {
-			if v := inst.model.Recovery(s, sc); v > inst.model.ToleranceHours[s] {
-				breaching++
-				break
-			}
+			v := inst.model.Recovery(s, sc)
+			estimate = estimate || !math.IsNaN(v)
+			breach = breach || v > inst.model.ToleranceHours[s]
+		}
+		if breach {
+			breaching++
+		}
+		if !estimate {
+			unestimated++
 		}
 	}
 	fmt.Fprintf(&b, " · %d breach under at least one scenario", breaching)
+	if unestimated > 0 {
+		fmt.Fprintf(&b, " · %d with no estimate", unestimated)
+	}
 	if inst.conflicts > 0 {
 		fmt.Fprintf(&b, " · %d services carry more than one tolerance (the first row's is drawn)", inst.conflicts)
 	}

@@ -480,13 +480,7 @@ func (inst *Inst) open(ctx context.Context, s *service, r *run) (ok bool) {
 	var storageC app.StorageI
 	if inst.cfg.Bus != nil {
 		caps := append([]app.SubjectFilter(nil), m.Caps...)
-		if len(m.PersistedKeys) > 0 {
-			caps = append(caps, app.SubjectFilter{
-				Pattern:   persist.SubjectPrefix + m.SubjectAlias() + ".>",
-				Direction: app.CapDirectionPub,
-				Reason:    "host-injected for declared PersistedKeys",
-			})
-		}
+		caps = append(caps, persist.CapsFor(m.SubjectAlias(), m.PersistedKeys)...)
 		client, busErr := inst.cfg.Bus.NewBusClient(m.Id, caps)
 		if busErr != nil {
 			inst.cfg.Log.Warn().Err(busErr).Str("id", string(m.Id)).Msg("servicehost: bus client construction failed; using NoopBus")
@@ -631,9 +625,12 @@ func (inst *Inst) writeLifecycle(ctx context.Context, s *service, key uint64, ph
 	if inst.cfg.Facts == nil {
 		return
 	}
-	_, err := inst.cfg.Facts.WriteAppLifecycle(ctx, factsstore.AppLifecycleRow{
-		RunId: inst.cfg.RunId, AppId: s.manifest.Id, TileKey: key, Phase: phase, StopReason: reason, Ts: ts,
-	})
+	row := factsstore.AppLifecycleRow{RunId: inst.cfg.RunId, AppId: s.manifest.Id, TileKey: key, Phase: phase, StopReason: reason, Ts: ts}
+	if phase == factsstore.AppLifecyclePhaseStarted {
+		// Windows leave the same row; this tells them apart (ADR-0444 §SD4).
+		row.Opener = factsstore.OpenerService
+	}
+	_, err := inst.cfg.Facts.WriteAppLifecycle(ctx, row)
 	if err != nil {
 		inst.cfg.Log.Warn().Err(err).Str("id", string(s.manifest.Id)).Str("phase", phase.String()).Msg("servicehost: write app-lifecycle row failed")
 	}

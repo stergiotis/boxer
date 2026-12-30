@@ -6,28 +6,16 @@ import (
 	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
 
 func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("Heap")
-
-	// Instant readouts.
-	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("live %s", humanBytes(snap.HeapLiveBytes))).Send()
-		c.Label(fmt.Sprintf("· objects %s", humanBytes(snap.HeapObjectsBytes))).Send()
-		c.Label(fmt.Sprintf("· goal %s", humanBytes(snap.HeapGoalBytes))).Send()
-		c.Label(fmt.Sprintf("· mapped %s", humanBytes(snap.TotalMappedBytes))).Send()
-	}
-	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("released %s", humanBytes(snap.ReleasedBytes))).Send()
-		c.Label(fmt.Sprintf("· objects #%s", humanCount(snap.HeapObjectsCount))).Send()
-		c.Label(fmt.Sprintf("· alloc %s/s", humanBytes(uint64(snap.AllocRateBytesPerSec)))).Send()
-		c.Label(fmt.Sprintf("· GC %s (%s forced) @ %.2f/s",
-			humanCount(snap.GCCyclesTotal), humanCount(snap.GCCyclesForced), snap.GCPerSec)).Send()
-	}
+	c.Label(fmt.Sprintf("%s in %s objects, %s of it live at the last collection · next collection near %s",
+		humanBytes(snap.HeapObjectsBytes), humanCount(snap.HeapObjectsCount), humanBytes(snap.HeapLiveBytes), humanBytes(snap.HeapGoalBytes))).Send()
+	c.Label(fmt.Sprintf("%s taken from the system, %s of it given back",
+		humanBytes(snap.TotalMappedBytes), humanBytes(snap.ReleasedBytes))).Send()
 
 	// Headroom-to-GOMEMLIMIT gauge — tinted good→hot as mapped memory nears the limit.
-	c.AddSpace(inst.spaceInner())
 	if snap.MemLimitSet() {
 		var frac float32
 		if snap.GOMemLimitBytes > 0 {
@@ -37,12 +25,12 @@ func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
 			frac = 1
 		}
 		c.ProgressBar(frac).
-			Text(fmt.Sprintf("mapped %s / GOMEMLIMIT %s (%.1f%%)",
+			Text(fmt.Sprintf("%s taken, of a limit of %s (%.1f%%)",
 				humanBytes(snap.TotalMappedBytes), humanBytes(snap.GOMemLimitBytes), frac*100)).
 			Fill(thresholdColor(frac * 100)).
 			Send()
 	} else {
-		c.Label("GOMEMLIMIT: off (no soft memory limit set)").Send()
+		c.Label("No memory limit is set (GOMEMLIMIT).").Send()
 	}
 
 	t := snap.HistTimeUnixSec
@@ -52,19 +40,18 @@ func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
 
 	// GC sawtooth — heap objects climbing toward the GC goal, GOMEMLIMIT as ceiling.
 	if len(snap.HistHeapObjectsBytes) == len(t) {
-		c.AddSpace(inst.spaceTight())
-		inst.sectionHeader("GC sawtooth")
-		p := inst.beginTimePlot("##heap-sawtooth", 180, "")
+		sectionhead.New("Heap between collections").Tip("The heap climbs toward the goal and falls when a collection ends; a floor that rises from one fall to the next is memory that is kept").Send()
+		p := inst.beginTimePlot("##heap-sawtooth", 180, "", snap.HistHeapObjectsBytes, snap.HistHeapGoalBytes)
 		p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsBinary("B"))
 		p.SetNextColor(colorMetricPrimary.Literal()).SetNextWeight(2.0)
-		p.Line("heap in use", t, snap.HistHeapObjectsBytes)
+		p.Line("Heap", t, snap.HistHeapObjectsBytes)
 		if len(snap.HistHeapGoalBytes) == len(t) {
 			p.SetNextColor(colorWarn.Literal()).SetNextWeight(1.0)
-			p.Line("GC goal", t, snap.HistHeapGoalBytes)
+			p.Line("Goal", t, snap.HistHeapGoalBytes)
 		}
 		if snap.MemLimitSet() {
 			p.SetNextColor(colorHot.Literal()).SetNextWeight(1.0)
-			p.InfLinesH("GOMEMLIMIT", []float64{float64(snap.GOMemLimitBytes)})
+			p.InfLinesH("Limit", []float64{float64(snap.GOMemLimitBytes)})
 		}
 		p.End()
 	}
@@ -74,8 +61,7 @@ func (inst *App) renderHeapPanel(snap *PublishedSnapshot) {
 	// band k keeps colour k, so the plot legend maps names to the visible bands.
 	bands := heapBands(snap)
 	if len(bands) > 0 {
-		c.AddSpace(inst.spaceTight())
-		inst.sectionHeader("Memory classes")
+		sectionhead.New("What the memory is used for").Send()
 		cum := cumulativeBands(bands)
 		p := inst.beginTimePlot("##heap-classes", 180, "")
 		p.SetupAxisNotation(implot.AxisY1, finddivisions.UnitsBinary("B"))

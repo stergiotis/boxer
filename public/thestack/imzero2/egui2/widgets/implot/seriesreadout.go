@@ -139,11 +139,18 @@ func (p *Plot) SeriesReadout() (x float64, rows []ReadoutRow, ok bool) {
 // stepAfter: the last one at or before x — skipping NaN samples; -1 when
 // there is none. Ties go to the earlier sample.
 func nearestSample(xs []float64, ys []float64, x float64, stepAfter bool) int {
+	return nearestSampleMasked(xs, ys, nil, x, stepAfter)
+}
+
+func nearestSampleMasked(xs []float64, ys []float64, sizeVals []float64, x float64, stepAfter bool) int {
 	best, bestD := -1, math.Inf(1)
 	n := min(len(xs), len(ys))
 	for i := range n {
 		xi := xs[i]
 		if !isFinite(xi) || !isFinite(ys[i]) {
+			continue
+		}
+		if sizeVals != nil && i < len(sizeVals) && !isFinite(sizeVals[i]) {
 			continue
 		}
 		var d float64
@@ -166,7 +173,7 @@ func nearestSample(xs []float64, ys []float64, x float64, stepAfter bool) int {
 // to read.
 func readsSeries(k seriesKind) bool {
 	switch k {
-	case kindLine, kindScatter, kindStairs, kindStems, kindShaded:
+	case kindLine, kindScatter, kindScatterStyled, kindStairs, kindStems, kindShaded:
 		return true
 	}
 	return false
@@ -191,12 +198,14 @@ func (p *Plot) hoverX(tr transform) (x float64, hovered bool, ok bool) {
 	return 0, false, false
 }
 
-// collectReadout fills the plot state's readout rows at x and returns the
-// x the guide line goes at: the sample x nearest the read x among the rows,
-// so the line sits on data rather than between it; x itself without rows.
-func (p *Plot) collectReadout(x float64) (lineX float64) {
+// collectReadout fills the plot state's readout rows at x (and x2 when AxisX2
+// is active) and returns the x the guide line goes at: the sample x nearest
+// the read x among primary-X rows, so the line sits on data rather than
+// between it; x itself without primary-X rows.
+func (p *Plot) collectReadout(x float64, x2 float64, hasX2 bool) (lineX float64) {
 	st := p.st
 	st.readout = st.readout[:0]
+	st.readoutAxes = st.readoutAxes[:0]
 	lineX = x
 	if !p.hoverSeries {
 		return
@@ -207,7 +216,19 @@ func (p *Plot) collectReadout(x float64) (lineX float64) {
 		if s.label == "" || st.hidden[s.label] || !readsSeries(s.kind) || hasReadoutRow(st.readout, s.label) {
 			continue
 		}
-		i := nearestSample(s.xs, s.ys, x, s.kind == kindStairs)
+		xAxis, yAxis := s.effectiveXAxis(), s.effectiveYAxis()
+		qx := x
+		if xAxis == AxisX2 {
+			if !hasX2 {
+				continue
+			}
+			qx = x2
+		}
+		var sizeVals []float64
+		if s.kind == kindScatterStyled && s.scatter != nil && len(s.scatter.Radii) == 0 && len(s.scatter.SizeValues) > 0 {
+			sizeVals = s.scatter.SizeValues
+		}
+		i := nearestSampleMasked(s.xs, s.ys, sizeVals, qx, s.kind == kindStairs)
 		if i < 0 {
 			continue
 		}
@@ -216,8 +237,11 @@ func (p *Plot) collectReadout(x float64) (lineX float64) {
 			colHex = s.colHex
 		}
 		st.readout = append(st.readout, ReadoutRow{Label: s.label, Index: i, X: s.xs[i], Y: s.ys[i], ColHex: colHex})
-		if d := math.Abs(s.xs[i] - x); d < nearest {
-			nearest, lineX = d, s.xs[i]
+		st.readoutAxes = append(st.readoutAxes, [2]AxisE{xAxis, yAxis})
+		if xAxis == AxisX1 {
+			if d := math.Abs(s.xs[i] - x); d < nearest {
+				nearest, lineX = d, s.xs[i]
+			}
 		}
 	}
 	return
@@ -233,12 +257,17 @@ func hasReadoutRow(rows []ReadoutRow, label string) bool {
 }
 
 // emitHoverGuide draws the vertical line at lineX and a mark on each row's
-// sample. Runs inside the plot-area clip.
-func (p *Plot) emitHoverGuide(tr transform, lineX float64, areaY, areaH float32) {
+// sample through that row's own axis transform. Runs inside the plot-area clip.
+func (p *Plot) emitHoverGuide(tr transform, lineX float64, areaX, areaY, areaW, areaH float32) {
 	px := tr.pxX(lineX)
 	c.PaintLine(px, areaY, px, areaY+areaH, color.Hex(colReadout), styletokens.StrokeHair).Send()
-	for _, r := range p.st.readout {
-		mx, my := tr.pxX(r.X), tr.pxY(r.Y)
+	for i, r := range p.st.readout {
+		rTr := tr
+		if i < len(p.st.readoutAxes) {
+			axes := p.st.readoutAxes[i]
+			rTr = p.transformForAxes(axes[0], axes[1], tr, areaX, areaY, areaW, areaH)
+		}
+		mx, my := rTr.pxX(r.X), rTr.pxY(r.Y)
 		c.PaintCircleFilled(mx, my, 4.5, color.Hex(colAreaBg)).Send()
 		c.PaintCircleFilled(mx, my, 3, color.Hex(r.ColHex)).Send()
 	}
@@ -256,17 +285,39 @@ const (
 // in the hovered plot, at the top of the plot area in a linked one, on
 // whichever side of the line keeps it inside the canvas. Runs outside the
 // plot-area clip, so the box may overhang the area's edge.
-func (p *Plot) emitSeriesBox(tr transform, lineX float64, hovered bool, areaY float32) {
+func (p *Plot) emitSeriesBox(tr transform, tr2 transform, lineX float64, hovered bool, areaY float32) {
 	st := p.st
 	rows := st.readout
 	if len(rows) == 0 || p.noSeriesBox {
 		return
 	}
 	header := axisValueText(&st.x, st.ticksX, lineX)
+	if st.x2Active {
+		hasX1Row, hasX2Row := false, false
+		for _, axes := range st.readoutAxes {
+			if axes[0] == AxisX2 {
+				hasX2Row = true
+			} else {
+				hasX1Row = true
+			}
+		}
+		if hasX2Row {
+			x2Text := axisValueText(&st.x2, st.ticksX2, tr2.plotX(tr.pxX(lineX)))
+			if hasX1Row {
+				header += " (" + x2Text + ")"
+			} else {
+				header = x2Text
+			}
+		}
+	}
 	values := make([]string, len(rows))
 	labelW, valueW := 0, 0
 	for i, r := range rows {
-		values[i] = axisValueText(&st.y, st.ticksY, r.Y)
+		yAxis := AxisY1
+		if i < len(st.readoutAxes) {
+			yAxis = st.readoutAxes[i][1]
+		}
+		values[i] = axisValueText(st.axis(yAxis), st.axisTicksSlice(yAxis), r.Y)
 		labelW = max(labelW, len([]rune(r.Label)))
 		valueW = max(valueW, len([]rune(values[i])))
 	}

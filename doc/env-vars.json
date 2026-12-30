@@ -607,7 +607,7 @@
       "name": "BOXER_CHAT_CUT_RETRIES",
       "type": "int64",
       "default": "0",
-      "description": "how many times in a row a chat turn asks the model again after the provider ended a call at the output ceiling (finish_reason length) without a tool call, whether it had only reasoned by then or was writing an answer: each time what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; a cut call uses a round of the turn, the turn's last round is not asked again, and 0 stops the turn at the first such call that holds no text and takes the cut text of one that does as the answer",
+      "description": "how many times in a row a chat turn asks the model again after the provider ended a call at the output ceiling (finish_reason length) without a tool call, whether it had only reasoned by then or was writing an answer: each time what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; a cut call uses a round of the turn, the turn's last round is not asked again, and 0 stops the turn at the first such call that holds no text and takes the cut text of one that does as the answer; a call that ended of itself with neither text nor a tool call counts as one that holds no text",
       "category": "boxer-chat",
       "sensitive": false,
       "origin": {
@@ -1657,6 +1657,18 @@
       }
     },
     {
+      "name": "BOXER_LLM_FAR_SUMMARY_REASONING_TOKENS",
+      "type": "int64",
+      "default": "0",
+      "description": "how many tokens the far lane's model may reason when a chat asks it to summarise a conversation, as BOXER_LLM_SUMMARY_REASONING_TOKENS; 0 adds nothing and sends no member",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
       "name": "BOXER_LLM_FAR_TIMEOUT",
       "type": "duration",
       "default": "120s",
@@ -1822,6 +1834,18 @@
       "type": "int64",
       "default": "0",
       "description": "how many model calls the near lane carries at once; a call past it waits in the service's queue, inside its own time limit, and a chat starts no more sub-runs on the lane than it has streams; 0 sets no limit",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_SUMMARY_REASONING_TOKENS",
+      "type": "int64",
+      "default": "0",
+      "description": "for a near-lane model that reasons before it answers: how many tokens it may reason when a chat asks it to summarise a conversation, added to the summary's own output ceiling and sent as the request member reasoning_budget_tokens, at which the server ends the reasoning and has the model answer; a chat takes at most an eighth of the lane's context, and less where a summary's request leaves less room; the longer call must still end within the lane's timeout; 0 adds nothing and sends no member, for a model that does not reason or a server that rejects the member",
       "category": "llm",
       "sensitive": false,
       "origin": {
@@ -2248,7 +2272,7 @@
     {
       "name": "BOXER_NOTEBOOK_SAMPLE",
       "type": "string",
-      "description": "the sample notebook a new notebook window opens: minimal, report or renderers; for scenes and demos",
+      "description": "the sample notebook a new notebook window opens: minimal, report, decisions, wind or renderers; for scenes and demos",
       "category": "boxer-notebook",
       "sensitive": false,
       "origin": {
@@ -3130,6 +3154,28 @@
       }
     },
     {
+      "name": "BOXER_TRAILVIEWER_PRINCIPAL_KEY",
+      "type": "string",
+      "description": "optional deployment secret key mixed into the trail viewer's pseudonymous reviewer principal hash; without it, the principal is unkeyed and confirmable by guessing the OS user and host name",
+      "category": "observability",
+      "sensitive": true,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/trailviewer"
+      }
+    },
+    {
+      "name": "BOXER_TRAILVIEWER_PRINCIPAL_KEY_FILE",
+      "type": "path",
+      "description": "path of a file whose contents are BOXER_TRAILVIEWER_PRINCIPAL_KEY's value (one trailing newline is dropped); read when BOXER_TRAILVIEWER_PRINCIPAL_KEY is unset, so the secret stays out of the environment children inherit",
+      "category": "observability",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/trailviewer"
+      }
+    },
+    {
       "name": "BOXER_TRAILVIEWER_REFRESH",
       "type": "duration",
       "default": "5s",
@@ -3200,6 +3246,18 @@
       }
     },
     {
+      "name": "BOXER_WINDOW_USE",
+      "type": "bool",
+      "default": "true",
+      "description": "record on the trail, as a window closes, how long the person was giving it input and how often they ran each of its app's commands (ADR-0444); totals and the time of the last input, with no keys, positions or content; false records nothing about the person's use",
+      "category": "observability",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/windowhost"
+      }
+    },
+    {
       "name": "BOXER_WRITINGSTYLESCOPE_DOCS",
       "type": "string",
       "description": "two markdown documents for a new writingstylescope window to compare, as a JSON object {\"DocA\": ..., \"DocB\": ...}; the window neither restores nor persists the drafts; for scenes and demos",
@@ -3224,7 +3282,7 @@
     {
       "name": "CLICKHOUSE_ENDPOINT",
       "type": "string",
-      "description": "ClickHouse HTTP endpoint (e.g. http://localhost:8123); tests skip when empty",
+      "description": "ClickHouse HTTP endpoint, with or without a trailing slash; when unset, clients use http://localhost:8123/ and live tests skip",
       "category": "database",
       "sensitive": false,
       "origin": {
@@ -3247,18 +3305,6 @@
       "name": "CLICKHOUSE_PASSWORD_FILE",
       "type": "path",
       "description": "path of a file whose contents are CLICKHOUSE_PASSWORD's value (one trailing newline is dropped); read when CLICKHOUSE_PASSWORD is unset, so the secret stays out of the environment children inherit",
-      "category": "database",
-      "sensitive": false,
-      "origin": {
-        "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
-      }
-    },
-    {
-      "name": "CLICKHOUSE_URL",
-      "type": "string",
-      "default": "http://localhost:8123/",
-      "description": "ClickHouse HTTP URL used by the play HMI; defaults to localhost",
       "category": "database",
       "sensitive": false,
       "origin": {
@@ -4458,6 +4504,11 @@
       "since": "2026-10-09"
     },
     {
+      "name": "CLICKHOUSE_URL",
+      "replacedBy": "CLICKHOUSE_ENDPOINT",
+      "since": "2026-12-28"
+    },
+    {
       "name": "GODEPVIEW_ROOT",
       "replacedBy": "BOXER_GODEP_ROOT",
       "since": "2026-08-01"
@@ -4478,7 +4529,7 @@
     },
     {
       "name": "IMZERO2_QUERYRUNS_CH_URL",
-      "replacedBy": "CLICKHOUSE_URL",
+      "replacedBy": "CLICKHOUSE_ENDPOINT",
       "since": "2026-10-08"
     },
     {

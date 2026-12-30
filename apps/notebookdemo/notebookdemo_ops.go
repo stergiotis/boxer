@@ -1,8 +1,6 @@
 package notebookdemo
 
 import (
-	"strconv"
-
 	"github.com/stergiotis/boxer/apps/notebook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -62,8 +60,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			}
 			key += e.key
 			if e.pane != nil {
-				started, ended := e.pane.Runs()
-				key += ":" + e.pane.State().Reading + ":" + itoa(started) + ":" + itoa(ended)
+				key += ":" + e.pane.OnScreen()
 			}
 			key += ";"
 		}
@@ -75,7 +72,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		func(sn snap, in appops.None) (out Panes, err error) { return Panes{Panes: sn.panes}, nil })
 	appops.Command(s, app.OperationSpec{Name: opShowPane, Version: 1,
 		Summary: "show one of the panes under the host's row",
-		Effect:  app.OperationEffectView, Writes: []string{resPanes}, Agents: true, Gesture: "the radio buttons of the host's row"},
+		Effect:  app.OperationEffectView, Writes: []string{resPanes}, AnyRevision: true, Agents: true, Gesture: "the radio buttons of the host's row"},
 		func(inst *App, call app.OperationCall, in PaneArgs) (appops.None, error) {
 			i, err := inst.find(in.Key)
 			if err == nil {
@@ -85,7 +82,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		})
 	appops.Command(s, app.OperationSpec{Name: opRunPane, Version: 1,
 		Summary: "compute a pane's records on the server now, read-only, and show the notebook over them; get_panes says when it answered",
-		Effect:  app.OperationEffectRun, Reads: []string{resPanes}, Writes: []string{resPanes}, Agents: true, Gesture: "Run live, in the pane"},
+		Effect:  app.OperationEffectRun, Reads: []string{resPanes}, Writes: []string{resPanes}, AnyRevision: true, Agents: true, Gesture: "Run, in the pane"},
 		func(inst *App, call app.OperationCall, in PaneArgs) (appops.None, error) {
 			i, err := inst.find(in.Key)
 			if err != nil {
@@ -94,6 +91,9 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			e := inst.panes[i]
 			if e.pane == nil {
 				return appops.None{}, app.RefuseOperation("the pane could not be built: " + e.err)
+			}
+			if err := notebook.CheckRunDestination(call, notebook.RunDestination(), "running the pane's records"); err != nil {
+				return appops.None{}, err
 			}
 			return appops.None{}, e.pane.Run()
 		})
@@ -109,5 +109,3 @@ func (inst *App) find(key string) (i int, err error) {
 	}
 	return 0, app.RefuseOperation("a pane is report or squares")
 }
-
-func itoa(n uint64) string { return strconv.FormatUint(n, 10) }

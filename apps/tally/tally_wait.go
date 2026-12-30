@@ -53,8 +53,11 @@ func (inst *App) laneFailed(job interface{ Invalidate() }, id string, what strin
 		for range c.Horizontal().KeepIter() {
 			badge.New(inst.ids.PrepareStr("failed-"+id), "failed").Tone(styletokens.ToneError).Send()
 			c.AddSpace(styletokens.GapInline(inst.density))
-			c.Label(what + " failed: " + err.Error()).Send()
+			c.Label(what + " failed.").Selectable(false).Send()
+			c.AddSpace(styletokens.GapInline(inst.density))
+			inst.runAgain(job, id)
 		}
+		c.Label(err.Error()).Wrap().Send()
 		return
 	}
 	for range c.Horizontal().KeepIter() {
@@ -62,15 +65,20 @@ func (inst *App) laneFailed(job interface{ Invalidate() }, id string, what strin
 		c.AddSpace(styletokens.GapInline(inst.density))
 		c.Label(what + " was cancelled.").Selectable(false).Send()
 		c.AddSpace(styletokens.GapInline(inst.density))
-		if c.Button(inst.ids.PrepareStr("again-"+id), c.Atoms().Text("Run again").Keep()).
-			Small().SendResp().HasPrimaryClicked() {
-			if job == &inst.resultLane {
-				// The Results run is an operation (run_query); the click
-				// goes through it so the log sees it as the person's.
-				inst.runQueryGesture()
-			} else {
-				job.Invalidate()
-			}
-		}
+		inst.runAgain(job, id)
 	}
+}
+
+// runAgain is the button that runs a lane's work once more.
+func (inst *App) runAgain(job interface{ Invalidate() }, id string) {
+	if !c.Button(inst.ids.PrepareStr("again-"+id), c.Atoms().Text("Run again").Keep()).Small().SendResp().HasPrimaryClicked() {
+		return
+	}
+	if job == &inst.resultLane {
+		// The Results run is an operation (run_query); the click goes through
+		// it so the log sees it as the person's.
+		inst.runQueryGesture()
+		return
+	}
+	job.Invalidate()
 }

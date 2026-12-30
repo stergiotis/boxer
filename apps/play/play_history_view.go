@@ -22,6 +22,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
@@ -80,21 +81,14 @@ func (inst *historyOpen) toggle(run historyOpen, wasOpen bool) {
 	*inst = run
 }
 
-// historyRow is one list row: a frameless button led by a caret that says
+// historyRow is one list row, led by a caret that says
 // whether its detail is open, with a hover hint. Reports a click.
 func historyRow(id c.WidgetIdCreatorI, label string, open bool, hint string) (clicked bool) {
 	caret := icons.PhCaretRight
 	if open {
 		caret = icons.PhCaretDown
 	}
-	for range c.HoverText(hint).KeepIter() {
-		clicked = c.Button(id, c.Atoms().Text(caret+" "+label).Keep()).
-			Frame(false).
-			Selected(open).
-			Truncate().
-			SendResp().HasPrimaryClicked()
-	}
-	return
+	return listrow.New(id, label, open).Icon(caret).Tip(hint).SendResp().HasPrimaryClicked()
 }
 
 // renderHistoryEntryDetail is a session run opened in place.

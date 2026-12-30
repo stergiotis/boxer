@@ -69,8 +69,8 @@ type DistSeriesReading struct {
 	N         int64  `desc:"its count, from n"`
 	Nulls     int64  `json:",omitzero" desc:"its null count, from n_null"`
 	Estimator string `json:",omitzero" desc:"the estimator that made its grid, from estimator; a sketch's error is not in the bands"`
-	// Degenerate series are skipped by every view.
-	Degenerate bool               `json:",omitzero" desc:"true when every quantile is the same value; the views skip it"`
+	// A degenerate series is drawn as a step or a lone median.
+	Degenerate bool               `json:",omitzero" desc:"true when every quantile is the same value; ECDF draws it as one step and Boxen as a median without boxes"`
 	Min        *float64           `json:",omitzero" desc:"its smallest value, from x_min, when the result carries it"`
 	Max        *float64           `json:",omitzero" desc:"its largest value, from x_max, when the result carries it"`
 	GridPoints int32              `desc:"how many (p, value) points its grid has"`
@@ -78,7 +78,7 @@ type DistSeriesReading struct {
 	GridTo     float64            `desc:"the grid's last probability"`
 	Quantiles  []DistQuantile     `desc:"its values at p = 0.05, 0.25, 0.5, 0.75 and 0.95, read off its grid as the views read it"`
 	DkwEpsilon *float64           `json:",omitzero" desc:"the half-width, in probability, of the 95% DKW simultaneous band the ECDF view draws; it excludes sketch error"`
-	W1         *float64           `json:",omitzero" desc:"the Wasserstein-1 distance to the baseline over the shared grid, as the Shift view's legend gives it; the tails beyond the grid add nothing, so it underestimates; absent for the baseline and when the grids differ"`
+	W1         *float64           `json:",omitzero" desc:"the Wasserstein-1 distance to the baseline over the shared grid, as the line under the Shift view gives it; the tails beyond the grid add nothing, so it underestimates; absent for the baseline and when the grids differ"`
 	Letters    []DistLetterValue  `json:",omitzero" desc:"its letter values, when asked for"`
 	Histogram  *DistHistogramNote `json:",omitzero" desc:"its histogram triplet's extent, when the result carries one"`
 }

@@ -55,6 +55,7 @@ func TestCurvesHeight(t *testing.T) {
 	require.Equal(t, float32(0), curvesHeight(nil))
 	require.Equal(t, defaultCurveHeight+curveGap, curvesHeight([]Curve{{}}))
 	require.Equal(t, 2*(30+curveGap), curvesHeight([]Curve{{Height: 30}, {Height: 30}}))
+	require.Equal(t, defaultCurveHeight+curveGap+curveNameRow, curvesHeight([]Curve{{Label: "p"}}), "the name is over the strip, not on the line")
 }
 
 func TestRegionHitTest(t *testing.T) {

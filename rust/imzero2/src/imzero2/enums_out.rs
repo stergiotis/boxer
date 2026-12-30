@@ -99,141 +99,118 @@ pub enum FuncProcId {
     LabelAtoms = fenums::FUNC_PROC_ID_OFFSET + 90,
     LabelAtomsLinked = fenums::FUNC_PROC_ID_OFFSET + 91,
     LabelWidgetText = fenums::FUNC_PROC_ID_OFFSET + 92,
-    MeasureText = fenums::FUNC_PROC_ID_OFFSET + 93,
-    MeasureTextSize = fenums::FUNC_PROC_ID_OFFSET + 94,
-    MemoryResetAreas = fenums::FUNC_PROC_ID_OFFSET + 95,
-    MenuBar = fenums::FUNC_PROC_ID_OFFSET + 96,
-    MenuButton = fenums::FUNC_PROC_ID_OFFSET + 97,
-    Modal = fenums::FUNC_PROC_ID_OFFSET + 98,
-    MoveWindowToTop = fenums::FUNC_PROC_ID_OFFSET + 99,
-    NewTable = fenums::FUNC_PROC_ID_OFFSET + 100,
-    NewTableColumn = fenums::FUNC_PROC_ID_OFFSET + 101,
-    NewTableRowHeight = fenums::FUNC_PROC_ID_OFFSET + 102,
-    PaintAbsoluteOverlay = fenums::FUNC_PROC_ID_OFFSET + 103,
-    PaintArrow = fenums::FUNC_PROC_ID_OFFSET + 104,
-    PaintCanvas = fenums::FUNC_PROC_ID_OFFSET + 105,
-    PaintCircleFilled = fenums::FUNC_PROC_ID_OFFSET + 106,
-    PaintCircleStroke = fenums::FUNC_PROC_ID_OFFSET + 107,
-    PaintClipPop = fenums::FUNC_PROC_ID_OFFSET + 108,
-    PaintClipPush = fenums::FUNC_PROC_ID_OFFSET + 109,
-    PaintCubicBezier = fenums::FUNC_PROC_ID_OFFSET + 110,
-    PaintDashedLine = fenums::FUNC_PROC_ID_OFFSET + 111,
-    PaintEllipseFilled = fenums::FUNC_PROC_ID_OFFSET + 112,
-    PaintEllipseStroke = fenums::FUNC_PROC_ID_OFFSET + 113,
-    PaintHitCircle = fenums::FUNC_PROC_ID_OFFSET + 114,
-    PaintHitPolygon = fenums::FUNC_PROC_ID_OFFSET + 115,
-    PaintHitRect = fenums::FUNC_PROC_ID_OFFSET + 116,
-    PaintImage = fenums::FUNC_PROC_ID_OFFSET + 117,
-    PaintLine = fenums::FUNC_PROC_ID_OFFSET + 118,
-    PaintMarkers = fenums::FUNC_PROC_ID_OFFSET + 119,
-    PaintPolygonFilled = fenums::FUNC_PROC_ID_OFFSET + 120,
-    PaintPolyline = fenums::FUNC_PROC_ID_OFFSET + 121,
-    PaintRectFilled = fenums::FUNC_PROC_ID_OFFSET + 122,
-    PaintRectStroke = fenums::FUNC_PROC_ID_OFFSET + 123,
-    PaintRectsFilled = fenums::FUNC_PROC_ID_OFFSET + 124,
-    PaintSegments = fenums::FUNC_PROC_ID_OFFSET + 125,
-    PaintSenseRegion = fenums::FUNC_PROC_ID_OFFSET + 126,
-    PaintText = fenums::FUNC_PROC_ID_OFFSET + 127,
-    PaintTriangles = fenums::FUNC_PROC_ID_OFFSET + 128,
-    PanelBottom = fenums::FUNC_PROC_ID_OFFSET + 129,
-    PanelBottomInside = fenums::FUNC_PROC_ID_OFFSET + 130,
-    PanelCentral = fenums::FUNC_PROC_ID_OFFSET + 131,
-    PanelCentralInside = fenums::FUNC_PROC_ID_OFFSET + 132,
-    PanelLeft = fenums::FUNC_PROC_ID_OFFSET + 133,
-    PanelLeftInside = fenums::FUNC_PROC_ID_OFFSET + 134,
-    PanelRight = fenums::FUNC_PROC_ID_OFFSET + 135,
-    PanelRightInside = fenums::FUNC_PROC_ID_OFFSET + 136,
-    PanelTop = fenums::FUNC_PROC_ID_OFFSET + 137,
-    PanelTopInside = fenums::FUNC_PROC_ID_OFFSET + 138,
-    Passthrough = fenums::FUNC_PROC_ID_OFFSET + 139,
-    PrepareNextFrame = fenums::FUNC_PROC_ID_OFFSET + 140,
-    ProgressBar = fenums::FUNC_PROC_ID_OFFSET + 141,
-    PushId = fenums::FUNC_PROC_ID_OFFSET + 142,
-    RadioButton = fenums::FUNC_PROC_ID_OFFSET + 143,
-    RequestFocus = fenums::FUNC_PROC_ID_OFFSET + 144,
-    RequestRepaint = fenums::FUNC_PROC_ID_OFFSET + 145,
-    RequestRepaintAfter = fenums::FUNC_PROC_ID_OFFSET + 146,
-    RequestScreenshot = fenums::FUNC_PROC_ID_OFFSET + 147,
-    RequestScreenshotRect = fenums::FUNC_PROC_ID_OFFSET + 148,
-    Scope = fenums::FUNC_PROC_ID_OFFSET + 149,
-    ScrollArea = fenums::FUNC_PROC_ID_OFFSET + 150,
-    ScrollToCursor = fenums::FUNC_PROC_ID_OFFSET + 151,
-    ScrollingTexture = fenums::FUNC_PROC_ID_OFFSET + 152,
-    ScrollingTextureRelease = fenums::FUNC_PROC_ID_OFFSET + 153,
-    SelectableLabel = fenums::FUNC_PROC_ID_OFFSET + 154,
-    Separator = fenums::FUNC_PROC_ID_OFFSET + 155,
-    SetAnimationFreeze = fenums::FUNC_PROC_ID_OFFSET + 156,
-    SetIdsDensity = fenums::FUNC_PROC_ID_OFFSET + 157,
-    SetVideoPipeline = fenums::FUNC_PROC_ID_OFFSET + 158,
-    SetWindowCollapsed = fenums::FUNC_PROC_ID_OFFSET + 159,
-    ShowDebugTools = fenums::FUNC_PROC_ID_OFFSET + 160,
-    SliderF64 = fenums::FUNC_PROC_ID_OFFSET + 161,
-    SliderI64 = fenums::FUNC_PROC_ID_OFFSET + 162,
-    SliderU64 = fenums::FUNC_PROC_ID_OFFSET + 163,
-    Spinner = fenums::FUNC_PROC_ID_OFFSET + 164,
-    StyledSections = fenums::FUNC_PROC_ID_OFFSET + 165,
-    SurrenderFocus = fenums::FUNC_PROC_ID_OFFSET + 166,
-    Table = fenums::FUNC_PROC_ID_OFFSET + 167,
-    TableCellRichText = fenums::FUNC_PROC_ID_OFFSET + 168,
-    TableCellText = fenums::FUNC_PROC_ID_OFFSET + 169,
-    TableColumn = fenums::FUNC_PROC_ID_OFFSET + 170,
-    TableHeaderText = fenums::FUNC_PROC_ID_OFFSET + 171,
-    TextEdit = fenums::FUNC_PROC_ID_OFFSET + 172,
-    TimeRangePicker = fenums::FUNC_PROC_ID_OFFSET + 173,
-    TintedScope = fenums::FUNC_PROC_ID_OFFSET + 174,
-    UiClipToMaxRect = fenums::FUNC_PROC_ID_OFFSET + 175,
-    UiClipToMaxRectX = fenums::FUNC_PROC_ID_OFFSET + 176,
-    UiDisable = fenums::FUNC_PROC_ID_OFFSET + 177,
-    UiKeepPlace = fenums::FUNC_PROC_ID_OFFSET + 178,
-    UiMultiplyOpacity = fenums::FUNC_PROC_ID_OFFSET + 179,
-    UiScrollWithDelta = fenums::FUNC_PROC_ID_OFFSET + 180,
-    UiSetHeight = fenums::FUNC_PROC_ID_OFFSET + 181,
-    UiSetItemSpacing = fenums::FUNC_PROC_ID_OFFSET + 182,
-    UiSetMaxHeight = fenums::FUNC_PROC_ID_OFFSET + 183,
-    UiSetMaxWidth = fenums::FUNC_PROC_ID_OFFSET + 184,
-    UiSetMinHeight = fenums::FUNC_PROC_ID_OFFSET + 185,
-    UiSetMinWidth = fenums::FUNC_PROC_ID_OFFSET + 186,
-    UiSetMinWidthAvailable = fenums::FUNC_PROC_ID_OFFSET + 187,
-    UiSetWidth = fenums::FUNC_PROC_ID_OFFSET + 188,
-    UiWithLayout = fenums::FUNC_PROC_ID_OFFSET + 189,
-    Vertical = fenums::FUNC_PROC_ID_OFFSET + 190,
-    VerticalCentered = fenums::FUNC_PROC_ID_OFFSET + 191,
-    VerticalCenteredJustified = fenums::FUNC_PROC_ID_OFFSET + 192,
-    WarnIfDebugBuild = fenums::FUNC_PROC_ID_OFFSET + 193,
-    WidgetText = fenums::FUNC_PROC_ID_OFFSET + 194,
-    WidgetsGlobalThemePreferenceButtons = fenums::FUNC_PROC_ID_OFFSET + 195,
-    Window = fenums::FUNC_PROC_ID_OFFSET + 196,
-    WindowPlace = fenums::FUNC_PROC_ID_OFFSET + 197,
+    ListRow = fenums::FUNC_PROC_ID_OFFSET + 93,
+    MeasureText = fenums::FUNC_PROC_ID_OFFSET + 94,
+    MeasureTextSize = fenums::FUNC_PROC_ID_OFFSET + 95,
+    MemoryResetAreas = fenums::FUNC_PROC_ID_OFFSET + 96,
+    MenuBar = fenums::FUNC_PROC_ID_OFFSET + 97,
+    MenuButton = fenums::FUNC_PROC_ID_OFFSET + 98,
+    Modal = fenums::FUNC_PROC_ID_OFFSET + 99,
+    MoveWindowToTop = fenums::FUNC_PROC_ID_OFFSET + 100,
+    NewTable = fenums::FUNC_PROC_ID_OFFSET + 101,
+    NewTableColumn = fenums::FUNC_PROC_ID_OFFSET + 102,
+    NewTableRowHeight = fenums::FUNC_PROC_ID_OFFSET + 103,
+    PaintAbsoluteOverlay = fenums::FUNC_PROC_ID_OFFSET + 104,
+    PaintArrow = fenums::FUNC_PROC_ID_OFFSET + 105,
+    PaintCanvas = fenums::FUNC_PROC_ID_OFFSET + 106,
+    PaintCircleFilled = fenums::FUNC_PROC_ID_OFFSET + 107,
+    PaintCircleStroke = fenums::FUNC_PROC_ID_OFFSET + 108,
+    PaintClipPop = fenums::FUNC_PROC_ID_OFFSET + 109,
+    PaintClipPush = fenums::FUNC_PROC_ID_OFFSET + 110,
+    PaintCubicBezier = fenums::FUNC_PROC_ID_OFFSET + 111,
+    PaintDashedLine = fenums::FUNC_PROC_ID_OFFSET + 112,
+    PaintEllipseFilled = fenums::FUNC_PROC_ID_OFFSET + 113,
+    PaintEllipseStroke = fenums::FUNC_PROC_ID_OFFSET + 114,
+    PaintHitCircle = fenums::FUNC_PROC_ID_OFFSET + 115,
+    PaintHitPolygon = fenums::FUNC_PROC_ID_OFFSET + 116,
+    PaintHitRect = fenums::FUNC_PROC_ID_OFFSET + 117,
+    PaintImage = fenums::FUNC_PROC_ID_OFFSET + 118,
+    PaintLine = fenums::FUNC_PROC_ID_OFFSET + 119,
+    PaintMarkers = fenums::FUNC_PROC_ID_OFFSET + 120,
+    PaintPolygonFilled = fenums::FUNC_PROC_ID_OFFSET + 121,
+    PaintPolyline = fenums::FUNC_PROC_ID_OFFSET + 122,
+    PaintRectFilled = fenums::FUNC_PROC_ID_OFFSET + 123,
+    PaintRectStroke = fenums::FUNC_PROC_ID_OFFSET + 124,
+    PaintRectsFilled = fenums::FUNC_PROC_ID_OFFSET + 125,
+    PaintSegments = fenums::FUNC_PROC_ID_OFFSET + 126,
+    PaintSenseRegion = fenums::FUNC_PROC_ID_OFFSET + 127,
+    PaintText = fenums::FUNC_PROC_ID_OFFSET + 128,
+    PaintTriangles = fenums::FUNC_PROC_ID_OFFSET + 129,
+    PanelBottom = fenums::FUNC_PROC_ID_OFFSET + 130,
+    PanelBottomInside = fenums::FUNC_PROC_ID_OFFSET + 131,
+    PanelCentral = fenums::FUNC_PROC_ID_OFFSET + 132,
+    PanelCentralInside = fenums::FUNC_PROC_ID_OFFSET + 133,
+    PanelLeft = fenums::FUNC_PROC_ID_OFFSET + 134,
+    PanelLeftInside = fenums::FUNC_PROC_ID_OFFSET + 135,
+    PanelRight = fenums::FUNC_PROC_ID_OFFSET + 136,
+    PanelRightInside = fenums::FUNC_PROC_ID_OFFSET + 137,
+    PanelTop = fenums::FUNC_PROC_ID_OFFSET + 138,
+    PanelTopInside = fenums::FUNC_PROC_ID_OFFSET + 139,
+    Passthrough = fenums::FUNC_PROC_ID_OFFSET + 140,
+    PrepareNextFrame = fenums::FUNC_PROC_ID_OFFSET + 141,
+    ProgressBar = fenums::FUNC_PROC_ID_OFFSET + 142,
+    PushId = fenums::FUNC_PROC_ID_OFFSET + 143,
+    RadioButton = fenums::FUNC_PROC_ID_OFFSET + 144,
+    RequestFocus = fenums::FUNC_PROC_ID_OFFSET + 145,
+    RequestRepaint = fenums::FUNC_PROC_ID_OFFSET + 146,
+    RequestRepaintAfter = fenums::FUNC_PROC_ID_OFFSET + 147,
+    RequestScreenshot = fenums::FUNC_PROC_ID_OFFSET + 148,
+    RequestScreenshotRect = fenums::FUNC_PROC_ID_OFFSET + 149,
+    Scope = fenums::FUNC_PROC_ID_OFFSET + 150,
+    ScrollArea = fenums::FUNC_PROC_ID_OFFSET + 151,
+    ScrollToCursor = fenums::FUNC_PROC_ID_OFFSET + 152,
+    ScrollingTexture = fenums::FUNC_PROC_ID_OFFSET + 153,
+    ScrollingTextureRelease = fenums::FUNC_PROC_ID_OFFSET + 154,
+    SelectableLabel = fenums::FUNC_PROC_ID_OFFSET + 155,
+    Separator = fenums::FUNC_PROC_ID_OFFSET + 156,
+    SetAnimationFreeze = fenums::FUNC_PROC_ID_OFFSET + 157,
+    SetIdsDensity = fenums::FUNC_PROC_ID_OFFSET + 158,
+    SetVideoPipeline = fenums::FUNC_PROC_ID_OFFSET + 159,
+    SetWindowCollapsed = fenums::FUNC_PROC_ID_OFFSET + 160,
+    ShowDebugTools = fenums::FUNC_PROC_ID_OFFSET + 161,
+    SliderF64 = fenums::FUNC_PROC_ID_OFFSET + 162,
+    SliderI64 = fenums::FUNC_PROC_ID_OFFSET + 163,
+    SliderU64 = fenums::FUNC_PROC_ID_OFFSET + 164,
+    Spinner = fenums::FUNC_PROC_ID_OFFSET + 165,
+    StyledSections = fenums::FUNC_PROC_ID_OFFSET + 166,
+    SurrenderFocus = fenums::FUNC_PROC_ID_OFFSET + 167,
+    Table = fenums::FUNC_PROC_ID_OFFSET + 168,
+    TableCellRichText = fenums::FUNC_PROC_ID_OFFSET + 169,
+    TableCellText = fenums::FUNC_PROC_ID_OFFSET + 170,
+    TableColumn = fenums::FUNC_PROC_ID_OFFSET + 171,
+    TableHeaderText = fenums::FUNC_PROC_ID_OFFSET + 172,
+    TextEdit = fenums::FUNC_PROC_ID_OFFSET + 173,
+    TimeRangePicker = fenums::FUNC_PROC_ID_OFFSET + 174,
+    TintedScope = fenums::FUNC_PROC_ID_OFFSET + 175,
+    UiClipToMaxRect = fenums::FUNC_PROC_ID_OFFSET + 176,
+    UiClipToMaxRectX = fenums::FUNC_PROC_ID_OFFSET + 177,
+    UiDisable = fenums::FUNC_PROC_ID_OFFSET + 178,
+    UiKeepPlace = fenums::FUNC_PROC_ID_OFFSET + 179,
+    UiLowerControls = fenums::FUNC_PROC_ID_OFFSET + 180,
+    UiMultiplyOpacity = fenums::FUNC_PROC_ID_OFFSET + 181,
+    UiScrollWithDelta = fenums::FUNC_PROC_ID_OFFSET + 182,
+    UiSetHeight = fenums::FUNC_PROC_ID_OFFSET + 183,
+    UiSetItemSpacing = fenums::FUNC_PROC_ID_OFFSET + 184,
+    UiSetMaxHeight = fenums::FUNC_PROC_ID_OFFSET + 185,
+    UiSetMaxWidth = fenums::FUNC_PROC_ID_OFFSET + 186,
+    UiSetMinHeight = fenums::FUNC_PROC_ID_OFFSET + 187,
+    UiSetMinWidth = fenums::FUNC_PROC_ID_OFFSET + 188,
+    UiSetMinWidthAvailable = fenums::FUNC_PROC_ID_OFFSET + 189,
+    UiSetWidth = fenums::FUNC_PROC_ID_OFFSET + 190,
+    UiWithLayout = fenums::FUNC_PROC_ID_OFFSET + 191,
+    Vertical = fenums::FUNC_PROC_ID_OFFSET + 192,
+    VerticalCentered = fenums::FUNC_PROC_ID_OFFSET + 193,
+    VerticalCenteredJustified = fenums::FUNC_PROC_ID_OFFSET + 194,
+    WarnIfDebugBuild = fenums::FUNC_PROC_ID_OFFSET + 195,
+    WidgetText = fenums::FUNC_PROC_ID_OFFSET + 196,
+    WidgetsGlobalThemePreferenceButtons = fenums::FUNC_PROC_ID_OFFSET + 197,
+    Window = fenums::FUNC_PROC_ID_OFFSET + 198,
+    WindowPlace = fenums::FUNC_PROC_ID_OFFSET + 199,
 }
 
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
-/// Go server's generated enums carry the same value from the same generation
-/// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0x34d7df20aaf512b0;
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum AccessibleListBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum AccessibleListItemBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum AccessibleRegionBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum AllocateUiAtRectBuilderMethodId {
-    Build = 0,
-}
-
+/// Go server's generated enums carry the same value from the same generation.
+pub const IDL_FINGERPRINT: u64 = 0xb3c18b10f8b827c1;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AtomsBuilderMethodId {
@@ -279,6 +256,7 @@ pub enum ButtonBuilderMethodId {
     ShortcutText = 11,
     Kind = 12,
     HoverText = 13,
+    AccessibleName = 14,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -376,18 +354,6 @@ pub enum ConsoleBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum ConsoleReleaseBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ContextMenuBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum DatePickerButtonBuilderMethodId {
     Build = 0,
     Format = 1,
@@ -410,12 +376,6 @@ pub enum DateTimePickerButtonBuilderMethodId {
     CalendarWeek = 5,
     StartEndYears = 6,
     Arrows = 7,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum DockAreaRawBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -468,12 +428,6 @@ pub enum DragValueU64BuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum EnabledUiBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum EndETableBuilderMethodId {
     Build = 0,
     ScrollToRow = 1,
@@ -483,9 +437,11 @@ pub enum EndETableBuilderMethodId {
     AutoSizeMode = 5,
     Striped = 6,
     SelectedRow = 7,
-    MaxHeight = 8,
-    FillPane = 9,
-    ApplyWidths = 10,
+    BareRow = 8,
+    MaxHeight = 9,
+    FillPane = 10,
+    ApplyWidths = 11,
+    FooterHeight = 12,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -495,18 +451,6 @@ pub enum EtColumnBuilderMethodId {
     Resizable = 1,
     RangeMinMax = 2,
     AutoSizeThisFrame = 3,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum EtHeaderTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum EtRowHeightBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -531,15 +475,16 @@ pub enum FrameBuilderMethodId {
     CaptureKeyEdges = 16,
     HoverCursorPointer = 17,
     EdgeBarLeft = 18,
-    OnLine = 19,
-    PresetGroup = 20,
-    PresetWindow = 21,
-    PresetPopup = 22,
-    PresetMenu = 23,
-    PresetCanvas = 24,
-    PresetDarkCanvas = 25,
-    PresetSideTopPanel = 26,
-    PresetCentralPanel = 27,
+    FillBarLeft = 19,
+    OnLine = 20,
+    PresetGroup = 21,
+    PresetWindow = 22,
+    PresetPopup = 23,
+    PresetMenu = 24,
+    PresetCanvas = 25,
+    PresetDarkCanvas = 26,
+    PresetSideTopPanel = 27,
+    PresetCentralPanel = 28,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -556,54 +501,6 @@ pub enum GridBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum GroupBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalCenteredBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalLeftToRightBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalTopBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalWrappedBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HoverTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HoverUiBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum HyperlinkBuilderMethodId {
     Build = 0,
     OpenInNewTab = 1,
@@ -614,24 +511,6 @@ pub enum HyperlinkBuilderMethodId {
 pub enum HyperlinkToBuilderMethodId {
     Build = 0,
     OpenInNewTab = 1,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ImageBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ImageReleaseBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum IndentBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -652,6 +531,7 @@ pub enum LabelAtomsBuilderMethodId {
     Wrap = 2,
     Truncate = 3,
     Extend = 4,
+    AccessibleName = 5,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -666,26 +546,14 @@ pub enum LabelAtomsLinkedBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum LabelWidgetTextBuilderMethodId {
+pub enum ListRowBuilderMethodId {
     Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum MenuBarBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum MenuButtonBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ModalBuilderMethodId {
-    Build = 0,
+    Icon = 1,
+    State = 2,
+    Right = 3,
+    Indent = 4,
+    Tip = 5,
+    AccessibleName = 6,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -719,18 +587,6 @@ pub enum NewTableColumnBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum NewTableRowHeightBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintArrowBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum PaintCanvasBuilderMethodId {
     Build = 0,
     Background = 1,
@@ -738,54 +594,6 @@ pub enum PaintCanvasBuilderMethodId {
     Sense = 3,
     CaptureZoom = 4,
     CaptureScroll = 5,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintCircleFilledBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintCircleStrokeBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintClipPopBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintClipPushBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintCubicBezierBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintDashedLineBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintEllipseFilledBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintEllipseStrokeBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -825,12 +633,6 @@ pub enum PaintImageBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum PaintLineBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum PaintMarkersBuilderMethodId {
     Build = 0,
     Mesh = 1,
@@ -847,40 +649,10 @@ pub enum PaintPolygonFilledBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum PaintPolylineBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintRectFilledBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintRectStrokeBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintRectsFilledBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum PaintSegmentsBuilderMethodId {
     Build = 0,
     Tessellated = 1,
     Feathered = 2,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintSenseRegionBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -916,18 +688,6 @@ pub enum PanelBottomInsideBuilderMethodId {
     DefaultSize = 2,
     MaxSize = 3,
     ExactSize = 4,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PanelCentralBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PanelCentralInsideBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -1005,24 +765,6 @@ pub enum ProgressBarBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum PushIdBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum RadioButtonBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ScopeBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum ScrollAreaBuilderMethodId {
     Build = 0,
     Hscroll = 1,
@@ -1039,18 +781,6 @@ pub enum ScrollingTextureBuilderMethodId {
     Build = 0,
     CaptureZoom = 1,
     CaptureScroll = 2,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ScrollingTextureReleaseBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum SelectableLabelBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -1168,18 +898,6 @@ pub enum TableBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum TableCellRichTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum TableCellTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum TableColumnBuilderMethodId {
     Build = 0,
     Auto = 1,
@@ -1192,12 +910,6 @@ pub enum TableColumnBuilderMethodId {
     ClipContents = 8,
     AlignCenter = 9,
     AlignRight = 10,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum TableHeaderTextBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -1262,24 +974,6 @@ pub enum UiWithLayoutBuilderMethodId {
     CrossAlignCenter = 8,
     CrossAlignMax = 9,
     CrossJustify = 10,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum VerticalBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum VerticalCenteredBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum VerticalCenteredJustifiedBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

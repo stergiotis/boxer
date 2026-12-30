@@ -36,6 +36,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/dockfront"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 )
 
@@ -72,6 +73,12 @@ type page struct {
 	logs     lens[logCols]
 	audit    lens[auditCols]
 	frames   lens[frameCols]
+	// use and commands are who used it and what for.
+	use      lens[useCols]
+	commands lens[commandCols]
+	// launches is who opened its windows, partners what it was used with.
+	launches lens[launchCols]
+	partners lens[partnerCols]
 	// open is its open windows.
 	open lens[openCols]
 	read time.Time
@@ -82,6 +89,7 @@ type snapshot struct {
 	global  global
 	page    page
 	running running
+	pairs   pairs
 	// reads says the window has a reader; false only where the host minted
 	// no bus for it.
 	reads bool
@@ -121,6 +129,9 @@ const (
 	viewRunning viewE = iota
 	// viewApps is the app list and the selected app's page.
 	viewApps
+	// viewTogether is the apps used in one session, as a matrix.
+	viewTogether
+	viewCount
 )
 
 // App is the per-window instance.
@@ -171,6 +182,8 @@ type App struct {
 	// grids' state and records, rebuilt once per read.
 	runFilter string
 	running   runningGrids
+	// together is the Used together tab's (appcenter_together.go).
+	together togetherState
 	// Close all (appcenter_actions.go): the windows its confirmation holds
 	// and the filter they were shown under, the windows closed and still
 	// listed, and this window's own key, which Close all closes last.
@@ -202,6 +215,8 @@ type App struct {
 	// it reads the open windows instead; the frame writes both.
 	want        string
 	wantRunning bool
+	// wantPairs asks for the Used together tab's table alone.
+	wantPairs bool
 	// wantGlobal asks the poller to re-read the window-wide tables, and
 	// retryGlobal to re-read those whose last read failed: a timeout under
 	// load must not leave a section empty until the person presses Refresh.
@@ -217,6 +232,8 @@ func newApp() (inst *App) {
 	inst = &App{ids: c.NewWidgetIdStack(), density: styletokens.ActiveDensity(), dirty: make(chan struct{}, 1),
 		view: viewRunning, wantRunning: true, tables: make(map[string]*pageTable, len(playSections)+2),
 		problems: problems.NewBoard(AppId, 0, zerolog.Nop())}
+	// By name; a click on a header sorts by it, and there is no third order.
+	inst.memo.listSort = recordtable.SortState{Active: true, NoUnsorted: true}
 	return
 }
 
@@ -270,6 +287,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.cpu.job.Cancel()
 	inst.wg.Wait()
 	inst.running.release()
+	inst.together.release()
 	inst.memo.release()
 	for _, t := range inst.tables {
 		t.release()
@@ -301,7 +319,7 @@ func (inst *App) SetPaused(paused bool) {
 func (inst *App) selectApp(appId string) {
 	inst.selected, inst.view = appId, viewApps
 	inst.mu.Lock()
-	inst.want, inst.wantRunning = appId, false
+	inst.want, inst.wantRunning, inst.wantPairs = appId, false, false
 	inst.mu.Unlock()
 	inst.markDirty()
 }
@@ -311,7 +329,7 @@ func (inst *App) selectApp(appId string) {
 func (inst *App) setView(v viewE) {
 	inst.view = v
 	inst.mu.Lock()
-	inst.wantRunning = v == viewRunning
+	inst.wantRunning, inst.wantPairs = v == viewRunning, v == viewTogether
 	inst.mu.Unlock()
 	inst.markDirty()
 }
@@ -354,11 +372,13 @@ func (inst *App) poll() {
 // first so a page never renders against a list it has not seen.
 func (inst *App) refresh() {
 	inst.mu.Lock()
-	appId, wantRunning, wantGlobal, retryGlobal := inst.want, inst.wantRunning, inst.wantGlobal, inst.retryGlobal
+	appId, wantRunning, wantPairs := inst.want, inst.wantRunning, inst.wantPairs
+	wantGlobal, retryGlobal := inst.wantGlobal, inst.retryGlobal
 	inst.wantGlobal, inst.retryGlobal = false, false
 	g := inst.snap.global
 	p := inst.snap.page
 	rn := inst.snap.running
+	pr := inst.snap.pairs
 	inst.mu.Unlock()
 
 	if inst.reader == nil {
@@ -377,6 +397,8 @@ func (inst *App) refresh() {
 	case wantRunning:
 		// The open windows, read only while the tab is shown (ADR-0348 §SD6).
 		rn = readRunning(ctx, inst.reader, rn)
+	case wantPairs:
+		pr = readPairs(ctx, inst.reader, pr)
 	case appId != "":
 		if p.appId != appId {
 			// A new page starts unread rather than showing the last app's rows
@@ -393,7 +415,7 @@ func (inst *App) refresh() {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	inst.snap.reads = true
-	inst.problems.Set(srcReads, readProblems(&g, &p, &rn, wantRunning)...)
+	inst.problems.Set(srcReads, readProblems(&g, &p, &rn, &pr, wantRunning, wantPairs)...)
 	inst.snap.global = g
 	inst.retryGlobal = inst.retryGlobal || g.failed()
 	// The tab or the selection may have moved while the tables were read;
@@ -403,7 +425,11 @@ func (inst *App) refresh() {
 		if inst.wantRunning {
 			inst.snap.running = rn
 		}
-	case !inst.wantRunning && inst.want == p.appId:
+	case wantPairs:
+		if inst.wantPairs {
+			inst.snap.pairs = pr
+		}
+	case !inst.wantRunning && !inst.wantPairs && inst.want == p.appId:
 		inst.snap.page = p
 	}
 }
@@ -445,6 +471,10 @@ func readPage(ctx context.Context, r readerI, p page) page {
 	readInto(ctx, r, llm.TableCalls, llmSql, id, &p.llm)
 	readInto(ctx, r, watchbill.TableJobs, jobsSql, id, &p.jobs)
 	readInto(ctx, r, adhocdata.CatalogTableName, datasetsSql, id, &p.datasets)
+	readInto(ctx, r, providers.TableAppUse, useSql, id, &p.use)
+	readInto(ctx, r, providers.TableAppCommands, commandsSql, id, &p.commands)
+	readInto(ctx, r, providers.TableAppLaunches, launchesSql, id, &p.launches)
+	readInto(ctx, r, providers.TableAppPairs, partnersSql, id, &p.partners)
 	readInto(ctx, r, providers.TableAppRuns, runsSql, id, &p.runs)
 	readInto(ctx, r, providers.TableAppLogs, logsSql, id, &p.logs)
 	readInto(ctx, r, providers.TableAppAudit, auditSql, id, &p.audit)

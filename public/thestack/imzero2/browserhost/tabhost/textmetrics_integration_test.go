@@ -109,7 +109,7 @@ func TestTabMeasuresTextAsItsHostDraws(t *testing.T) {
 	}
 
 	worker := "worker.mjs?log=1&app=" + url.QueryEscape(boxerModule+"/apps/play") +
-		"&env=" + url.QueryEscape("CLICKHOUSE_URL="+KeelsonSQLURL)
+		"&env=" + url.QueryEscape("CLICKHOUSE_ENDPOINT="+KeelsonSQLURL)
 	page := "http://" + addr.String() + "/index.html?worker=" + url.QueryEscape(worker)
 
 	devtools := startBrowser(t, browser, filepath.Join(work, "profile"))

@@ -15,10 +15,15 @@ const MinParallel = 4096
 const ReduceChunk = 4096
 
 // Engine carries the worker count and reusable scratch for the sweeps.
+// Single-goroutine: scratch slices are reused across calls, so concurrent
+// callers must each own an Engine rather than sharing one.
 type Engine struct {
-	workers int
-	next    []bool
-	partial []float64
+	workers   int
+	next      []bool
+	pushStamp []uint32
+	pushGen   uint32
+	pushList  []int32
+	partial   []float64
 }
 
 // New returns an engine with the given worker count; zero or less means
@@ -59,6 +64,9 @@ func (e *Engine) ParallelFor(n int, body func(worker, lo, hi int)) {
 // partials are stored at their index, and the partials are folded in chunk
 // order. body(lo, hi) must return the chunk's own sum, folded in index order.
 func (e *Engine) ReduceFloat64(n int, body func(lo, hi int) float64) float64 {
+	if n <= 0 {
+		return 0
+	}
 	chunks := (n + ReduceChunk - 1) / ReduceChunk
 	if chunks <= 1 {
 		return body(0, n)
@@ -67,13 +75,25 @@ func (e *Engine) ReduceFloat64(n int, body func(lo, hi int) float64) float64 {
 		e.partial = make([]float64, chunks)
 	}
 	partial := e.partial[:chunks]
-	e.ParallelFor(chunks, func(_, clo, chi int) {
-		for c := clo; c < chi; c++ {
+	if e.workers <= 1 {
+		for c := range chunks {
 			lo := c * ReduceChunk
 			hi := min(lo+ReduceChunk, n)
 			partial[c] = body(lo, hi)
 		}
-	})
+	} else {
+		used := min(e.workers, chunks)
+		perWorker := (chunks + used - 1) / used
+		e.Fanout(used, func(w int) {
+			clo := w * perWorker
+			chi := min(clo+perWorker, chunks)
+			for c := clo; c < chi; c++ {
+				lo := c * ReduceChunk
+				hi := min(lo+ReduceChunk, n)
+				partial[c] = body(lo, hi)
+			}
+		})
+	}
 	var sum float64
 	for _, p := range partial {
 		sum += p
@@ -86,6 +106,12 @@ func (e *Engine) ReduceFloat64(n int, body func(lo, hi int) float64) float64 {
 // index order to keep the result independent of scheduling. body receives
 // the chunk index and its job range.
 func (e *Engine) ChunkedJobs(n, chunk int, body func(chunkIdx, lo, hi int)) {
+	if n <= 0 {
+		return
+	}
+	if chunk <= 0 {
+		chunk = 1
+	}
 	chunks := (n + chunk - 1) / chunk
 	if e.workers <= 1 || chunks <= 1 {
 		for c := range chunks {

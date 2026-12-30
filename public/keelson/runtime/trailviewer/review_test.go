@@ -146,6 +146,13 @@ func TestTheReviewerIsAPseudonymousReference(t *testing.T) {
 		OriginBy: evidence.OriginByHost.String(), Retention: trail.RetentionTrail}
 	ev.Principal = option.Some(p)
 	assert.NoError(t, ev.Validate())
+
+	unkeyed := reviewerPrincipal("", "alice", "host-1")
+	keyedA := reviewerPrincipal("secret-a", "alice", "host-1")
+	keyedB := reviewerPrincipal("secret-b", "alice", "host-1")
+	assert.NotEqual(t, unkeyed, keyedA, "a deployment key changes the principal")
+	assert.NotEqual(t, keyedA, keyedB, "distinct keys yield distinct principals")
+	assert.Equal(t, keyedA, reviewerPrincipal("secret-a", "alice", "host-1"))
 }
 
 // A mark clears the row's exceptions: the row leaves the open list at once

@@ -101,11 +101,11 @@ type UnmarshallReaderI interface {
 	// separates decoded data from the wreckage of a broken stream.
 	Err() (err error)
 
-	ReadUInt8() (v uint8)
-	ReadUInt16() (v uint16)
-	ReadUInt32MostLikelyZero() (v uint32)
-	ReadUInt32() (v uint32)
-	ReadUInt64() (v uint64)
+	ReadUint8() (v uint8)
+	ReadUint16() (v uint16)
+	ReadUint32MostLikelyZero() (v uint32)
+	ReadUint32() (v uint32)
+	ReadUint64() (v uint64)
 	ReadInt8() (v int8)
 	ReadInt16() (v int16)
 	ReadInt32() (v int32)

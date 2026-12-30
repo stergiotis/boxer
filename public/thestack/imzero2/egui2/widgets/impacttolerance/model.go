@@ -71,6 +71,34 @@ func (inst *Model) breaches(s int) (over, of int) {
 	return
 }
 
+// worst is the scenario service s takes longest to recover under and that
+// estimate in hours; k is -1 when the service has no estimate at all.
+func (inst *Model) worst(s int) (k int, hours float64) {
+	k = -1
+	for i := range inst.Scenarios {
+		if v := inst.Recovery(s, i); !math.IsNaN(v) && (k < 0 || v > hours) {
+			k, hours = i, v
+		}
+	}
+	return
+}
+
+// breachedServices counts, for scenario k, the services it takes past their
+// tolerance, out of those with an estimate under it.
+func (inst *Model) breachedServices(k int) (over, of int) {
+	for s := range inst.Services {
+		v := inst.Recovery(s, k)
+		if math.IsNaN(v) {
+			continue
+		}
+		of++
+		if v > inst.ToleranceHours[s] {
+			over++
+		}
+	}
+	return
+}
+
 // hourRange is the smallest and largest value the model holds.
 func (inst *Model) hourRange() (lo, hi float64) {
 	lo, hi = math.Inf(1), math.Inf(-1)

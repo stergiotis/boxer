@@ -109,7 +109,7 @@ func expandDescriptiveStatistics(sql string, levels []float64) (result string, e
 	if err != nil {
 		return
 	}
-	err = rejectUnsupportedClauses(pr, stmt)
+	err = rejectUnsupportedClauses(stmt)
 	if err != nil {
 		return
 	}
@@ -122,20 +122,27 @@ func expandDescriptiveStatistics(sql string, levels []float64) (result string, e
 		return
 	}
 
+	stmtRange := pr.SourceRangeOf(stmt)
 	callRange := pr.SourceRangeOf(call)
-	prefix := sql[:callRange.Start]
-	tail := sql[callRange.End:]
+	beforeStmt := sql[:stmtRange.Start]
+	afterStmt := sql[stmtRange.End:]
+	branchPrefix := sql[stmtRange.Start:callRange.Start]
+	branchTail := sql[callRange.End:stmtRange.End]
 	branches := make([]string, 0, len(cols))
 	for i, col := range cols {
-		branches = append(branches, prefix+branchColumns(col, labels[i], keys, est, levels)+tail)
+		branches = append(branches, branchPrefix+branchColumns(col, labels[i], keys, est, levels)+branchTail)
 	}
-	result = strings.Join(branches, " UNION ALL ")
+	result = beforeStmt + strings.Join(branches, " UNION ALL ") + afterStmt
 	return
 }
 
 // soleTopLevelSelect checks the call sits as the sole, unaliased select item
-// of the statement's single top-level SELECT and returns that statement.
+// of the statement's single top-level SELECT (not an INSERT) and returns that statement.
 func soleTopLevelSelect(pr *nanopass.ParseResult, call *grammar1.ColumnExprFunctionContext) (stmt *grammar1.SelectStmtContext, err error) {
+	if qs, ok := pr.Tree.(*grammar1.QueryStmtContext); ok && qs.InsertStmt() != nil {
+		err = eb.Build().Errorf("descriptiveStatistics: INSERT INTO is not supported — expand a standalone SELECT")
+		return
+	}
 	roots, err := nanopass.BuildScopes(pr, "")
 	if err != nil {
 		err = eb.Build().Errorf("descriptiveStatistics: %w", err)
@@ -167,6 +174,18 @@ func soleTopLevelSelect(pr *nanopass.ParseResult, call *grammar1.ColumnExprFunct
 		err = eb.Build().Errorf("descriptiveStatistics: statement has no projection clause")
 		return
 	}
+	if pc.DISTINCT() != nil {
+		err = eb.Build().Str("clause", "DISTINCT").Errorf("descriptiveStatistics: DISTINCT is not supported on macro expansion")
+		return
+	}
+	if pc.TopClause() != nil {
+		err = eb.Build().Str("clause", "TOP").Errorf("descriptiveStatistics: TOP is not supported on macro expansion")
+		return
+	}
+	if pc.ProjectionExceptClause() != nil {
+		err = eb.Build().Str("clause", "EXCEPT").Errorf("descriptiveStatistics: EXCEPT is not supported on macro expansion")
+		return
+	}
 	cel, ok := pc.ColumnExprList().(*grammar1.ColumnExprListContext)
 	if !ok || cel == nil {
 		err = eb.Build().Errorf("descriptiveStatistics: statement has no select list")
@@ -188,43 +207,29 @@ func soleTopLevelSelect(pr *nanopass.ParseResult, call *grammar1.ColumnExprFunct
 
 // rejectUnsupportedClauses names each clause v1 refuses to carry into the
 // per-column UNION ALL branches.
-func rejectUnsupportedClauses(pr *nanopass.ParseResult, stmt *grammar1.SelectStmtContext) (err error) {
+func rejectUnsupportedClauses(stmt *grammar1.SelectStmtContext) (err error) {
 	for _, c := range []struct {
-		name string
-		node antlr.ParserRuleContext
+		name    string
+		present bool
 	}{
-		{"ORDER BY", asRuleCtx(stmt.OrderByClause())},
-		{"LIMIT", asRuleCtx(stmt.LimitClause())},
-		{"LIMIT BY", asRuleCtx(stmt.LimitByClause())},
-		{"HAVING", asRuleCtx(stmt.HavingClause())},
-		{"QUALIFY", asRuleCtx(stmt.QualifyClause())},
+		{"ORDER BY", stmt.OrderByClause() != nil},
+		{"LIMIT", stmt.LimitClause() != nil},
+		{"LIMIT BY", stmt.LimitByClause() != nil},
+		{"HAVING", stmt.HavingClause() != nil},
+		{"QUALIFY", stmt.QualifyClause() != nil},
 	} {
-		if c.node != nil {
+		if c.present {
 			err = eb.Build().Str("clause", c.name).Errorf("descriptiveStatistics: this clause has no honest home across the expansion's UNION ALL branches — drop it (v1)")
 			return
 		}
 	}
-	_ = pr
 	return
 }
 
-// asRuleCtx normalises a possibly-nil clause interface to a nillable
-// ParserRuleContext (a typed-nil interface value must read as absent).
-func asRuleCtx(v any) antlr.ParserRuleContext {
-	if v == nil {
-		return nil
-	}
-	ctx, ok := v.(antlr.ParserRuleContext)
-	if !ok {
-		return nil
-	}
-	return ctx
-}
-
 // groupByKeyTexts returns the GROUP BY expressions' verbatim source texts.
-// Positional keys and CUBE/ROLLUP/GROUPING SETS are rejected: positions
-// refer to the pre-expansion select list, and the special forms produce
-// rows the series folding cannot label.
+// Positional keys and CUBE/ROLLUP/WITH TOTALS are rejected via CST tokens:
+// positions refer to the pre-expansion select list, and the special forms
+// produce subtotal rows the series folding cannot label.
 func groupByKeyTexts(pr *nanopass.ParseResult, stmt *grammar1.SelectStmtContext) (keys []string, err error) {
 	gbAny := stmt.GroupByClause()
 	if gbAny == nil {
@@ -234,12 +239,17 @@ func groupByKeyTexts(pr *nanopass.ParseResult, stmt *grammar1.SelectStmtContext)
 	if !ok || gb == nil {
 		return
 	}
-	upper := strings.ToUpper(nanopass.NodeText(pr, gb))
-	for _, special := range []string{"CUBE", "ROLLUP", "GROUPING"} {
-		if strings.Contains(upper, special) {
-			err = eb.Build().Str("form", special).Errorf("descriptiveStatistics: GROUP BY is not supported (v1) — the series label cannot fold its subtotal rows")
-			return
-		}
+	if len(gb.AllCUBE()) > 0 {
+		err = eb.Build().Str("form", "CUBE").Errorf("descriptiveStatistics: GROUP BY is not supported (v1) — the series label cannot fold its subtotal rows")
+		return
+	}
+	if len(gb.AllROLLUP()) > 0 {
+		err = eb.Build().Str("form", "ROLLUP").Errorf("descriptiveStatistics: GROUP BY is not supported (v1) — the series label cannot fold its subtotal rows")
+		return
+	}
+	if gb.TOTALS() != nil {
+		err = eb.Build().Str("form", "WITH TOTALS").Errorf("descriptiveStatistics: GROUP BY is not supported (v1) — the series label cannot fold its subtotal rows")
+		return
 	}
 	cel, ok := gb.ColumnExprList().(*grammar1.ColumnExprListContext)
 	if !ok || cel == nil {
@@ -256,6 +266,29 @@ func groupByKeyTexts(pr *nanopass.ParseResult, stmt *grammar1.SelectStmtContext)
 		keys = append(keys, text)
 	}
 	return
+}
+
+// isStringLiteralArg reports whether arg is a bare single-quoted string
+// literal in the CST (not a compound expression like 'a' || col) and
+// returns its unquoted contents.
+func isStringLiteralArg(arg grammar1.IColumnArgExprContext) (val string, ok bool) {
+	argCtx, castOK := arg.(*grammar1.ColumnArgExprContext)
+	if !castOK || argCtx == nil {
+		return "", false
+	}
+	litExpr, castOK := argCtx.ColumnExpr().(*grammar1.ColumnExprLiteralContext)
+	if !castOK || litExpr == nil {
+		return "", false
+	}
+	lit, castOK := litExpr.Literal().(*grammar1.LiteralContext)
+	if !castOK || lit == nil || lit.STRING_LITERAL() == nil {
+		return "", false
+	}
+	raw := lit.STRING_LITERAL().GetText()
+	if len(raw) < 2 || raw[0] != '\'' || raw[len(raw)-1] != '\'' {
+		return "", false
+	}
+	return raw[1 : len(raw)-1], true
 }
 
 // macroArgs splits the call's arguments into the estimator spec (optional
@@ -281,15 +314,16 @@ func macroArgs(pr *nanopass.ParseResult, call *grammar1.ColumnExprFunctionContex
 		texts = append(texts, strings.TrimSpace(nanopass.NodeText(pr, it.(antlr.ParserRuleContext))))
 		short = append(short, strings.TrimSpace(nanopass.NodeShortText(pr, it.(antlr.ParserRuleContext))))
 	}
-	if len(texts) > 0 && strings.HasPrefix(texts[0], "'") {
-		name := strings.Trim(texts[0], "'")
-		spec, known := estimators[name]
-		if !known {
-			err = eb.Build().Str("estimator", name).Errorf("descriptiveStatistics: unknown estimator — one of 'tdigest', 'exact', 'gk', 'dd'")
-			return
+	if len(items) > 0 {
+		if name, isLit := isStringLiteralArg(items[0]); isLit {
+			spec, known := estimators[name]
+			if !known {
+				err = eb.Build().Str("estimator", name).Errorf("descriptiveStatistics: unknown estimator — one of 'tdigest', 'exact', 'gk', 'dd'")
+				return
+			}
+			est = spec
+			texts, short = texts[1:], short[1:]
 		}
-		est = spec
-		texts, short = texts[1:], short[1:]
 	}
 	if len(texts) == 0 {
 		err = eb.Build().Errorf("descriptiveStatistics: at least one column argument is required")

@@ -42,7 +42,7 @@ func (r *taskRecorder) OnCancel(taskcancel.TaskCancel)       {}
 func TestBusDoorbellAnnouncementAndTaskBridge(t *testing.T) {
 	bus := inprocbus.NewInst(zerolog.Nop())
 	workerBus := bus.NewClient("watchbill-worker", WorkerCaps())
-	clientBus := bus.NewClient("watchbill-client", append(ClientCaps(), task.ObserverCaps()...))
+	clientBus := bus.NewClient("watchbill-client", append(ClientCapsFor("bus.kind"), task.ObserverCaps()...))
 	clientBus2 := bus.NewClient("watchbill-canceller", []app.SubjectFilter{{Pattern: task.PatternAll, Direction: app.CapDirectionBoth, Reason: "test"}})
 
 	var changed []string

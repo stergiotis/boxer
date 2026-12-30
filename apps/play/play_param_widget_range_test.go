@@ -3,6 +3,7 @@ package play
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,11 +108,11 @@ func TestDateTimeRangeStateSeedsFromDrafts(t *testing.T) {
 func TestDateTimeRangeStateDefaultsWhenDraftsEmpty(t *testing.T) {
 	drafts := map[string]*string{}
 	st := newDateTimeRangeState("from", "to", drafts)
-	if st.fromExpr != "anchor_now - INTERVAL 1 HOUR" {
-		t.Errorf("fromExpr = %q, want anchor_now default", st.fromExpr)
+	if st.fromExpr != "now-1h" {
+		t.Errorf("fromExpr = %q, want the last hour", st.fromExpr)
 	}
-	if st.toExpr != "anchor_now" {
-		t.Errorf("toExpr = %q, want anchor_now default", st.toExpr)
+	if st.toExpr != "now" {
+		t.Errorf("toExpr = %q, want now", st.toExpr)
 	}
 }
 
@@ -304,7 +305,7 @@ func TestDateTimeRangeWidgetConsumePickerApplyNeedsAnEdge(t *testing.T) {
 	if stub.calls != 0 {
 		t.Errorf("stub called %d times, want 0", stub.calls)
 	}
-	if w.state.fromExpr != "anchor_now - INTERVAL 1 HOUR" {
+	if w.state.fromExpr != "now-1h" {
 		t.Errorf("fromExpr = %q, want the seeded default untouched", w.state.fromExpr)
 	}
 
@@ -337,5 +338,64 @@ func TestDateTimeRangeWidgetConsumePickerApplyAdoptsTz(t *testing.T) {
 	}
 	if w.state.fromExpr != "toStartOfDay(anchor_now)" {
 		t.Errorf("fromExpr = %q, want the pushed expression", w.state.fromExpr)
+	}
+}
+
+// A range that runs backwards sets nothing: the query keeps the bounds it had
+// and the pane says why.
+func TestDateTimeRangeWidgetRefusesAnInvertedRange(t *testing.T) {
+	w := newDateTimeRangeWidget()
+	w.SetTimeRangeEvaluator(&stubEvaluator{fromMs: 1_700_003_600_000, toMs: 1_700_000_000_000})
+	w.state = newDateTimeRangeState("from", "to", nil)
+	w.runEval()
+	if w.state.lastEvalSet || w.state.lastEvalErr == nil {
+		t.Fatalf("an inverted range was taken: %+v", w.state.lastEval)
+	}
+	note, detail := rangeErrorText(w.state.lastEvalErr)
+	if !strings.Contains(note, "2023-11-14 23:13:20 UTC) is not before To") || detail != "" {
+		t.Errorf("note = %q, detail = %q", note, detail)
+	}
+	note, detail = rangeErrorText(errors.New("Code: 62.\n  Syntax error"))
+	if !strings.Contains(note, timerangepicker.InputHint) || detail != "Code: 62. Syntax error" {
+		t.Errorf("note = %q, detail = %q", note, detail)
+	}
+}
+
+func TestServerSentence(t *testing.T) {
+	const in = "evaluator: worker exit (stderr: Code: 47. DB::Exception: Unknown identifier `soon`. In scope WITH x AS y SELECT 1)"
+	if got := serverSentence(in); got != "Unknown identifier `soon`." {
+		t.Errorf("got %q", got)
+	}
+	if got := serverSentence("broker offline"); got != "broker offline" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// The bounds shown come from the evaluation, else from the query's SET lines,
+// and a SET line changed under a picker in another zone is written in that
+// zone's clock: the literal in the query is UTC.
+func TestDateTimeRangeStateBoundsAndZone(t *testing.T) {
+	tokyo, err := timerangepicker.LookupTz("Asia/Tokyo")
+	if err != nil {
+		t.Skip("no zone database")
+	}
+	from, to := "2026-05-01 00:00:00.000", "2026-05-01 02:00:00.000"
+	drafts := map[string]*string{"from": &from, "to": &to}
+	w := newDateTimeRangeWidget()
+	w.state = newDateTimeRangeState("from", "to", drafts)
+	r, ok := w.state.bounds()
+	if !ok || r.Words() != "2026-05-01 00:00:00 – 02:00:00 UTC · 2 h" {
+		t.Fatalf("bounds = %v, %q", ok, r.Words())
+	}
+	w.state.tzID, w.state.tzName = tokyo, "Asia/Tokyo"
+	from = "2026-05-01 01:00:00.000"
+	if !w.resyncFromDrafts(drafts) {
+		t.Fatal("the change was not noticed")
+	}
+	if w.state.fromExpr != "'2026-05-01 10:00:00.000'" {
+		t.Errorf("fromExpr = %q, want Tokyo's clock", w.state.fromExpr)
+	}
+	if r, _ = w.state.bounds(); r.Words() != "2026-05-01 10:00:00 – 11:00:00 JST · 1 h" {
+		t.Errorf("bounds = %q", r.Words())
 	}
 }

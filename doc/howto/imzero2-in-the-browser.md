@@ -100,7 +100,7 @@ trial, not this page.
    The worker's parameters: `app=<id>` (a registered app the tab binary
    links in: play, mdedit, taskdemo, fibscope and the committed SQL applets,
    each under `github.com/stergiotis/boxer/apps/sqlapplet/<slug>`), `env=NAME=value`
-   (repeatable; `CLICKHOUSE_URL` defaults to the page's `/ch/`),
+   (repeatable; `CLICKHOUSE_ENDPOINT` defaults to the page's `/ch/`),
    `stage=WxH` for the initial viewport,
    `<slot>Font=<url>` for a font, `cadence=continuous` to tick at `fps`
    instead of on demand, and `log=1` to forward the module's stderr to the
@@ -114,7 +114,7 @@ trial, not this page.
    only the `env=` names on the list in `tabhost` (display, theme, layout,
    focus and seed variables), and logs and drops the rest — a write switch
    such as `BOXER_PLAY_ALLOW_WRITES` or a credential never takes effect from a
-   link. `CLICKHOUSE_URL` is kept when its host is under `.invalid` (the
+   link. `CLICKHOUSE_ENDPOINT` is kept when its host is under `.invalid` (the
    in-process endpoint) or it is on the page's origin. `BOXER_PLAY_AUTORUN`
    is kept only when the seeded SQL is a read. A tab binary admits further
    names of its own through `tabhost.Options.LinkEnv`.
@@ -145,7 +145,7 @@ trial, not this page.
    ([ADR-0299](../adr/0299-sql-applets-a-tab-loads-from-its-origin.md)). An `endpoint: introspection` applet and one that declares
    `datasets:` do not run in a tab. A document whose rows are literals —
    `boxer code analysis sccapplet` writes one — runs with no database when
-   `CLICKHOUSE_URL` names the in-process endpoint,
+   `CLICKHOUSE_ENDPOINT` names the in-process endpoint,
    `http://keelson.invalid/query`.
 
 5. **Or write the bundle as one file that opens from disk.** A bundle
@@ -172,7 +172,7 @@ trial, not this page.
    served page's form. The file has no server behind it, so there is no
    `/ch/` proxy: the app's default endpoint is reached directly, which needs
    a ClickHouse that answers cross-origin requests, or
-   `env=CLICKHOUSE_URL=http://keelson.invalid/query` for none at all.
+   `env=CLICKHOUSE_ENDPOINT=http://keelson.invalid/query` for none at all.
    Checked in Chromium and Firefox; not in Safari.
 
 6. **Carry a notebook with its stored results.** A tab has no file dialog,
@@ -187,10 +187,11 @@ trial, not this page.
    ```
 
    `/tmp/report.html` then opens the notebook from disk with what it
-   stores, and reaches no server; **Run live** needs a ClickHouse, as in
+   stores, and reaches no server; **Run** needs a ClickHouse, as in
    step 5. The same link opens it from a served bundle. The binary has to
-   link the notebook app and join the two in its prepare step, as boxer's
-   `imzero2tab` does (`tabhost.ReadPageFile`, `notebook.SeedFile`).
+   link the notebook app, call `notebook.LoadTabFile` in its prepare step,
+   and admit the variable from a link (`tabhost.Options.LinkEnv`), as
+   boxer's `imzero2tab` and `imzero2tabdemo` do.
 
 ## Verification
 

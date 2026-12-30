@@ -11,17 +11,14 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/ecdf"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // =============================================================================
-// ecdf widget demo — empirical CDF with simultaneous BJ / DKW / EP / HC band
+// ecdf widget demo — empirical CDF with a simultaneous confidence band
 //
-// Three synthetic distributions pre-sorted at init. The demo renders
-// one ECDF + simultaneous confidence band at a time, with live combos
-// for the band method (BJ/DKW/EP/HC), the confidence level (0.01 /
-// 0.05 / 0.10), and the sample to render. Demonstrates the
-// ecdfbands library and the PlotPolygon FFFI2 primitive in one
-// composed widget.
+// Three synthetic samples, sorted at init. One is drawn at a time, with the
+// band's family and its confidence to choose, and the readout below the plot.
 // =============================================================================
 
 type ecdfDemoState struct {
@@ -45,19 +42,20 @@ var (
 	ecdfDemoMethods = []struct {
 		label  string
 		method ecdfbands.BandMethodE
+		tip    string
 	}{
-		{"Berk-Jones", ecdfbands.BandMethodBerkJones},
-		{"DKW-Massart", ecdfbands.BandMethodDKW},
-		{"Equal-Precision", ecdfbands.BandMethodEqualPrecision},
-		{"Higher-Criticism", ecdfbands.BandMethodHigherCriticism},
+		{"Berk-Jones", ecdfbands.BandMethodBerkJones, "Narrow in the tails, close to DKW in the middle. The widget's default."},
+		{"DKW-Massart", ecdfbands.BandMethodDKW, "The same height everywhere, from a closed formula."},
+		{"Equal precision", ecdfbands.BandMethodEqualPrecision, "As wide as the curve is uncertain at each value, cut off at the ends."},
+		{"Higher criticism", ecdfbands.BandMethodHigherCriticism, "Sensitive to the extreme tails."},
 	}
 
-	ecdfDemoAlphas = []float64{0.01, 0.05, 0.10}
+	ecdfDemoAlphas = []float64{0.10, 0.05, 0.01}
 
-	// F(x) is bounded to [0, 1], so the y-axis reads best with fixed
-	// quarter-point ticks rather than egui_plot's data-driven spacer.
+	// Fixed quarter-point ticks: the grid lines cross the curve at the
+	// quartiles and the median.
 	ecdfDemoYTickVals   = []float64{0, 0.25, 0.5, 0.75, 1}
-	ecdfDemoYTickLabels = []string{"0", "0.25", "0.5", "0.75", "1"}
+	ecdfDemoYTickLabels = []string{"0%", "25%", "50%", "75%", "100%"}
 )
 
 func init() {
@@ -68,12 +66,11 @@ func init() {
 		Stage:    [2]float32{960, 640},
 		Flags:    registry.DemoFlagNeedsLargeArea,
 		Kind:     registry.DemoKindUX,
-		Description: "Empirical CDF with a finite-sample exact simultaneous " +
-			"confidence band. Four peer-reviewed band families selectable " +
-			"(Berk-Jones, DKW-Massart, equal-precision Stepanova-Wang, " +
-			"higher-criticism Donoho-Jin) via the boxer/public/" +
-			"analytics/stats/ecdfbands library; band is rendered as " +
-			"a PlotPolygon (the FFFI2 primitive added for this widget).",
+		Description: "How the values of a sample are spread: the curve is the " +
+			"share of them at or below each value, and the shaded band is where " +
+			"the true curve lies with the chosen confidence, everywhere at once. " +
+			"Four families of band (analytics/stats/ecdfbands) differ in where " +
+			"along the curve they are narrow.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			state = &ecdfDemoState{
 				sampleIdx: 0,
@@ -90,89 +87,36 @@ func init() {
 }
 
 func demoEcdf(ids *c.WidgetIdStack, st *ecdfDemoState) {
-	// --- Control row -----------------------------------------------------
+	// --- Controls ---------------------------------------------------------
+	sep := func() { c.AddSpace(gapSections()) }
 	for range c.Horizontal().KeepIter() {
-		// Sample selector combo.
-		c.Label("Sample:").Send()
-		c.AddSpace(padInner())
-		curSample := ecdfDemoSamples[st.sampleIdx].name
-		for range c.ComboBox(ids.PrepareStr("ecdf-sample-cb"),
-			c.WidgetText().Text("sample").Keep(),
-			c.WidgetText().Text(curSample).Keep()).KeepIter() {
-			for i, s := range ecdfDemoSamples {
-				selected := i == st.sampleIdx
-				if c.Button(ids.PrepareSeq(uint64(0xECD000+i)),
-					c.Atoms().Text(s.name).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					st.sampleIdx = i
-				}
-			}
+		c.Label("Sample").Send()
+		sample := selector.Segmented(ids, "sample", &st.sampleIdx)
+		for i, s := range ecdfDemoSamples {
+			sample = sample.Option(i, s.name)
 		}
-		c.AddSpace(gapSections())
-
-		// Band method combo.
-		c.Label("Method:").Send()
-		c.AddSpace(padInner())
-		curMethod := ecdfDemoMethods[st.methodIdx].label
-		for range c.ComboBox(ids.PrepareStr("ecdf-method-cb"),
-			c.WidgetText().Text("band").Keep(),
-			c.WidgetText().Text(curMethod).Keep()).KeepIter() {
-			for i, m := range ecdfDemoMethods {
-				selected := i == st.methodIdx
-				if c.Button(ids.PrepareSeq(uint64(0xECD100+i)),
-					c.Atoms().Text(m.label).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					st.methodIdx = i
-				}
-			}
+		sample.Send()
+		sep()
+		c.Label("Confidence").Send()
+		confidence := selector.Segmented(ids, "confidence", &st.alphaIdx)
+		for i, a := range ecdfDemoAlphas {
+			confidence = confidence.Option(i, fmt.Sprintf("%.0f%%", (1-a)*100))
 		}
-		c.AddSpace(gapSections())
-
-		// Alpha combo.
-		c.Label("Alpha:").Send()
-		c.AddSpace(padInner())
-		curAlpha := fmt.Sprintf("%.2f", ecdfDemoAlphas[st.alphaIdx])
-		for range c.ComboBox(ids.PrepareStr("ecdf-alpha-cb"),
-			c.WidgetText().Text("level").Keep(),
-			c.WidgetText().Text(curAlpha).Keep()).KeepIter() {
-			for i, a := range ecdfDemoAlphas {
-				selected := i == st.alphaIdx
-				label := fmt.Sprintf("%.2f", a)
-				if c.Button(ids.PrepareSeq(uint64(0xECD200+i)),
-					c.Atoms().Text(label).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					st.alphaIdx = i
-				}
-			}
-		}
+		confidence.Send()
 	}
-	c.Separator().Horizontal().Send()
-	c.AddSpace(padInner())
-
-	// Reset-zoom affordance + interaction hint, placed directly above the plot
-	// so the controls read as belonging to it. The button latches
-	// st.resetRequested; the plot block below consumes it via ResetBounds so the
-	// auto-fit fires on the same frame the button is clicked.
 	for range c.Horizontal().KeepIter() {
-		if c.Button(ids.PrepareStr("ecdf-reset-zoom"),
-			c.Atoms().Text("Reset zoom").Keep()).
-			Small().
+		c.Label("Band").Send()
+		band := selector.Segmented(ids, "band", &st.methodIdx)
+		for i, m := range ecdfDemoMethods {
+			band = band.OptionIcon(i, "", m.label, m.tip)
+		}
+		band.Send()
+		sep()
+		if c.Button(ids.PrepareStr("ecdf-reset-zoom"), c.Atoms().Text("Reset zoom").Keep()).
+			HoverText("Fit the view again. A double-click on the plot does the same.").
 			SendResp().HasPrimaryClicked() {
 			st.resetRequested = true
 		}
-		c.AddSpace(gapSections())
-		c.LabelAtoms(c.Atoms().BeginRichText(
-			"Double-click the plot or use Reset zoom to fit the view").
-			Small().Weak().End().Keep()).Send()
 	}
 	c.AddSpace(padInner())
 
@@ -187,25 +131,23 @@ func demoEcdf(ids *c.WidgetIdStack, st *ecdfDemoState) {
 		Band:   ecdf.BandExact,
 	}
 
-	// The plot renders through the implot port (ADR-0149 SD7). The
-	// viewport constraints pin the outer view so zooming out cannot
+	// The viewport constraints pin the outer view so zooming out cannot
 	// strand the reader in empty space — ECDF support is naturally
 	// [0, 1] on Y, and the sample's [min, max] bounds X; zooming in
-	// remains unrestricted. The fixed quarter-point marks stay on y;
-	// implot's own nice-number locator serves x. FitNext (wired to the
-	// Reset zoom button above) re-fits the view, as does a double-click.
+	// remains unrestricted. FitNext (wired to the Reset zoom button above)
+	// re-fits the view, as does a double-click.
 	xLo, xHi := sample.sorted[0], sample.sorted[len(sample.sorted)-1]
 	// Consume the one-frame reset latch set by the Reset zoom button.
 	resetZoom := st.resetRequested
 	st.resetRequested = false
-	p := implot.Begin(ids, "##ecdf-plot", 900, 500)
-	p.SetupAxes("value", "F(x)", implot.AxisFlagsNone, implot.AxisFlagsNone)
+	p := implot.Begin(ids, "##ecdf-plot", 900, 380)
+	p.SetupAxes("value", "at or below", implot.AxisFlagsNone, implot.AxisFlagsNone)
 	p.SetupAxisTicks(implot.AxisY1, ecdfDemoYTickVals, ecdfDemoYTickLabels)
 	p.SetupAxisLimitsConstraints(implot.AxisX1, xLo, xHi)
 	p.SetupAxisLimitsConstraints(implot.AxisY1, 0, 1)
 	p.IncludeY(0)
 	p.IncludeY(1)
-	p.NoLegend()
+	p.NoLegend().NoMouseText()
 	if resetZoom {
 		p.FitNext()
 	}
@@ -216,12 +158,6 @@ func demoEcdf(ids *c.WidgetIdStack, st *ecdfDemoState) {
 
 	c.AddSpace(padInner())
 	ecdf.WriteStatusLine(ch)
-	c.LabelAtoms(
-		c.Atoms().BeginRichText(fmt.Sprintf(
-			"n = %d, method = %s, simultaneous (1-α) = %.2f. "+
-				"Polygon = confidence band; line = ECDF.",
-			len(sample.sorted), ecdfDemoMethods[st.methodIdx].label, 1-alpha)).Small().Weak().End().Keep(),
-	).Send()
 }
 
 // buildEcdfDemoSamples seeds three distinct sample shapes at moderate
@@ -236,9 +172,9 @@ func buildEcdfDemoSamples() []*ecdfSample {
 		n    int
 	}
 	variants := []variant{
-		{"N(0, 1) n=80", func(rnd *rand.Rand) float64 { return rnd.NormFloat64() }, 11, 80},
-		{"Uniform n=80", func(rnd *rand.Rand) float64 { return rnd.Float64() }, 22, 80},
-		{"Exp(λ=1) n=80", func(rnd *rand.Rand) float64 { return rnd.ExpFloat64() }, 33, 80},
+		{"Normal", func(rnd *rand.Rand) float64 { return rnd.NormFloat64() }, 11, 80},
+		{"Uniform", func(rnd *rand.Rand) float64 { return rnd.Float64() }, 22, 80},
+		{"Exponential", func(rnd *rand.Rand) float64 { return rnd.ExpFloat64() }, 33, 80},
 	}
 	out := make([]*ecdfSample, 0, len(variants))
 	for _, v := range variants {

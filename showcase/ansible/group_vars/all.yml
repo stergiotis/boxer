@@ -89,7 +89,7 @@ imzero2_bootstrap_first_release: false  # run the (long, cold) first build insid
 # query as `clickhouse local` (ADR-0028) for regex_explorer + `--launch`
 # resolution. The server is a
 # loopback-only daemon (default user, empty password) for the HTTP-endpoint path
-# (CLICKHOUSE_ENDPOINT / CLICKHOUSE_URL) — nothing in the stock demo dials it yet.
+# (CLICKHOUSE_ENDPOINT) — nothing in the stock demo dials it yet.
 # Flip either on in the root-only extra-vars file (imzero2_extra_vars_file).
 imzero2_install_clickhouse_local: false
 imzero2_install_clickhouse_server: false

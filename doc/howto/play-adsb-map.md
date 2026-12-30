@@ -63,7 +63,7 @@ Three things make a naive attempt fail:
 ### Alternative — point play at the public instance
 
 Play can also read the demo's HTTPS endpoint directly, with no local server:
-set `CLICKHOUSE_URL` to the endpoint and `CLICKHOUSE_USER=website`. That user
+set `CLICKHOUSE_ENDPOINT` to the endpoint and `CLICKHOUSE_USER=website`. That user
 is `readonly=1`; play learns this from the first refused run and sends its
 runs without the settings such a user refuses, and the endpoint label reads
 "read-only user, runs unstamped"
@@ -76,7 +76,7 @@ makes pan and zoom fast.
 ## Step 1 — start a local ClickHouse server
 
 Serves HTTP on `:8123` by default, which is also `play`'s default
-`CLICKHOUSE_URL`:
+`CLICKHOUSE_ENDPOINT`:
 
 ```sh
 clickhouse server          # from a scratch working directory, or use your own server
@@ -129,7 +129,7 @@ pull of roughly a minute or two. Notes:
 From the repo root:
 
 ```sh
-CLICKHOUSE_URL=http://localhost:8123/ \
+CLICKHOUSE_ENDPOINT=http://localhost:8123/ \
 BOXER_PLAY_MAP_TABLE=local_planes \
 BOXER_PLAY_MAP_CENTER=51.5,-0.15 \
 BOXER_PLAY_MAP_ZOOM=10 \

@@ -48,6 +48,10 @@ ORDER BY value DESC
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":2500}
 {"do":"capture","text":"08_icicle","settleMs":600}
+{"do":"click","name":"UNITED AIRLINES INC","role":"unknown","pointer":true,"settleMs":600,"comment":"a frame is a named region of the plot; the click fits it to the width"}
+{"do":"capture","text":"08_icicle_zoomed"}
+{"do":"click","name":"Whole tree","role":"button","settleMs":600,"comment":"the button is enabled only while the axis is zoomed"}
+{"do":"wait","name":"DELTA AIR LINES INC","role":"unknown","comment":"a frame beside the clicked one is back in the picture"}
 {"do":"click","name":"flame"}
 {"do":"capture","text":"08_icicle_flame","settleMs":600}
 ```

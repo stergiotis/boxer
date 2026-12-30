@@ -4,9 +4,9 @@
 
 Using boxer from another repository? Start with [`doc/README.md`](doc/README.md) for tutorials and downstream setup guides. Working inside this repo (human or agent)? Start with [`AGENTS.md`](AGENTS.md) for local rules and pointers to the main reference docs.
 
-<a href="https://stergiotis.github.io/boxer/demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay%26env%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_PLAY_SQL%3DWITH%250A%2520%2520%2520%2520vector_field%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind%2527%2529%2529%252C%250A%2520%2520%2520%2520vector_field_opts%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind_opts%2527%2529%2529%250ASELECT%2520%252A%250AFROM%2520vector_field%250ALIMIT%25201000%26env%3DBOXER_PLAY_AUTORUN%3D1%26env%3DBOXER_PLAY_FOCUS_VECTORFIELD%3D1%26env%3DBOXER_PLAY_DOCK_SPLITS%3Deditor%253D0.22%252Cviews%253D0.18%252Ctools%253D0.6%26env%3DBOXER_PLAY_TAB_ZONES%3Ddetail%253Dtools"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="doc/images/demo-wind-in-play-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="doc/images/demo-wind-in-play-fresh.png">
+<a href="https://stergiotis.github.io/boxer/demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay%26env%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_PLAY_SQL%3DWITH%250A%2520%2520%2520%2520vector_field%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind%2527%2529%2529%252C%250A%2520%2520%2520%2520vector_field_opts%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind_opts%2527%2529%2529%250ASELECT%2520%252A%250AFROM%2520vector_field%250ALIMIT%25201000%26env%3DBOXER_PLAY_AUTORUN%3D1%26env%3DBOXER_PLAY_FOCUS_VECTORFIELD%3D1%26env%3DBOXER_PLAY_DOCK_SPLITS%3Deditor%253D0.22%252Cviews%253D0.18%252Ctools%253D0.6%26env%3DBOXER_PLAY_TAB_ZONES%3Ddetail%253Dtools"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/stergiotis/boxer/HEAD/doc/images/demo-wind-in-play-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/stergiotis/boxer/HEAD/doc/images/demo-wind-in-play-fresh.png">
   <img alt="boxer's play with a GFS wind forecast drawn as particles over the North Atlantic, its SQL in the editor above a storm off Newfoundland" src="doc/images/demo-wind-in-play-fresh.png">
 </picture></a>
 
@@ -63,10 +63,18 @@ Apps under [`apps/`](apps) run unchanged on desktop, headless, appliance, and (w
 | --- | --- |
 | [`apps/play`](apps/play) | Interactive SQL workbench: CTEs act as reactive query nodes watched by tables, plots, maps, graphs, and Kanban boards. |
 | [`apps/chat`](apps/chat) | Agentic chat host: runs LLM tool loops over shared app windows under scoped grants and a pre-execution journal. |
-| [`apps/notebook`](apps/notebook) · [`apps/sqlapplet`](apps/sqlapplet) | Viewer and runner for sealed Markdown notebooks (`mdnotebook`) and Markdown-defined SQL applets. |
+| [`apps/notebook`](apps/notebook) · [`apps/sqlapplet`](apps/sqlapplet) | Notebooks written, run and read in one window, by a person or an agent: Markdown with SQL cells whose results are stored beside the text, so a notebook opens without a server and exports as one HTML file; Markdown-defined SQL applets. |
 | [`apps/tally`](apps/tally) · [`apps/watchbill`](apps/watchbill) · [`apps/jackstay`](apps/jackstay) | Operational UIs for browsing `lading` snapshots, monitoring `watchbill` jobs, and managing `jackstay` table sync. |
 | [`apps/imztop`](apps/imztop) · [`apps/imzrt`](apps/imzrt) | Linux system-resource and Go-runtime monitors fed by boxer's own collectors. |
 | [`apps/mdedit`](apps/mdedit) · [`apps/imagescope`](apps/imagescope) · [`apps/terrainscope`](apps/terrainscope) | Markdown editor, 16-bit/float scientific image viewer, and terrain/map explorer; smaller demos and inspectors (`capinspector`, `agentconsole`, `workstatelets`, …) live alongside them. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/images/notebook-decisions-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="doc/images/notebook-decisions-fresh.png">
+  <img alt="a notebook window reading &quot;What boxer decided, and when&quot;: sentences with figures from queries, and a stacked bar chart of decision records by month" src="doc/images/notebook-decisions-fresh.png">
+</picture>
+
+*A notebook over boxer's own decision records, which `boxer markdown ingest` reads into the facts table. The window opens it with `BOXER_NOTEBOOK_SAMPLE=decisions`; [`decisions.md`](public/semistructured/markdown/mdnotebook/samples/decisions.md) is its text.*
 
 ### Standalone Go libraries
 
@@ -84,10 +92,10 @@ To try apps with nothing installed, open the [demo page](https://stergiotis.gith
 To run an app locally in a native desktop window, [`rust/imzero2/hmi.sh`](rust/imzero2/hmi.sh) compiles both the Go host and the Rust renderer and launches by alias:
 
 ```sh
-CLICKHOUSE_URL=http://localhost:8123/ rust/imzero2/hmi.sh --launch play
+CLICKHOUSE_ENDPOINT=http://localhost:8123/ rust/imzero2/hmi.sh --launch play
 ```
 
-- Without a reachable `CLICKHOUSE_URL`, apps fall back to in-memory state. Apps that query `clickhouse local` expect `clickhouse` on `PATH`.
+- Without a reachable `CLICKHOUSE_ENDPOINT`, apps fall back to in-memory state. Apps that query `clickhouse local` expect `clickhouse` on `PATH`.
 - Run `rust/imzero2/hmi.sh --list` to print all available app aliases.
 - Building the native Rust renderer needs `rustup`, a C compiler, `pkg-config`, and Wayland/X11 development headers (see [airgapped-build](doc/howto/airgapped-build.md)). Running it needs a Vulkan loader (`libvulkan.so.1`), a GPU driver, and `fontconfig`.
 - Profiling, flight recording, and coverage stay off unless you set `HMI_PPROF_ADDR`, `HMI_FLIGHT_RECORDER`, or `HMI_GOCOVERDIR`.

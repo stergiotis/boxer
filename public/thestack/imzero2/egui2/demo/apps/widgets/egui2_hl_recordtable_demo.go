@@ -13,6 +13,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 func init() {
@@ -289,30 +290,23 @@ func recordTableControlsSection(ids *c.WidgetIdStack, st *recordTableDemoState) 
 		"the spec, the expansion and the reveal request are all calls on a caller-owned recordtable.GroupState")
 
 	for range c.Horizontal().KeepIter() {
-		for _, m := range []struct {
-			mode  rtGroupModeE
-			key   string
-			label string
-		}{
-			{rtUngrouped, "rt-mode-flat", "ungrouped"},
-			{rtBySectionThenPath, "rt-mode-section", "section › path"},
-			{rtByVesselThenPath, "rt-mode-vessel", "vessel › path"},
-		} {
-			if c.Button(ids.PrepareStr(m.key), c.Atoms().Text(m.label).Keep()).Selected(st.mode == m.mode).
-				SendResp().HasPrimaryClicked() && st.mode != m.mode {
-				st.setMode(m.mode)
-				st.lastAction = "mode " + m.label
-			}
-			c.AddSpace(gapInline())
+		c.Label("Group by").Send()
+		if selector.Segmented(ids, "rt-mode", &st.mode).
+			Option(rtUngrouped, "Nothing").
+			Option(rtBySectionThenPath, "Section › path").
+			Option(rtByVesselThenPath, "Vessel › path").
+			SendResp() {
+			st.setMode(st.mode)
+			st.lastAction = "grouping changed"
 		}
-		label := "Aggregate: mean"
-		if st.sum {
-			label = "Aggregate: sum"
-		}
-		if c.Button(ids.PrepareStr("rt-agg"), c.Atoms().Text(label).Keep()).SendResp().HasPrimaryClicked() {
-			st.sum = !st.sum
+		c.AddSpace(gapInline())
+		c.Label("Aggregate").Send()
+		if selector.Segmented(ids, "rt-agg", &st.sum).
+			Option(false, "Mean").
+			Option(true, "Sum").
+			SendResp() {
 			st.refit = true
-			st.lastAction = "aggregate toggled"
+			st.lastAction = "aggregate changed"
 		}
 	}
 	for range c.Horizontal().KeepIter() {

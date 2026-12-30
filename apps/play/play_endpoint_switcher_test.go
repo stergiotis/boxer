@@ -22,12 +22,9 @@ const (
 )
 
 // withExternalTarget makes testExternalURL the server the environment names.
-// CLICKHOUSE_ENDPOINT takes precedence over CLICKHOUSE_URL, so it is cleared:
-// a value set around the test run would otherwise win.
 func withExternalTarget(t *testing.T) {
 	t.Helper()
-	envtest.Set(t, clickhouseenv.Endpoint, "")
-	envtest.Set(t, clickhouseenv.URL, testExternalURL)
+	envtest.Set(t, clickhouseenv.Endpoint, testExternalURL)
 }
 
 // withLocalQueryEndpoint publishes an in-process introspection /query URL for

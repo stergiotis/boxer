@@ -15,6 +15,8 @@ import (
 	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/cell"
+	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -265,19 +267,42 @@ func sqlString(s string) (lit string) {
 }
 
 // checkExposeGrant asks the dispatcher whether the task's grant lists
-// expose:<prefix> for a prefix of alias, the alias itself first.
+// expose:<prefix> for alias or a delimiter-bounded prefix of alias, matching
+// the dispatcher's standing consent boundary rule.
 func (inst *Service) checkExposeGrant(obo *app.OnBehalfOf, alias string) (err error) {
 	ref := inst.callCtx.Load()
 	if ref == nil || ref.c == nil {
 		return eh.Errorf("no dispatcher to check the grant: %w", ErrUnattested)
 	}
+	if strings.Contains(alias, "..") {
+		d := DestinationExpose(alias)
+		return &GrantError{Destination: d, Reason: "exposing " + alias + " is refused: path traversal token in alias"}
+	}
 	for i := len(alias); i > 0; i-- {
+		if !exposePrefixBoundary(alias, i) {
+			continue
+		}
 		if ok, _ := ref.c.AllowDestination(obo.Task, obo.Epoch, DestinationExpose(alias[:i])); ok {
 			return nil
 		}
 	}
 	d := DestinationExpose(alias)
-	return &GrantError{Destination: d, Reason: "exposing " + alias + " needs " + d + ", or expose: with a shorter prefix of it, in the task's grant"}
+	return &GrantError{Destination: d, Reason: "exposing " + alias + " needs " + d + ", or expose: with a shorter delimiter-bounded prefix of it, in the task's grant"}
+}
+
+func exposePrefixBoundary(alias string, prefixLen int) bool {
+	if prefixLen == len(alias) {
+		return true
+	}
+	return isPrefixDelimiter(alias[prefixLen-1]) || isPrefixDelimiter(alias[prefixLen])
+}
+
+func isPrefixDelimiter(b byte) bool {
+	switch b {
+	case '/', ':', '_', '-', '.':
+		return true
+	}
+	return false
 }
 
 // checkTaskMayExpose refuses an agent's exposure of a dataset its task did
@@ -318,18 +343,34 @@ func (inst *Service) checkCell(rec *record, cc option.Option[app.CallContext]) (
 	if !inst.cell.Managed {
 		return nil
 	}
-	declared := agentrun.TierClear
 	rec.mu.RLock()
+	err = inst.checkCellLocked(rec, cc)
+	rec.mu.RUnlock()
+	return err
+}
+
+// checkCellLocked checks the managed-host export clearance against rec's
+// current revision and cc. The caller holds rec.mu.RLock().
+func (inst *Service) checkCellLocked(rec *record, cc option.Option[app.CallContext]) (err error) {
+	if !inst.cell.Managed {
+		return nil
+	}
+	declared := agentrun.TierClear
 	if rec.context.Has {
 		declared = max(declared, agentrun.TierE(rec.context.Val.Tier))
 	}
-	rec.mu.RUnlock()
 	if cc.Has {
 		declared = max(declared, agentrun.TierE(cc.Val.Tier))
 	}
-	tier := inst.cell.TierOf(declared, true)
-	if tier > inst.cell.Clearances.Export {
-		return eb.Build().Str("tier", tier.String()).Str("clearance", inst.cell.Clearances.Export.String()).Errorf("%w (%s above %s)", ErrManagedHost, tier, inst.cell.Clearances.Export) //boxer:lint disable=CS013 reason="the refusal crosses the bus as text and names the tiers"
+	res := cell.GateExit(context.Background(), cell.ExitRequest{
+		Decl:     inst.cell,
+		Sink:     cell.Sink{Kind: cell.SinkKindExport, Edge: rec.alias, Clearance: inst.cell.Clearances.Export},
+		Label:    agentrun.Label{Tier: declared},
+		Confined: true,
+		Local:    true,
+	})
+	if res.Decision != harness.DecisionAllow {
+		return eb.Build().Str("tier", res.Effective.Tier.String()).Str("clearance", inst.cell.Clearances.Export.String()).Errorf("%w (%s above %s)", ErrManagedHost, res.Effective.Tier, inst.cell.Clearances.Export) //boxer:lint disable=CS013 reason="the refusal crosses the bus as text and names the tiers"
 	}
 	return nil
 }
@@ -376,18 +417,23 @@ func (inst *Service) infoLocked(e *exposure, rec *record, by Identity, cc option
 const introspectExposedPath = "/exposed/"
 
 // checkLiveLocked is why e has lapsed, empty while rec serves it: another
-// publisher holds the alias, its columns changed, or, for an exposure a task
-// made, the live revision is no longer that task's own publication at
-// TLP:CLEAR. A task's exposure was admitted for the standing of the revision
-// it named, so it serves no revision without it: one the person or another
-// task published under the alias since ends it. The caller holds rec.mu.
-func checkLiveLocked(rec *record, e *exposure) (lapsed string) {
+// publisher holds the alias, its columns changed, a republish on a managed
+// host rose above the export clearance, or, for an exposure a task made,
+// the live revision is no longer that task's own publication at TLP:CLEAR.
+// A task's exposure was admitted for the standing of the revision it named,
+// so it serves no revision without it: one the person or another task
+// published under the alias since ends it. The caller holds rec.mu.
+func (inst *Service) checkLiveLocked(rec *record, e *exposure) (lapsed string) {
 	switch {
 	case rec.owner != e.owner || rec.bundle != e.bundle:
 		return "another publisher holds the alias now"
 	case rec.structure != e.structure:
 		return "a republish changed its columns"
-	case !e.context.Has:
+	}
+	if err := inst.checkCellLocked(rec, e.context); err != nil {
+		return "a republish raised the dataset above the host's export clearance"
+	}
+	if !e.context.Has {
 		return ""
 	}
 	switch standingOf(rec.context, rec.derived, e.task()) {
@@ -410,7 +456,7 @@ func (inst *Service) liveFor(e *exposure) (rec *record, lapsed string) {
 	}
 	rec.mu.RLock()
 	defer rec.mu.RUnlock()
-	if lapsed = checkLiveLocked(rec, e); lapsed != "" {
+	if lapsed = inst.checkLiveLocked(rec, e); lapsed != "" {
 		return nil, lapsed
 	}
 	return
@@ -425,7 +471,7 @@ func (inst *Service) openLiveFor(e *exposure) (rc io.ReadSeekCloser, revision ui
 		return nil, 0, "the dataset was retracted", nil
 	}
 	rec.mu.RLock()
-	if lapsed = checkLiveLocked(rec, e); lapsed != "" {
+	if lapsed = inst.checkLiveLocked(rec, e); lapsed != "" {
 		rec.mu.RUnlock()
 		return nil, 0, lapsed, nil
 	}

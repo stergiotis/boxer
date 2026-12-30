@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 )
@@ -176,4 +177,82 @@ func TestFindSubgroupProperties(t *testing.T) {
 		require.EqualValues(rt, hits, sg.Hits)
 		require.GreaterOrEqual(rt, sg.WRAcc, float32(0), "the empty conjunction scores 0, so the best is never worse")
 	})
+}
+
+func TestItemsRegressions(t *testing.T) {
+	// Negative numItems rejected without panic.
+	_, err := ItemContrasts(context.Background(), [][]int32{{}}, -1, []int32{0})
+	require.Error(t, err)
+	_, err = FindSubgroup(context.Background(), [][]int32{{}}, -1, []int32{0}, 0, SubgroupOptions{})
+	require.Error(t, err)
+
+	// Duplicate items within a row are deduplicated rather than inflating counts.
+	cDup, err := ItemContrasts(context.Background(), [][]int32{{0, 0, 0}, {0}, {}, {}}, 1, []int32{0, 0, 1, 1})
+	require.NoError(t, err)
+	require.InDelta(t, 1.0, cDup.Cell(0, 0).In, 1e-6)
+	require.InDelta(t, 0.0, cDup.Cell(0, 0).Rest, 1e-6)
+	require.Greater(t, cDup.Cell(0, 0).P, 0.0)
+
+	// Beam search finds optimal pair {0, 2} even when Beam=1 keeps item 2 > item 0 at depth 1.
+	// Item 2 alone has higher WRAcc than item 0 alone, item 1 is a decoy slightly better than 0,
+	// and {0, 2} is the true pure conjunction.
+	var rows [][]int32
+	var labels []int32
+	for range 20 { // target rows: have 0 and 2
+		rows = append(rows, []int32{0, 2})
+		labels = append(labels, 0)
+	}
+	for range 30 { // non-target rows with 0 only (lowers item 0's solo WRAcc)
+		rows = append(rows, []int32{0})
+		labels = append(labels, 1)
+	}
+	for range 5 { // non-target rows with 2 only (item 2 has highest solo WRAcc)
+		rows = append(rows, []int32{2})
+		labels = append(labels, 1)
+	}
+	for range 45 { // background non-target rows
+		rows = append(rows, nil)
+		labels = append(labels, 1)
+	}
+	sg, err := FindSubgroup(context.Background(), rows, 3, labels, 0, SubgroupOptions{MaxTerms: 2, Beam: 1, MinRows: 5})
+	require.NoError(t, err)
+	require.Equal(t, []Literal{{Item: 0, Present: true}, {Item: 2, Present: true}}, sg.Literals)
+
+	// Pure 2-item XOR interaction (every 1-literal WRAcc == 0) is discovered at depth 2.
+	var xorRows [][]int32
+	var xorLabels []int32
+	for range 10 {
+		xorRows = append(xorRows, []int32{0, 1}, []int32{0}, []int32{1}, nil)
+		xorLabels = append(xorLabels, 0, 1, 1, 0)
+	}
+	sgXor, err := FindSubgroup(context.Background(), xorRows, 2, xorLabels, 0, SubgroupOptions{MaxTerms: 2, Beam: 4, MinRows: 5, Negations: true})
+	require.NoError(t, err)
+	require.Len(t, sgXor.Literals, 2)
+	require.Greater(t, sgXor.WRAcc, float32(0.1))
+
+	// Subgroup.SQL: negated unspellable literal relaxes to commented `true`, NOT `NOT (true)`,
+	// escapes `*/` in comments, parenthesizes OR predicates, and handles nil spell safely.
+	sgSQL := Subgroup{Literals: []Literal{{Item: 0, Present: true}, {Item: 1, Present: false}}}
+	sqlStr, ok := sgSQL.SQL(
+		func(it int32) (string, bool) {
+			if it == 0 {
+				return "a = 1 OR b = 2", true
+			}
+			return "", false
+		},
+		func(int32) string { return "bad*/name" },
+	)
+	require.False(t, ok)
+	require.Equal(t, "(a = 1 OR b = 2) AND /* bad* /name has no SQL spelling */ true", sqlStr)
+	sqlNil, okNil := sgSQL.SQL(nil, nil)
+	require.False(t, okNil)
+	require.NotContains(t, sqlNil, "NOT (")
+
+	// Cancelled context marks Subgroup.Truncation with LimitContext.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	sgCancel, err := FindSubgroup(ctx, rows, 3, labels, 0, SubgroupOptions{MaxTerms: 2, Beam: 2, MinRows: 5})
+	require.NoError(t, err)
+	require.True(t, sgCancel.Truncation.Truncated)
+	require.Equal(t, limit.LimitContext, sgCancel.Truncation.By)
 }

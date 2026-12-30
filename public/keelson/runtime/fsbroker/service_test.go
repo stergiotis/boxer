@@ -523,3 +523,137 @@ func hasCapPattern(c *inprocbus.Client, pattern string) bool {
 	}
 	return false
 }
+
+// Same app, different window instance: even if instance B holds a broad cap on
+// runtime.fs.handle.>, the broker refuses reads and closes of instance A's handle.
+func TestService_Handle_SameAppDifferentInstanceRefused(t *testing.T) {
+	inst, svc, _, cleanup := newSetup(t)
+	defer cleanup()
+
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "doc.txt")
+	require.NoError(t, os.WriteFile(path, []byte("window-a-secret"), 0o644))
+
+	winA := inst.NewClient("test.sameapp", []app.SubjectFilter{
+		{Pattern: fsbroker.SubjectDialogRead, Direction: app.CapDirectionPub},
+	})
+	winA.SetInstanceKey(101)
+	winB := inst.NewClient("test.sameapp", []app.SubjectFilter{
+		{Pattern: "runtime.fs.handle.>", Direction: app.CapDirectionPub},
+	})
+	winB.SetInstanceKey(102)
+
+	replies := make(chan []byte, 1)
+	go func() {
+		reply, _ := winA.Request(t.Context(), fsbroker.SubjectDialogRead, nil)
+		replies <- reply
+	}()
+	req := pendingOnce(t, svc)
+	_, err := svc.Resolve(req.Id, path)
+	require.NoError(t, err)
+	dr, err := fsbroker.UnmarshalDialogReply(<-replies)
+	require.NoError(t, err)
+	require.True(t, dr.Granted)
+
+	bReply, err := winB.Request(t.Context(), dr.HandleSubjectPrefix+".read", nil)
+	require.NoError(t, err)
+	denied, err := fsbroker.UnmarshalDialogReply(bReply)
+	require.NoError(t, err)
+	assert.False(t, denied.Granted)
+	assert.Contains(t, denied.Reason, "unknown handle")
+
+	_, err = winB.Request(t.Context(), dr.HandleSubjectPrefix+".close", nil)
+	require.NoError(t, err)
+	aReply, err := winA.Request(t.Context(), dr.HandleSubjectPrefix+".read", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("window-a-secret"), aReply)
+}
+
+// A HandleModeWatch grant narrows Subscribe to .event (never Sub on .>), while
+// keeping Pub on .> for handle ops.
+func TestService_Handle_WatchGrantsNarrowCaps(t *testing.T) {
+	inst, svc, _, cleanup := newSetup(t)
+	defer cleanup()
+
+	watcher := inst.NewClient("test.watcher", []app.SubjectFilter{
+		{Pattern: fsbroker.SubjectDialogWatch, Direction: app.CapDirectionPub},
+	})
+	tmp := t.TempDir()
+	replies := make(chan []byte, 1)
+	go func() {
+		reply, _ := watcher.Request(t.Context(), fsbroker.SubjectDialogWatch, nil)
+		replies <- reply
+	}()
+	req := pendingOnce(t, svc)
+	uuid, err := svc.Resolve(req.Id, tmp)
+	require.NoError(t, err)
+	<-replies
+
+	assert.True(t, inprocbus.SubjectAllowed(watcher.Caps(), fsbroker.HandleSubjectPrefix+uuid+".watch", app.CapDirectionPub))
+	assert.True(t, inprocbus.SubjectAllowed(watcher.Caps(), fsbroker.HandleSubjectPrefix+uuid+".event", app.CapDirectionSub))
+	assert.False(t, inprocbus.SubjectAllowed(watcher.Caps(), fsbroker.HandleSubjectPrefix+uuid+".read", app.CapDirectionSub),
+		"watch handle must not grant subscribe on arbitrary handle verbs")
+}
+
+// A handle write enforces maxWriteBytes before touching disk.
+func TestService_Handle_WriteIsCapped(t *testing.T) {
+	inst, svc, _, cleanup := newSetup(t)
+	defer cleanup()
+	svc.SetMaxWriteBytes(4)
+
+	writer := inst.NewClient("test.writer", []app.SubjectFilter{
+		{Pattern: fsbroker.SubjectDialogWrite, Direction: app.CapDirectionPub},
+	})
+	path := filepath.Join(t.TempDir(), "capped.bin")
+	replies := make(chan []byte, 1)
+	go func() {
+		reply, _ := writer.Request(t.Context(), fsbroker.SubjectDialogWrite, nil)
+		replies <- reply
+	}()
+	req := pendingOnce(t, svc)
+	_, err := svc.Resolve(req.Id, path)
+	require.NoError(t, err)
+	dr, err := fsbroker.UnmarshalDialogReply(<-replies)
+	require.NoError(t, err)
+	require.True(t, dr.Granted)
+
+	raw, err := writer.Request(t.Context(), dr.HandleSubjectPrefix+".write", []byte("12345"))
+	require.NoError(t, err)
+	refused, err := fsbroker.UnmarshalDialogReply(raw)
+	require.NoError(t, err)
+	assert.False(t, refused.Granted)
+	assert.Contains(t, refused.Reason, "exceeds max write size")
+	_, statErr := os.Stat(path)
+	assert.True(t, os.IsNotExist(statErr), "refused oversized write must not create file")
+
+	raw, err = writer.Request(t.Context(), dr.HandleSubjectPrefix+".write", []byte("1234"))
+	require.NoError(t, err)
+	ok, err := fsbroker.UnmarshalDialogReply(raw)
+	require.NoError(t, err)
+	assert.True(t, ok.Granted)
+}
+
+// Resolve against a client that closed before resolution fails cleanly and
+// leaves no orphaned handle.
+func TestService_Resolve_ClosedClientReturnsError(t *testing.T) {
+	inst, svc, _, cleanup := newSetup(t)
+	defer cleanup()
+
+	cli := inst.NewClient("test.ephemeral", []app.SubjectFilter{
+		{Pattern: fsbroker.SubjectDialogRead, Direction: app.CapDirectionPub},
+	})
+	// No instance key -> Close does not fire SubjectInstanceClosed, so the
+	// pending entry stays until Resolve verifies the client is still live.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = cli.Request(t.Context(), fsbroker.SubjectDialogRead, nil)
+	}()
+	req := pendingOnce(t, svc)
+	require.NoError(t, cli.Close())
+	<-done
+
+	_, err := svc.Resolve(req.Id, filepath.Join(t.TempDir(), "x.txt"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "requesting client is closed")
+}

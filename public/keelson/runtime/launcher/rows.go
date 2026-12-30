@@ -189,7 +189,7 @@ func (inst *Inst) buildRows(visible []app.Manifest) (rows []rowT) {
 	groups := groupByTopic(visible, inst.topicFilter)
 	rows = make([]rowT, 0, len(visible)+len(groups))
 	for _, g := range groups {
-		rows = append(rows, rowT{heading: topicLabel(g.Topic)})
+		rows = append(rows, rowT{heading: app.TopicLabel(g.Topic)})
 		for _, m := range g.Manifests {
 			rows = append(rows, rowT{m: m})
 		}
@@ -405,25 +405,14 @@ func (inst *Inst) renderRowBadges(ids *c.WidgetIdStack, m app.Manifest, isOpen b
 // in the detail pane. A plain app gets none: a badge reading "app" on most
 // rows is chrome, and the provenance that matters is the exception.
 func sendKindBadge(ids *c.WidgetIdStack, key string, k app.KindE) {
-	var tone badge.ToneE
-	var label, tip string
+	tone := badge.ToneInfo
 	switch k {
-	case app.KindApplet:
-		label, tone, tip = "applet", badge.ToneInfo, "minted from a committed SQL-applet document"
-	case app.KindChatlet:
-		label, tone, tip = "chatlet", badge.ToneInfo, "the chat, specialised by a committed document"
-	case app.KindWorkstatelet:
-		label, tone, tip = "workstatelet", badge.ToneInfo, "opens the windows a document lists, in the layout it names"
-	case app.KindDashboardlet:
-		label, tone, tip = "dashboardlet", badge.ToneInfo, "one dashboard from a committed document, in the dashboard viewer"
-	case app.KindNotebooklet:
-		label, tone, tip = "notebooklet", badge.ToneInfo, "a committed notebook, its records computed on the server when it opens; nothing is stored"
-	case app.KindDemo:
-		label, tone, tip = "demo", badge.ToneNeutral, "demonstrates a widget or a runtime facility rather than doing a user's work"
-	default:
+	case app.KindApp:
 		return
+	case app.KindDemo:
+		tone = badge.ToneNeutral
 	}
-	badge.New(ids.PrepareStr(key), label).Tone(tone).Size(badge.SizeSm).Tooltip(tip).Send()
+	badge.New(ids.PrepareStr(key), k.String()).Tone(tone).Size(badge.SizeSm).Tooltip(app.KindTip(k)).Send()
 }
 
 // sendMaturityBadge draws a stated grade as a badge, the same on a row and in

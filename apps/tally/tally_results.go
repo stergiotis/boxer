@@ -343,9 +343,9 @@ func (rs resultSet) summary(label string) (text string) {
 	if label == "" {
 		label = "query result"
 	}
-	text = fmt.Sprintf("%s · %d files", label, rs.rows)
+	text = label + " · " + counted(rs.rows, "file", "files")
 	if rs.dirRows > 0 {
-		text += fmt.Sprintf(" · %d directories", rs.dirRows)
+		text += " · " + counted(rs.dirRows, "folder", "folders")
 	}
 	if len(rs.locs) > 1 {
 		text += fmt.Sprintf(" · %d snapshots", len(rs.locs))
@@ -369,8 +369,8 @@ func (inst *App) resultFSOf(sc *storeConn, rs resultSet) (fsys *resultFS) {
 
 // renderResults is the Results pane: the passed query's rows as a tree. It is
 // the same browser the snapshot panes use, over the virtual file system, and
-// the selection it reports is written back onto the pane so the lower tabs —
-// Preview, Info, History — describe the row without knowing where it came
+// the selection it reports is written back onto the pane so the file's tabs —
+// Preview, Details, History — describe the row without knowing where it came
 // from.
 func (inst *App) renderResults(sc *storeConn) {
 	p := &inst.panes[paneIDR]
@@ -399,10 +399,10 @@ func (inst *App) renderResults(sc *storeConn) {
 		p.st.SetDir(".")
 		p.followLatest = false
 	}
-	c.Label(rs.summary(inst.queryLabel)).Selectable(false).Send()
+	c.Label(rs.summary(inst.queryLabel)).Selectable(false).Wrap().Send()
 	if rs.rows == 0 && rs.dirRows == 0 {
 		if rs.dropped > 0 {
-			c.Label("The query returned rows, but none of them names a snapshot: select `mount` and `snap` beside `path`, or open the window on a mount so the rows have somewhere to sit.").Send()
+			c.Label("The query returned rows, but none of them names a snapshot: select `mount` and `snap` beside `path`, or open the window on a mount so the rows have somewhere to sit.").Wrap().Send()
 			return
 		}
 		c.Label("The query returned no rows.").Send()
@@ -430,6 +430,7 @@ func (inst *App) renderResults(sc *storeConn) {
 		Widths:     inst.colWidths,
 		WidthTag:   "pane-results",
 		MaxHeight:  p.paneH,
+		FillWidth:  true,
 	})
 	inst.problems.Check("pane-results", res.Err, problems.Problem{Code: "listing_failed", Anchor: "pane " + paneIDR.String(),
 		Message: "The Results pane could not list the result; it shows what it last read."})

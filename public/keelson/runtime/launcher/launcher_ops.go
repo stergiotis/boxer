@@ -373,9 +373,19 @@ func (inst *Inst) noticeKindToggles() {
 	}
 }
 
-// setFilterGesture sets the whole filter as the person's gesture.
+// setFilterGesture sets the whole filter as the person's gesture, and
+// remembers the facets when the gesture changed them (settings.go). A filter
+// an agent sets through the catalog does not pass here and lasts until the
+// host stops: what the next start shows is the person's choice.
+//
+// The kinds are compared through appliedKinds, since a kind checkbox has
+// written its bool before noticeKindToggles gets here.
 func (inst *Inst) setFilterGesture(f filterT) {
+	before := filterT{kinds: inst.appliedKinds, maturities: inst.maturityFilter, topics: inst.topicFilter}
 	gestureOr(inst, opSetFilter, filterArgs(f), func() { inst.applyFilter(f) })
+	if inst.settings != nil && f.facets() != before {
+		inst.settings.store(f.facets())
+	}
 }
 
 // selectGesture moves the cursor to row as the person's gesture. The cursor is

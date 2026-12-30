@@ -1,12 +1,20 @@
 package damp
 
 import (
+	"errors"
 	"math"
 
 	"gonum.org/v1/gonum/dsp/fourier"
 
 	"github.com/stergiotis/boxer/public/analytics/timeseries/matrixprofile"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+)
+
+var (
+	// ErrInvalidConfig is returned when Config fails validation.
+	ErrInvalidConfig = errors.New("damp: invalid config")
+	// ErrNonFinite is returned when a pushed sample is NaN or ±Inf.
+	ErrNonFinite = errors.New("damp: non-finite sample")
 )
 
 // ScanMethodE selects how a block of candidate neighbours is scored.
@@ -252,7 +260,11 @@ func (inst *transformScanner) slidingDot(query []float64, series []float64, dst 
 // NewDetector validates cfg and returns a detector.
 func NewDetector(cfg Config) (inst *Detector, err error) {
 	if cfg.Window < 2 {
-		err = eb.Build().Int32("window", cfg.Window).Errorf("window must be at least 2")
+		err = eb.Build().Int32("window", cfg.Window).Errorf("window must be at least 2: %w", ErrInvalidConfig)
+		return
+	}
+	if int64(cfg.Window)*8 > math.MaxInt32 {
+		err = eb.Build().Int32("window", cfg.Window).Errorf("window exceeds int32 capacity: %w", ErrInvalidConfig)
 		return
 	}
 	if cfg.TrainLength == 0 {
@@ -260,17 +272,27 @@ func NewDetector(cfg Config) (inst *Detector, err error) {
 	}
 	if cfg.TrainLength < cfg.Window*2 {
 		err = eb.Build().Int32("trainLength", cfg.TrainLength).Int32("window", cfg.Window).
-			Errorf("train length must cover at least two windows")
+			Errorf("train length must cover at least two windows: %w", ErrInvalidConfig)
+		return
+	}
+	if cfg.HistoryLimit < 0 {
+		err = eb.Build().Int32("historyLimit", cfg.HistoryLimit).Errorf("history limit must not be negative: %w", ErrInvalidConfig)
 		return
 	}
 	if cfg.HistoryLimit != 0 && cfg.HistoryLimit < cfg.TrainLength {
 		err = eb.Build().Int32("historyLimit", cfg.HistoryLimit).Int32("trainLength", cfg.TrainLength).
-			Errorf("history limit must not be below the train length")
-	}
-	if err != nil {
+			Errorf("history limit must not be below the train length: %w", ErrInvalidConfig)
 		return
 	}
-	if cfg.StdDevFloorRel <= 0.0 {
+	if math.IsNaN(cfg.StdDevFloorRel) || math.IsInf(cfg.StdDevFloorRel, 0) || cfg.StdDevFloorRel < 0.0 {
+		err = eb.Build().Float64("stdDevFloorRel", cfg.StdDevFloorRel).Errorf("stdDevFloorRel must be finite and non-negative: %w", ErrInvalidConfig)
+		return
+	}
+	if cfg.ScanMethod > ScanMethodTransform {
+		err = eb.Build().Uint8("scanMethod", uint8(cfg.ScanMethod)).Errorf("unknown scan method: %w", ErrInvalidConfig)
+		return
+	}
+	if cfg.StdDevFloorRel == 0.0 {
 		cfg.StdDevFloorRel = matrixprofile.DefaultStdDevFloorRel
 	}
 
@@ -316,26 +338,19 @@ func (inst *Detector) numWindows() (count int32) {
 	return
 }
 
-// windowStats returns a window's mean and standard deviation over src, two-pass
-// so it stays accurate near zero variance. The single-pass E[x²]−E[x]² form
-// cancels there and reports an exactly constant window as structure.
+// historyFloor returns the earliest window index within the configured
+// HistoryLimit horizon, so lazy buffer compaction never exposes stale samples
+// beyond HistoryLimit.
+func (inst *Detector) historyFloor() int32 {
+	if inst.cfg.HistoryLimit <= 0 {
+		return 0
+	}
+	return max(int32(len(inst.raw))-inst.cfg.HistoryLimit, 0)
+}
+
+// windowStats returns a window's mean and standard deviation over src.
 func (inst *Detector) windowStats(src []float64, idx int32) (mean float64, std float64) {
-	seg := src[idx : idx+inst.cfg.Window]
-	invM := 1.0 / float64(inst.cfg.Window)
-
-	var sum float64
-	for _, v := range seg {
-		sum += v
-	}
-	mean = sum * invM
-
-	var ss float64
-	for _, v := range seg {
-		d := v - mean
-		ss += d * d
-	}
-	std = math.Sqrt(ss * invM)
-	return
+	return matrixprofile.WindowStats(src[idx : idx+inst.cfg.Window])
 }
 
 // appendWindowStats computes statistics for every window that became complete
@@ -363,11 +378,11 @@ func (inst *Detector) appendWindowStats() {
 // running mean would make dot products taken at different times incomparable,
 // which is the one thing the recurrence cannot tolerate.
 func (inst *Detector) finishTraining() {
-	var sum float64
-	for _, v := range inst.raw {
-		sum += v
+	var mean float64
+	for i, v := range inst.raw {
+		mean += (v - mean) / float64(i+1)
 	}
-	inst.ref = sum / float64(len(inst.raw))
+	inst.ref = mean
 
 	var ss float64
 	inst.centred = inst.centred[:0]
@@ -413,60 +428,22 @@ func (inst *Detector) compact() {
 // distanceFromDot converts a raw dot product between windows i and j into their
 // z-normalized Euclidean distance, via d² = 2m(1−ρ).
 func (inst *Detector) distanceFromDot(dot float64, i int32, j int32) (dist float64) {
-	m := float64(inst.cfg.Window)
-	invStdI := inst.invStd[i]
-	invStdJ := inst.invStd[j]
-	if invStdI == 0.0 || invStdJ == 0.0 {
-		if invStdI == 0.0 && invStdJ == 0.0 {
-			dist = 0.0
-			return
-		}
-		dist = math.Sqrt(m)
-		return
-	}
-	corr := (dot - m*inst.mean[i]*inst.mean[j]) * invStdI * invStdJ / m
-	if corr > 1.0 {
-		corr = 1.0
-	} else if corr < -1.0 {
-		corr = -1.0
-	}
-	dist = math.Sqrt(2.0 * m * (1.0 - corr))
-	return
+	return matrixprofile.DistanceFromDot(dot, inst.cfg.Window, inst.mean[i], inst.invStd[i], inst.mean[j], inst.invStd[j])
 }
 
 // exactDistance recomputes a pair's distance from materialized z-normalized
 // values, avoiding the identity's loss of accuracy as ρ approaches 1.
 func (inst *Detector) exactDistance(i int32, j int32) (dist float64) {
-	if inst.invStd[i] == 0.0 || inst.invStd[j] == 0.0 {
-		if inst.invStd[i] == 0.0 && inst.invStd[j] == 0.0 {
-			return
-		}
-		dist = math.Sqrt(float64(inst.cfg.Window))
-		return
-	}
-	meanI, stdI := inst.windowStats(inst.raw, i)
-	meanJ, stdJ := inst.windowStats(inst.raw, j)
-	invStdI := 1.0 / stdI
-	invStdJ := 1.0 / stdJ
-
-	a := inst.raw[i : i+inst.cfg.Window]
-	b := inst.raw[j : j+inst.cfg.Window]
-	var ss float64
-	for k := range a {
-		d := (a[k]-meanI)*invStdI - (b[k]-meanJ)*invStdJ
-		ss += d * d
-	}
-	dist = math.Sqrt(ss)
-	return
+	return matrixprofile.ExactDistance(
+		inst.raw[i:i+inst.cfg.Window],
+		inst.raw[j:j+inst.cfg.Window],
+		inst.invStd[i] == 0.0,
+		inst.invStd[j] == 0.0,
+	)
 }
 
 func (inst *Detector) dotAt(i int32, j int32) (dot float64) {
-	a := inst.centred[i : i+inst.cfg.Window]
-	b := inst.centred[j : j+inst.cfg.Window]
-	for k := range a {
-		dot += a[k] * b[k]
-	}
-	return
+	return matrixprofile.Dot(inst.centred[i:i+inst.cfg.Window], inst.centred[j:j+inst.cfg.Window])
 }
 
 // scanRange returns the smallest distance from the query to any window starting
@@ -566,14 +543,15 @@ func (inst *Detector) advanceDots(query int32) {
 }
 
 // scoreExact returns the query's true left-discord distance over the retained
-// history.
+// history within HistoryLimit.
 func (inst *Detector) scoreExact(query int32) (score float64, at int32) {
 	inst.advanceDots(query)
 
 	score = math.Inf(1)
 	at = -1
+	minJ := inst.historyFloor()
 	limit := query - inst.zone
-	for j := int32(0); j <= limit; j++ {
+	for j := minJ; j <= limit; j++ {
 		d := inst.distanceFromDot(inst.dots[j], query, j)
 		if d < score {
 			score = d
@@ -593,41 +571,46 @@ func (inst *Detector) scoreExact(query int32) (score float64, at int32) {
 // scanning only the newly reached part gives the same answer for less work,
 // since a minimum over a union is the minimum of the parts' minima.
 //
-// exact reports whether the scan ran to the start of history. When it did not,
-// score is an upper bound on the true distance, known only to be below
+// exact reports whether the scan ran to the start of retained history. When it
+// did not, score is an upper bound on the true distance, known only to be below
 // [Detector.BestSoFar].
 func (inst *Detector) scoreDAMP(query int32) (score float64, at int32, exact bool) {
 	score = math.Inf(1)
 	at = -1
 
+	minJ := inst.historyFloor()
 	right := query - inst.zone
-	if right < 0 {
+	if right < minJ {
 		exact = true
 		return
 	}
 
-	block := int32(1)
-	for block < inst.cfg.Window*8 {
+	block := int64(1)
+	target := int64(inst.cfg.Window) * 8
+	for block < target {
 		block *= 2
 	}
 
-	for right >= 0 {
-		lo := min(max(query-block+1, 0), right)
+	for right >= minJ {
+		lo64 := max(int64(query)-block+1, int64(minJ))
+		lo := min(int32(lo64), right)
 		d, idx := inst.scanRange(query, lo, right+1)
 		if d < score {
 			score = d
 			at = idx
 		}
-		if score < inst.bestSoFar {
-			// Cannot be the discord; nothing further would change that.
+		if score < inst.bestSoFar && at >= 0 && inst.exactDistance(query, at) < inst.bestSoFar {
+			// Confirmed below the running maximum; cannot be the discord.
 			return
 		}
-		if lo == 0 {
+		if lo == minJ {
 			exact = true
 			return
 		}
 		right = lo - 1
-		block *= 2
+		if block < int64(math.MaxInt32) {
+			block *= 2
+		}
 	}
 	exact = true
 	return
@@ -635,8 +618,11 @@ func (inst *Detector) scoreDAMP(query int32) (score float64, at int32, exact boo
 
 // Push adds one sample and reports the subsequence that just became complete.
 //
-// ok is false while the detector is still filling its training prefix, and for
-// the first Window−1 samples after that.
+// Non-finite samples (NaN or ±Inf) are rejected with [ErrNonFinite] without
+// mutating detector state.
+//
+// ok is false while the detector is still filling its training prefix (samples
+// 1..TrainLength); scoring begins on the first sample after TrainLength.
 //
 // # What the score means
 //
@@ -651,7 +637,11 @@ func (inst *Detector) scoreDAMP(query int32) (score float64, at int32, exact boo
 // and answers it exactly; it does not produce a calibrated score everywhere.
 // Feed a DAMP score vector to a scorer expecting one and the result is
 // meaningless.
-func (inst *Detector) Push(v float64) (reading Reading, ok bool) {
+func (inst *Detector) Push(v float64) (reading Reading, ok bool, err error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		err = eb.Build().Float64("value", v).Errorf("sample must be finite: %w", ErrNonFinite)
+		return
+	}
 	inst.raw = append(inst.raw, v)
 	inst.count++
 
@@ -668,7 +658,7 @@ func (inst *Detector) Push(v float64) (reading Reading, ok bool) {
 	inst.appendWindowStats()
 
 	query := inst.numWindows() - 1
-	if query < 0 || query-inst.zone < 0 {
+	if query < 0 || query-inst.zone < inst.historyFloor() {
 		return
 	}
 
@@ -713,7 +703,13 @@ func Score(values []float64, cfg Config) (readings []Reading, err error) {
 	}
 	readings = make([]Reading, 0, len(values))
 	for _, v := range values {
-		r, ok := inst.Push(v)
+		var r Reading
+		var ok bool
+		r, ok, err = inst.Push(v)
+		if err != nil {
+			readings = nil
+			return
+		}
 		if ok {
 			readings = append(readings, r)
 		}
@@ -729,6 +725,9 @@ func Score(values []float64, cfg Config) (readings []Reading, err error) {
 // expects. Note the caveat on [Detector.Push]: only an exact-mode run produces
 // a score vector worth scoring.
 func PositionScores(readings []Reading, n int32, dst []float64) (out []float64) {
+	if n < 0 {
+		n = 0
+	}
 	if cap(dst) >= int(n) {
 		out = dst[:n]
 		clear(out)

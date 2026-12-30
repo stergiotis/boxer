@@ -2,14 +2,13 @@
 
 package bindings
 
-import "github.com/stergiotis/boxer/public/thestack/fffi2/typed"
-
-import "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
-
-import "github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
-
-import "encoding/binary"
-import "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
+import (
+	"encoding/binary"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+)
 
 func AccessibleList(name string, len uint32) (inst AccessibleListFluid) {
 	r := typed.NewRetainedFffiBuilder()
@@ -490,6 +489,7 @@ func EndETable(i WidgetIdCreatorI, numRows uint64, defaultRowHeight float32, num
 	inst.deferredCells = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint("Cells"))
 	inst.deferredHeaders = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint("Headers"))
 	inst.deferredRows = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint("Rows"))
+	inst.deferredFooters = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint("Footers"))
 
 	return
 }
@@ -824,6 +824,25 @@ func LabelWidgetText(widgetText typed.RetainedFffiHolderTyped[WidgetTextS]) (ins
 	inst = LabelWidgetTextFluid{
 		r: r,
 	}
+
+	return
+}
+
+func ListRow(i WidgetIdCreatorI, label string, marked bool, padY float32) (inst ListRowFluid) {
+	r := typed.NewRetainedFffiBuilder()
+	r.WriteOpCode(uint32(FuncProcIdListRow))
+	v := i.Derive()
+	r.WriteWidgetId(checkId(v))
+	r.WriteString(label)
+	r.WriteBool(marked)
+	r.WriteFloat32(padY)
+
+	inst = ListRowFluid{
+		r: r,
+	}
+
+	inst.id = v
+	inst.idGen = i
 
 	return
 }
@@ -2008,6 +2027,14 @@ func UiKeepPlace(slot uint64, keep bool) {
 	r.WriteUint32(uint32(FuncProcIdUiKeepPlace))
 	r.WriteUint64(slot)
 	r.WriteBool(keep)
+
+	r.SendIntermediate()
+}
+
+func UiLowerControls(dy float32) {
+	r := typed.NewRetainedFffiBuilder()
+	r.WriteUint32(uint32(FuncProcIdUiLowerControls))
+	r.WriteFloat32(dy)
 
 	r.SendIntermediate()
 }

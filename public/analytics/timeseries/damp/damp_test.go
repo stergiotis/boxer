@@ -208,7 +208,9 @@ func TestPushMatchesScore(t *testing.T) {
 	require.NoError(t, err)
 	got := make([]damp.Reading, 0, len(want))
 	for _, v := range values {
-		if r, ok := inst.Push(v); ok {
+		r, ok, err := inst.Push(v)
+		require.NoError(t, err)
+		if ok {
 			got = append(got, r)
 		}
 	}
@@ -279,16 +281,46 @@ func TestConstantHistory(t *testing.T) {
 
 func TestNewDetectorRejectsBadConfig(t *testing.T) {
 	_, err := damp.NewDetector(damp.Config{Window: 1})
-	assert.Error(t, err, "window below 2")
+	assert.ErrorIs(t, err, damp.ErrInvalidConfig, "window below 2")
 
 	_, err = damp.NewDetector(damp.Config{Window: 20, TrainLength: 30})
-	assert.Error(t, err, "train length below two windows")
+	assert.ErrorIs(t, err, damp.ErrInvalidConfig, "train length below two windows")
 
 	_, err = damp.NewDetector(damp.Config{Window: 20, TrainLength: 200, HistoryLimit: 100})
-	assert.Error(t, err, "history limit below train length")
+	assert.ErrorIs(t, err, damp.ErrInvalidConfig, "history limit below train length")
+
+	_, err = damp.NewDetector(damp.Config{Window: 20, ScanMethod: damp.ScanMethodE(99)})
+	assert.ErrorIs(t, err, damp.ErrInvalidConfig, "unknown scan method")
 
 	_, err = damp.NewDetector(damp.Config{Window: 20})
 	assert.NoError(t, err, "train length should default")
+}
+
+func TestPushRejectsNonFiniteAtomically(t *testing.T) {
+	cfg := damp.Config{Window: 10, TrainLength: 40, Exact: true}
+	inst, err := damp.NewDetector(cfg)
+	require.NoError(t, err)
+
+	values := quasiPeriodic(80, 17, 0.02)
+	for i, v := range values[:50] {
+		if i == 10 || i == 45 {
+			countBefore := inst.Count()
+			for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+				_, ok, pErr := inst.Push(bad)
+				assert.False(t, ok)
+				assert.ErrorIs(t, pErr, damp.ErrNonFinite)
+				assert.Equal(t, countBefore, inst.Count(), "rejected sample must not mutate state")
+			}
+		}
+		_, _, pErr := inst.Push(v)
+		require.NoError(t, pErr)
+	}
+	assert.Equal(t, int64(50), inst.Count())
+
+	badSeries := append([]float64(nil), values...)
+	badSeries[25] = math.NaN()
+	_, err = damp.Score(badSeries, cfg)
+	assert.ErrorIs(t, err, damp.ErrNonFinite)
 }
 
 func TestNoReadingsBeforeTraining(t *testing.T) {
@@ -297,7 +329,8 @@ func TestNoReadingsBeforeTraining(t *testing.T) {
 
 	values := quasiPeriodic(200, 23, 0.02)
 	for i, v := range values {
-		_, ok := inst.Push(v)
+		_, ok, pErr := inst.Push(v)
+		require.NoError(t, pErr)
 		if i < 100 {
 			assert.False(t, ok, "nothing may be reported at sample %d, still training", i)
 		}
@@ -468,7 +501,9 @@ func benchmarkPush(b *testing.B, values []float64, cfg damp.Config) {
 			b.Fatal(err)
 		}
 		for _, v := range values {
-			inst.Push(v)
+			if _, _, err := inst.Push(v); err != nil {
+				b.Fatal(err)
+			}
 		}
 	}
 	b.ReportMetric(float64(b.N*len(values))/b.Elapsed().Seconds(), "samples/s")

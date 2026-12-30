@@ -375,7 +375,7 @@ func TestTheDisclosureRecordLandsOnTheTrail(t *testing.T) {
 	bad := shown
 	bad.DecidedBy = DecidedByChat
 	assert.Error(t, r.cli.Disclose(ctx, bad), "a shown view is let through by the person, a consent or the setting")
-	other := NewClient(r.bus.NewClient("test.other", ClientCaps("test: not a coordinator")))
+	other := NewClient(r.bus.NewClient("test.other", ClientCaps("test.other", "test: not a coordinator")))
 	err = other.Disclose(ctx, shown)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "coordinator")

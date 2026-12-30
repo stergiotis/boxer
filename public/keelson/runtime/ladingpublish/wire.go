@@ -91,6 +91,10 @@ type Request struct {
 	// DryRun asks for the check alone: nothing is written and no trail row
 	// is left. Check sets it.
 	DryRun bool
+	// OnBehalfOf carries the agentic call context when an app publishes during
+	// an agent call; when non-nil the service attests it with the dispatcher
+	// and raises the effective tier to at least the attested call's tier.
+	OnBehalfOf *app.OnBehalfOf
 }
 
 // Result is what the service did with a request. A refused publish wrote

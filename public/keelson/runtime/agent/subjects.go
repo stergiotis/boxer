@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"strings"
+
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
@@ -66,12 +68,45 @@ const (
 	// SubjectTurn starts a model turn: the changes by other writers since
 	// the previous one, and the task's pauses lifted.
 	SubjectTurn = SubjectPrefix + "turn"
-	// SubjectEventPrefix precedes a task id: the task's events, without
-	// content.
+	// SubjectEventPrefix precedes a coordinator alias and task id: the task's
+	// events, without content.
 	SubjectEventPrefix = SubjectPrefix + "event."
-	// SubjectEvents matches every task's events.
-	SubjectEvents = SubjectEventPrefix + "*"
+	// SubjectEvents matches every coordinator's task events (service publish cap).
+	SubjectEvents = SubjectEventPrefix + ">"
 )
+
+func coordinatorEventNamespace(coordinatorAppId app.AppIdT) (ns string) {
+	if coordinatorAppId == "" {
+		return ""
+	}
+	ns = strings.ReplaceAll(string(coordinatorAppId), "/", ".")
+	if err := inprocbus.ValidateSubject(SubjectEventPrefix + ns); err != nil {
+		return ""
+	}
+	return ns
+}
+
+// EventsPatternFor returns the bus subscription pattern covering only the
+// named coordinator's task events (`runtime.agent.event.<appId>.*`), or ""
+// when coordinatorAppId is empty or invalid.
+func EventsPatternFor(coordinatorAppId app.AppIdT) (pattern string) {
+	ns := coordinatorEventNamespace(coordinatorAppId)
+	if ns == "" {
+		return ""
+	}
+	return SubjectEventPrefix + ns + ".*"
+}
+
+// EventSubjectFor returns the concrete event subject for a task owned by
+// coordinatorAppId (`runtime.agent.event.<appId>.<task>`), or "" when
+// coordinatorAppId or task is invalid.
+func EventSubjectFor(coordinatorAppId app.AppIdT, task string) (subject string) {
+	ns := coordinatorEventNamespace(coordinatorAppId)
+	if ns == "" || task == "" {
+		return ""
+	}
+	return SubjectEventPrefix + ns + "." + task
+}
 
 // TableGrants is the introspection table of task grants (ADR-0269 §SD6).
 const TableGrants = "agent_grants"
@@ -173,13 +208,20 @@ func ServiceCaps() (caps []app.SubjectFilter) {
 	return
 }
 
-// ClientCaps is what a caller declares in Manifest.Caps to reach the
-// services. The bus check is necessary and not sufficient: every service
-// past describe and request checks a task grant (ADR-0269 §SD6).
-func ClientCaps(reason string) (caps []app.SubjectFilter) {
+// ClientCaps is what coordinatorAppId declares in Manifest.Caps to reach the
+// agent services and subscribe to its own task events. The bus check is
+// necessary and not sufficient: every service past describe and request checks
+// a task grant (ADR-0269 §SD6, ADR-0438 §SD3).
+func ClientCaps(coordinatorAppId app.AppIdT, reason string) (caps []app.SubjectFilter) {
 	caps = []app.SubjectFilter{
-		{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason, Sticky: true},
-		{Pattern: SubjectEvents, Direction: app.CapDirectionSub, Reason: reason + " (task events, without content)", Sticky: true},
+		{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason},
+	}
+	if evPattern := EventsPatternFor(coordinatorAppId); evPattern != "" {
+		caps = append(caps, app.SubjectFilter{
+			Pattern:   evPattern,
+			Direction: app.CapDirectionSub,
+			Reason:    reason + " (task events, without content)",
+		})
 	}
 	return
 }

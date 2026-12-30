@@ -40,6 +40,16 @@ const (
 // captions and fields of a row stand.
 const setupRowHeight = 30
 
+// The widths of the call's two fields, in points. A line of JSON is short, so
+// the arguments box stops at argsWidth; operationBeside is what the caption and
+// the longest effect badge take beside the operation's name.
+const (
+	argsWidth         float32 = 520
+	operationWidth    float32 = 200
+	operationMinWidth float32 = 90
+	operationBeside   float32 = 190
+)
+
 const (
 	whyNoWindow = "Open a window first, or give the key of one that is open."
 	whyNoBus    = "This needs the app runtime, and this host has none."
@@ -130,14 +140,21 @@ func counted(n int, one, many string) string {
 
 func caption(text string) { c.Label(text).Selectable(false).Send() }
 
-func (inst *App) button(key, label, tip string, kind c.ButtonKindE, why string) (clicked bool) {
-	if why != "" {
-		tip = why
+// button draws a command, greyed with its reason in the hover where why says
+// it does not apply. One that applies stands in the row itself: a row that
+// wraps moves a button to the next line, but not a scope around one, whose
+// label would be broken to the room left.
+func (inst *App) button(key, label, tip string, kind c.ButtonKindE, why string) bool {
+	draw := func(tip string) bool {
+		return c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).Extend().HoverText(tip).SendResp().HasPrimaryClicked()
 	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
+	if why == "" {
+		return draw(tip)
 	}
-	return
+	for range c.EnabledUi(false).KeepIter() {
+		draw(why)
+	}
+	return false
 }
 
 // whyNoRequest is why a grant cannot be asked for, "" when it can.
@@ -408,10 +425,17 @@ func (inst *App) renderCall(v *view) {
 	if known {
 		inst.readSchema(op.Name)
 	}
+	// Both fields give way in a narrow pane. Measured before the first row,
+	// which could widen the pane.
+	opWidth, width := operationWidth, argsWidth
+	if pane, _, ok := c.CapturePaneSize(inst.ids.PrepareStr("args-pane").Derive()); ok {
+		opWidth = min(opWidth, max(operationMinWidth, pane-operationBeside))
+		width = min(width, pane)
+	}
 	for range c.Horizontal().KeepIter() {
 		c.UiSetMinHeight(setupRowHeight)
 		caption("Operation")
-		c.TextEdit(inst.ids.PrepareStr("op"), inst.op, false).DesiredWidth(200).HintText("name").AccessibleName("Operation").SendRespVal(&inst.op)
+		c.TextEdit(inst.ids.PrepareStr("op"), inst.op, false).DesiredWidth(opWidth).HintText("name").AccessibleName("Operation").SendRespVal(&inst.op)
 		if known {
 			tone := badge.ToneNeutral
 			if op.Effect == app.OperationEffectConsequential.String() {
@@ -426,9 +450,9 @@ func (inst *App) renderCall(v *view) {
 	case len(v.ops) > 0:
 		c.Label(v.display + " lists no operation of this name; the host will refuse the call.").Wrap().Send()
 	}
-	c.TextEdit(inst.ids.PrepareStr("args"), inst.args, true).CodeEditor().DesiredRows(3).DesiredWidth(520).HintText("arguments as JSON").AccessibleName("Arguments").SendRespVal(&inst.args)
+	c.TextEdit(inst.ids.PrepareStr("args"), inst.args, true).CodeEditor().DesiredRows(3).DesiredWidth(width).HintText("arguments as JSON").AccessibleName("Arguments").SendRespVal(&inst.args)
 	why := inst.whyNoCall(v)
-	for range c.Horizontal().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.UiSetMinHeight(setupRowHeight)
 		if inst.button("call", "Call", tipCall, c.ButtonKindPrimary, why) {
 			inst.call()
@@ -436,9 +460,9 @@ func (inst *App) renderCall(v *view) {
 		if inst.button("turn", "Start a turn", tipTurn, c.ButtonKindSecondary, whyUnless(v.grant.Handle != "", whyNoGrant)) {
 			inst.turn()
 		}
-		if why != "" {
-			c.Label(why).Truncate().Send()
-		}
+	}
+	if why != "" {
+		c.Label(why).Wrap().Send()
 	}
 	if !known || v.schema == "" {
 		return

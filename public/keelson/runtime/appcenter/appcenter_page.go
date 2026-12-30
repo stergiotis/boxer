@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/hmi/humanfmt"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help/search"
 )
 
@@ -23,15 +24,41 @@ func shortApp(appId string) (s string) {
 }
 
 // matchingApps is the indices of the apps the battery finds by id, display
-// name or summary; every app for an empty one.
+// name, summary or type; every app for an empty one.
 func matchingApps(cols *appCols, b *search.Battery) (idx []int) {
 	idx = make([]int, 0, len(cols.Id))
 	for i, id := range cols.Id {
-		if hits(b, id, cols.Display[i], cols.Summary[i]) {
+		if hits(b, id, cols.Display[i], cols.Summary[i], typeOf(cols, i)) {
 			idx = append(idx, i)
 		}
 	}
 	return
+}
+
+// typeService is the type of an app without a window, which the Running tab
+// calls a service.
+const typeService = "service"
+
+// typeOf is what sort of app row i is: its kind, or a service for an ordinary
+// app without a window.
+func typeOf(cols *appCols, i int) string {
+	if cols.Kind[i] == app.KindApp.String() && cols.Surface[i] == surfaceHeadless {
+		return typeService
+	}
+	return cols.Kind[i]
+}
+
+// typeTip says what a type means, "" for one this build does not know.
+func typeTip(typ string) string {
+	if typ == typeService {
+		return "runs without a window; the Running tab starts and stops it"
+	}
+	for _, k := range app.AllKinds {
+		if k.String() == typ {
+			return app.KindTip(k)
+		}
+	}
+	return ""
 }
 
 // appIndex is the row of appId in cols, or -1.

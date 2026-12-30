@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 )
 
 // newHistoryTestWidget builds a View over a machine with the given history
@@ -147,4 +148,16 @@ func TestHistoryFooter_Option(t *testing.T) {
 	assert.Nil(t, w.Opts.HistoryFooter)
 	w.Opts.HistoryFooter = func() {}
 	assert.NotNil(t, w.Opts.HistoryFooter)
+}
+
+// Every tone has a glyph, and no two share one: the glyph says the tone to who
+// does not see the colour.
+func TestToneIconTellsTonesApart(t *testing.T) {
+	seen := map[string]badge.ToneE{}
+	for _, tone := range []badge.ToneE{badge.ToneNeutral, badge.TonePrimary, badge.ToneSuccess, badge.ToneWarning, badge.ToneError, badge.ToneInfo} {
+		icon := ToneIcon(tone)
+		require.NotEmpty(t, icon)
+		assert.NotContains(t, seen, icon)
+		seen[icon] = tone
+	}
 }

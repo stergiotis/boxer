@@ -46,6 +46,11 @@ type Sink struct {
 	Kind      SinkKindE
 	Edge      string
 	Clearance agentrun.TierE
+	// CheckLevel enables integrity-level gating on this sink; when true,
+	// payloads with label.Level > MaxLevel require human endorsement
+	// (ADR-0438 §SD4, ADR-0307 law L15).
+	CheckLevel bool
+	MaxLevel   agentrun.LevelE
 	// Check names the enforcement point: the service or record that
 	// refuses above the clearance.
 	Check string
@@ -175,6 +180,7 @@ func FromEnvLogged(trustedHosts []string, log zerolog.Logger) (d Declaration) {
 			if d.Managed {
 				d.Clearances.ModelRoute = agentrun.TierClear
 				d.Clearances.Egress = agentrun.TierClear
+				d.Approvals = ApprovalPolicy{}
 			}
 		}
 		d.Canaries = c

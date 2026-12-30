@@ -317,8 +317,9 @@ func (inst *coordinator) forecastHistory(lane string) (f historyForecast) {
 		f.prep = prepShorten
 	case projection.VerdictSummarise:
 		f.prep, f.parts = prepSummarise, 1
-		if !summaryFits(plan, c, summariserInstruction(plan.CutText, true), size) {
-			pieces, bytes, ok := partsOf(plan, c, size)
+		budget := summaryBudgetOf(c, inst.summaryReasoning(lane), size)
+		if _, fits := wholeBudget(plan, summariserInstruction(plan.CutText, true, budget), budget, size); !fits {
+			pieces, bytes, ok := partsOf(plan, c, budget, size)
 			if !ok {
 				f.prep = whole
 				return

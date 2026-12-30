@@ -3,26 +3,34 @@
 // layeredgraph precedent (ADR-0069, ADR-0119). pipelineview stays UI-free;
 // this package is the only half that imports the egui2 bindings.
 //
-// Layout coordinates are points, top-left origin, y-down. Render fits them
-// into the target canvas (uniform scale, centred; a spine schematic is
-// expected to fit its host, so there is no pan/zoom), then paints edges
-// (orthogonal polylines with rounded corners, dashed for feedback, a filled
-// arrow head at the target), stages (a box, or a chevron), endpoint glyphs
-// (document, cylinder, parallelogram, discard, a queue's row of boxes),
-// class-tinted port pins and labels, with
-// one PaintSenseRegion per node so hover/click is reported back. The
-// reported interaction is from the previous frame (immediate-mode one-frame
-// lag).
+// Layout coordinates are points, top-left origin, y-down. Render centres
+// them in the target canvas at their own size, or scaled down where the
+// canvas is smaller — never up, so a label is drawn at the size the layout
+// was measured for. There is no pan or zoom: a pipeline wider than its pane
+// is laid out in rows (pipelineview.LayoutOpts.MaxWidth), and [Size] says
+// how much canvas a layout wants.
+//
+// It paints edges (orthogonal polylines with rounded corners, dashed for
+// feedback, a filled arrow head at the target), stages (a box, or a
+// chevron), endpoint glyphs (document, cylinder, parallelogram, discard, a
+// queue's row of boxes), class-tinted port pins and labels. Every node,
+// edge and port declares a hit region (ADR-0149): it has an accessible
+// name, and a tooltip says what the drawing shows by position and colour
+// alone — what a stage takes and gives, a port's class, an edge's volume.
+// The reported interaction is from the previous frame (immediate-mode
+// one-frame lag).
 package view
 
 import (
 	"math"
+	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pipelineview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Style holds the colours and metrics used to paint a Layout. A zero Style
@@ -42,7 +50,8 @@ type Style struct {
 	ArtifactStroke color.Color // artifact pins + edges
 	FeedbackStroke color.Color // feedback edges (drawn dashed)
 	EdgeText       color.Color
-	Highlight      color.Color // hovered-node border
+	Highlight      color.Color // selected node's ring, and the halo along a pointed-at edge
+	Hover          color.Color // hovered node's ring
 	StageStrokeW   float32
 	EdgeStrokeW    float32
 	Rounding       float32 // stage-box corner rounding (points, pre-scale)
@@ -65,7 +74,7 @@ func DefaultStyle() Style {
 		EndpointFill:   hex(styletokens.NeutralBgPanel),
 		EndpointStroke: hex(styletokens.NeutralBorderDefault),
 		EndpointText:   hex(styletokens.NeutralTextSecondary),
-		EndpointSub:    hex(styletokens.NeutralTextDisabled),
+		EndpointSub:    hex(styletokens.NeutralTextSecondary),
 		SpineStroke:    hex(styletokens.NeutralTextSecondary),
 		DiagStroke:     hex(styletokens.WarningDefault),
 		ConfigStroke:   hex(styletokens.InfoDefault),
@@ -73,6 +82,7 @@ func DefaultStyle() Style {
 		FeedbackStroke: hex(styletokens.NeutralTextSecondary),
 		EdgeText:       hex(styletokens.NeutralTextSecondary),
 		Highlight:      hex(styletokens.AccentDefault),
+		Hover:          hex(styletokens.NeutralTextSecondary),
 		StageStrokeW:   1.0,
 		EdgeStrokeW:    1.25,
 		Rounding:       4.0,
@@ -88,9 +98,22 @@ func DefaultStyle() Style {
 type RenderOpts struct {
 	Style Style
 	// CanvasW/CanvasH: target canvas size in pixels. When both are > 0 the
-	// layout is scaled uniformly to fit and centred; when 0 the canvas is the
-	// layout's natural bounding box.
+	// layout is centred in it, scaled down uniformly where it does not fit;
+	// when 0 the canvas is the layout's natural bounding box.
 	CanvasW, CanvasH float32
+	// Selected is the id of the node to ring as the selected one; "" rings
+	// none. It leaves the node's fill to NodeFill, so a stage's status stays
+	// in sight while the stage is selected.
+	Selected string
+	// Focusable makes every node a Tab stop that Enter or Space clicks. Set
+	// it where a click does something.
+	Focusable bool
+	// NodeTooltip adds lines to a node's tooltip, under what it takes and
+	// gives: a stage's status, its description. "" adds nothing.
+	NodeTooltip func(id string) (text string)
+	// FormatVolume words an edge's volume for its tooltip, with the unit
+	// only the host knows. Without it a volume is a width and no number.
+	FormatVolume func(volume float64) (text string)
 	// NodeFill overrides a node's fill by id (stage or endpoint) — the hook a
 	// host uses to mark running/failed/selected stages. Returning ok=false
 	// keeps the style default.
@@ -164,13 +187,35 @@ func VolumeWidth(lay *pipelineview.Layout, minW float32, maxW float32) func(from
 
 // RenderResult reports hit-testing from the previous frame: the node
 // currently hovered and the node a primary click landed on (empty if none).
+// BackgroundClicked is a click that landed on no node, by which a host lets
+// go of its selection.
 type RenderResult struct {
-	Hovered string
-	Clicked string
+	Hovered           string
+	Clicked           string
+	BackgroundClicked bool
+}
+
+// MeasureText sizes a label as the host will draw it
+// (pipelineview.LayoutOpts.MeasureText): boxes laid out with it are as wide
+// as their text needs, where the default estimate runs wide.
+func MeasureText(text string, fontSize float64) (w, h float64) {
+	f := textmetrics.Proportional(float32(fontSize))
+	return float64(textmetrics.Width(text, f)), 1.45 * fontSize
+}
+
+// Size is the canvas lay is drawn in at its own size, scaled down to maxW
+// where it is wider; maxW 0 sets no bound.
+func Size(lay *pipelineview.Layout, maxW float32) (w, h float32) {
+	w, h = max(float32(lay.Width), 1), max(float32(lay.Height), 1)
+	if maxW > 0 && w > maxW {
+		h *= maxW / w
+		w = maxW
+	}
+	return
 }
 
 // Render paints lay and returns hover/click hit-testing. idBase namespaces
-// this widget's canvas + per-node sense-region ids; pass a stable
+// this widget's canvas and hit-region ids; pass a stable
 // per-instance high-entropy constant so two pipelines on screen do not
 // collide.
 func Render(idBase uint64, lay *pipelineview.Layout, opts RenderOpts) RenderResult {
@@ -189,33 +234,53 @@ func Render(idBase uint64, lay *pipelineview.Layout, opts RenderOpts) RenderResu
 	wis := c.NewWidgetIdStack()
 	var res RenderResult
 	for range c.IdScope(wis.PrepareHighEntropy(idBase)) {
-		// Previous-frame node interaction drives this frame's highlight.
-		hovered := make(map[string]bool, len(lay.Nodes))
-		for _, n := range lay.Nodes {
-			resp := sm.GetResponse(widgethandle.Make(wis.PrepareStr(n.ID).Derive()))
-			if resp.HasHovered() {
-				hovered[n.ID] = true
-				res.Hovered = n.ID
-			}
-			if resp.HasPrimaryClicked() {
-				res.Clicked = n.ID
+		// Previous-frame interaction drives this frame's highlight.
+		for range c.IdScope(wis.PrepareStr("nodes")) {
+			for _, n := range lay.Nodes {
+				resp := sm.GetResponse(widgethandle.Make(wis.PrepareStr(n.ID).Derive()))
+				if resp.HasHovered() {
+					res.Hovered = n.ID
+				}
+				if resp.HasPrimaryClicked() {
+					res.Clicked = n.ID
+				}
 			}
 		}
+		hoveredEdge := -1
+		for range c.IdScope(wis.PrepareStr("edges")) {
+			for i := range lay.Edges {
+				if sm.GetResponse(widgethandle.Make(wis.PrepareSeq(uint64(i)).Derive())).HasHovered() {
+					hoveredEdge = i
+				}
+			}
+		}
+		res.BackgroundClicked = res.Clicked == "" &&
+			sm.GetResponse(widgethandle.Make(wis.PrepareStr("canvas").Derive())).HasPrimaryClicked()
 
-		// Edges first, so nodes paint over the line ends.
-		for _, e := range lay.Edges {
+		// Edges first, so nodes paint over the line ends; the halos of the
+		// edges pointed at, directly or through one of their nodes, under
+		// all of them.
+		widths := make([]float32, len(lay.Edges))
+		for i, e := range lay.Edges {
+			widths[i] = st.EdgeStrokeW
+			if opts.EdgeWidth != nil {
+				if w, ok := opts.EdgeWidth(e.From.Key(), e.To.Key(), e.Volume); ok {
+					widths[i] = w
+				}
+			}
+			touched := res.Hovered != "" && (e.From.Key() == res.Hovered || e.To.Key() == res.Hovered)
+			if i == hoveredEdge || touched {
+				drawHalo(e.Points, tf, mix(st.Background, st.Highlight, haloShare), widths[i]+haloExtraW, st.CornerR*fscale)
+			}
+		}
+		for i, e := range lay.Edges {
 			col := edgeColor(st, e)
 			if opts.EdgeStroke != nil {
 				if c2, ok := opts.EdgeStroke(e.From.Key(), e.To.Key()); ok {
 					col = c2
 				}
 			}
-			ew := st.EdgeStrokeW
-			if opts.EdgeWidth != nil {
-				if w, ok := opts.EdgeWidth(e.From.Key(), e.To.Key(), e.Volume); ok {
-					ew = w
-				}
-			}
+			ew := widths[i]
 			drawOrtho(e.Points, tf, col, ew, st.CornerR*fscale, e.Dashed)
 			if e.LabelPos != nil && e.Label != "" {
 				lx, ly := tf(*e.LabelPos)
@@ -223,9 +288,9 @@ func Render(idBase uint64, lay *pipelineview.Layout, opts RenderOpts) RenderResu
 					// Side edges are short vertical drops in a tight band —
 					// a centred-above label collides with the boxes. Set it
 					// beside the wire instead, like a schematic net label.
-					c.PaintText(lx+4*fscale, ly, 0, 1, e.Label, st.EdgeFontSize*fscale, st.EdgeText).Send()
+					c.PaintText(lx+4*fscale+ew/2, ly, 0, 1, e.Label, st.EdgeFontSize*fscale, st.EdgeText).Send()
 				} else {
-					c.PaintText(lx, ly-3*fscale, 1, 2, e.Label, st.EdgeFontSize*fscale, st.EdgeText).Send()
+					c.PaintText(lx, ly-3*fscale-ew/2, 1, 2, e.Label, st.EdgeFontSize*fscale, st.EdgeText).Send()
 				}
 			}
 		}
@@ -276,8 +341,11 @@ func Render(idBase uint64, lay *pipelineview.Layout, opts RenderOpts) RenderResu
 			default:
 				drawEndpointGlyph(n.EKind, cx, cy, w, h, fill, st.EndpointStroke, st.StageStrokeW)
 			}
-			if hovered[n.ID] {
-				c.PaintRectStroke(cx-w/2-2, cy-h/2-2, cx+w/2+2, cy+h/2+2, st.Rounding, st.Highlight, st.StageStrokeW+1.5).Send()
+			switch {
+			case n.ID == opts.Selected:
+				c.PaintRectStroke(cx-w/2-3, cy-h/2-3, cx+w/2+3, cy+h/2+3, st.Rounding+3, st.Highlight, styletokens.StrokeStrong).Send()
+			case n.ID == res.Hovered:
+				c.PaintRectStroke(cx-w/2-2, cy-h/2-2, cx+w/2+2, cy+h/2+2, st.Rounding+2, st.Hover, styletokens.StrokeRegular).Send()
 			}
 			if isQueue {
 				// The boxes hold the centre line; the label goes over them
@@ -295,7 +363,6 @@ func Render(idBase uint64, lay *pipelineview.Layout, opts RenderOpts) RenderResu
 			} else {
 				c.PaintText(cx, cy, 1, 1, n.Label, fontPt*fscale, txt).Send()
 			}
-			c.PaintSenseRegion(wis.PrepareStr(n.ID), cx-w/2, cy-h/2, w, h).Send()
 		}
 
 		// Port pins on top of the stage borders, class-tinted.
@@ -304,7 +371,42 @@ func Render(idBase uint64, lay *pipelineview.Layout, opts RenderOpts) RenderResu
 			c.PaintCircleFilled(px, py, st.PinRadius*fscale, classColor(st, pin.Class)).Send()
 		}
 
-		c.PaintCanvas(wis.PrepareStr("canvas"), canvasW, canvasH).Background(st.Background).Send()
+		// Hit regions, of which the last declared under the pointer wins:
+		// a port over its stage, a stage over the edges that end at it.
+		for range c.IdScope(wis.PrepareStr("edges")) {
+			for i := range lay.Edges {
+				e := &lay.Edges[i]
+				xs, ys := bandOutline(e.Points, tf, max(widths[i]/2+2, minEdgeGrab))
+				c.PaintHitPolygon(wis.PrepareSeq(uint64(i)), xs, ys).
+					Label(edgeName(lay, e)).Tooltip(edgeTip(e, opts.FormatVolume)).Send()
+			}
+		}
+		for range c.IdScope(wis.PrepareStr("nodes")) {
+			for i := range lay.Nodes {
+				n := &lay.Nodes[i]
+				cx, cy := tf(n.Center)
+				w, h := float32(n.W*scale), float32(n.H*scale)
+				tip := nodeTip(lay, n)
+				if opts.NodeTooltip != nil {
+					tip = joinLines(tip, opts.NodeTooltip(n.ID))
+				}
+				hit := c.PaintHitRect(wis.PrepareStr(n.ID), cx-w/2, cy-h/2, cx+w/2, cy+h/2).Label(n.Label).Tooltip(tip)
+				if opts.Focusable {
+					hit = hit.Focusable()
+				}
+				hit.Send()
+			}
+		}
+		for range c.IdScope(wis.PrepareStr("ports")) {
+			for i, pin := range lay.Pins {
+				px, py := tf(pin.Pos)
+				c.PaintHitCircle(wis.PrepareSeq(uint64(i)), px, py, st.PinRadius*fscale+2).
+					Label(pin.Port).Tooltip(className(pin.Class) + " of " + lay.LabelOf(pin.Stage)).Send()
+			}
+		}
+
+		c.PaintCanvas(wis.PrepareStr("canvas"), canvasW, canvasH).
+			Background(st.Background).Sense(true, false, true).Send()
 	}
 	return res
 }
@@ -331,8 +433,159 @@ func edgeColor(st Style, e pipelineview.EdgeLayout) color.Color {
 	return st.SpineStroke
 }
 
-// fitPad is the fraction of the canvas kept clear on each side when fitting.
-const fitPad = 0.04
+// What a person points at on an edge: half the band around its line that
+// answers, and the halo that shows the edge along its whole length.
+const (
+	minEdgeGrab float32 = 5
+	haloExtraW  float32 = 6
+	haloShare   float32 = 0.33
+)
+
+// mix is an opaque colour between two: a translucent halo would show every
+// joint of its polyline as a darker spot.
+func mix(from color.Color, to color.Color, share float32) color.Color {
+	a, b := from.Literal(), to.Literal()
+	var out uint32 = 0xff
+	for shift := 8; shift <= 24; shift += 8 {
+		ca, cb := float32(a>>shift&0xff), float32(b>>shift&0xff)
+		out |= uint32(ca+(cb-ca)*share+0.5) << shift
+	}
+	return color.Hex(out)
+}
+
+// nodeTip says what a node takes and gives, and for an endpoint what it is.
+func nodeTip(lay *pipelineview.Layout, n *pipelineview.NodeLayout) (tip string) {
+	if n.Kind == pipelineview.NodeEndpoint {
+		tip = endpointName(n.EKind)
+	}
+	in, out := lay.Links(n.ID)
+	var from, to, loops []string
+	for _, l := range in {
+		if l.Node != n.ID {
+			from = append(from, linkText(l))
+		}
+	}
+	for _, l := range out {
+		if l.Node == n.ID {
+			loops = append(loops, l.Via)
+			continue
+		}
+		to = append(to, linkText(l))
+	}
+	if len(from) > 0 {
+		tip = joinLines(tip, "from "+strings.Join(from, ", "))
+	}
+	if len(to) > 0 {
+		tip = joinLines(tip, "to "+strings.Join(to, ", "))
+	}
+	for _, l := range loops {
+		tip = joinLines(tip, withVia("runs again on its own output", l))
+	}
+	return
+}
+
+func linkText(l pipelineview.Link) string { return withVia(l.Label, l.Via) }
+
+func withVia(s string, via string) string {
+	if via == "" {
+		return s
+	}
+	return s + " (" + via + ")"
+}
+
+func edgeName(lay *pipelineview.Layout, e *pipelineview.EdgeLayout) string {
+	return lay.LabelOf(e.From.Key()) + " → " + lay.LabelOf(e.To.Key())
+}
+
+// edgeTip is what an edge's label, width, colour and dashes stand for, in
+// words.
+func edgeTip(e *pipelineview.EdgeLayout, format func(volume float64) string) (tip string) {
+	tip = e.Label
+	if e.Volume > 0 && format != nil {
+		tip = joinLines(tip, format(e.Volume))
+	}
+	switch {
+	case e.Kind == pipelineview.EdgeSide:
+		tip = joinLines(tip, withVia(className(e.Class), e.From.Port+e.To.Port))
+	case e.Kind == pipelineview.EdgeSkip:
+		tip = joinLines(tip, "passes the stages between")
+	case e.From.Key() == e.To.Key():
+		tip = joinLines(tip, "runs again on its own output")
+	case e.Kind == pipelineview.EdgeFeedback:
+		tip = joinLines(tip, "goes back to an earlier stage")
+	}
+	return
+}
+
+func className(cl pipelineview.PortClass) string {
+	switch cl {
+	case pipelineview.PortDiagnostic:
+		return "diagnostic output"
+	case pipelineview.PortConfig:
+		return "configuration input"
+	case pipelineview.PortArtifact:
+		return "written result"
+	}
+	return "main flow"
+}
+
+func endpointName(kind pipelineview.EndpointKind) string {
+	switch kind {
+	case pipelineview.EndpointStore:
+		return "store"
+	case pipelineview.EndpointStream:
+		return "stream"
+	case pipelineview.EndpointNull:
+		return "discarded"
+	case pipelineview.EndpointQueue:
+		return "queue"
+	}
+	return "file"
+}
+
+func joinLines(a string, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + "\n" + b
+}
+
+// bandOutline is the closed outline of the band of the given half width
+// around an orthogonal polyline: out along one side, back along the other,
+// mitred at the corners.
+func bandOutline(pts []pipelineview.Point, tf func(pipelineview.Point) (float32, float32), half float32) (xs []float32, ys []float32) {
+	n := len(pts)
+	if n < 2 {
+		return
+	}
+	px, py := make([]float32, n), make([]float32, n)
+	for i, p := range pts {
+		px[i], py[i] = tf(p)
+	}
+	xs, ys = make([]float32, 2*n), make([]float32, 2*n)
+	for i := range n {
+		// The offset to the left of the way: the sum of both runs' normals
+		// at a right-angled corner, one run's where the line is straight or
+		// ends.
+		var ox, oy float32
+		if i > 0 {
+			dx, dy := norm(px[i]-px[i-1], py[i]-py[i-1])
+			ox, oy = -dy, dx
+		}
+		if i+1 < n {
+			dx, dy := norm(px[i+1]-px[i], py[i+1]-py[i])
+			if i == 0 || ox*-dy+oy*dx < 0.5 {
+				ox, oy = ox-dy, oy+dx
+			}
+		}
+		xs[i], ys[i] = px[i]+ox*half, py[i]+oy*half
+		xs[2*n-1-i], ys[2*n-1-i] = px[i]-ox*half, py[i]-oy*half
+	}
+	return
+}
 
 func fit(lay *pipelineview.Layout, targetW, targetH float32) (scale, offX, offY float64, canvasW, canvasH float32) {
 	w, h := lay.Width, lay.Height
@@ -345,8 +598,7 @@ func fit(lay *pipelineview.Layout, targetW, targetH float32) (scale, offX, offY 
 		}
 		return 1, 0, 0, float32(w), float32(h)
 	}
-	scale = math.Min(float64(targetW)/w, float64(targetH)/h)
-	scale *= 1 - 2*fitPad
+	scale = min(float64(targetW)/w, float64(targetH)/h, 1)
 	offX = (float64(targetW) - w*scale) / 2
 	offY = (float64(targetH) - h*scale) / 2
 	return scale, offX, offY, targetW, targetH
@@ -382,32 +634,7 @@ func drawOrtho(pts []pipelineview.Point, tf func(pipelineview.Point) (float32, f
 			c.PaintDashedLine(xs[i], ys[i], xs[i+1], ys[i+1], 6, 4, col, strokeW).Send()
 		}
 	} else {
-		curX, curY := xs[0], ys[0]
-		for i := 1; i+1 < len(xs); i++ {
-			inDX, inDY := norm(xs[i]-xs[i-1], ys[i]-ys[i-1])
-			outDX, outDY := norm(xs[i+1]-xs[i], ys[i+1]-ys[i])
-			inLen := hyp(xs[i]-curX, ys[i]-curY)
-			outLen := hyp(xs[i+1]-xs[i], ys[i+1]-ys[i])
-			r := cornerR
-			if inLen/2 < r {
-				r = inLen / 2
-			}
-			if outLen/2 < r {
-				r = outLen / 2
-			}
-			ax, ay := xs[i]-inDX*r, ys[i]-inDY*r
-			bx, by := xs[i]+outDX*r, ys[i]+outDY*r
-			if hyp(ax-curX, ay-curY) > 0.5 {
-				c.PaintLine(curX, curY, ax, ay, col, strokeW).Send()
-			}
-			if r > 0.5 {
-				c.PaintCubicBezier(ax, ay, xs[i], ys[i], xs[i], ys[i], bx, by, col, strokeW).Send()
-			}
-			curX, curY = bx, by
-		}
-		if hyp(xs[last]-curX, ys[last]-curY) > 0.5 {
-			c.PaintLine(curX, curY, xs[last], ys[last], col, strokeW).Send()
-		}
+		strokeOrtho(xs, ys, col, strokeW, cornerR)
 	}
 	// Arrow head: a solid triangle whose tip is the final point, oriented
 	// along the final segment, standing on the base the stroke ends at.
@@ -416,6 +643,49 @@ func drawOrtho(pts []pipelineview.Point, tf func(pipelineview.Point) (float32, f
 	c.PaintPolygonFilled(
 		[]float32{tipX, bxp + px, bxp - px},
 		[]float32{tipY, byp + py, byp - py}, col).Send()
+}
+
+// strokeOrtho strokes an orthogonal polyline with rounded interior corners.
+func strokeOrtho(xs []float32, ys []float32, col color.Color, strokeW float32, cornerR float32) {
+	last := len(xs) - 1
+	curX, curY := xs[0], ys[0]
+	for i := 1; i+1 < len(xs); i++ {
+		inDX, inDY := norm(xs[i]-xs[i-1], ys[i]-ys[i-1])
+		outDX, outDY := norm(xs[i+1]-xs[i], ys[i+1]-ys[i])
+		inLen := hyp(xs[i]-curX, ys[i]-curY)
+		outLen := hyp(xs[i+1]-xs[i], ys[i+1]-ys[i])
+		r := cornerR
+		if inLen/2 < r {
+			r = inLen / 2
+		}
+		if outLen/2 < r {
+			r = outLen / 2
+		}
+		ax, ay := xs[i]-inDX*r, ys[i]-inDY*r
+		bx, by := xs[i]+outDX*r, ys[i]+outDY*r
+		if hyp(ax-curX, ay-curY) > 0.5 {
+			c.PaintLine(curX, curY, ax, ay, col, strokeW).Send()
+		}
+		if r > 0.5 {
+			c.PaintCubicBezier(ax, ay, xs[i], ys[i], xs[i], ys[i], bx, by, col, strokeW).Send()
+		}
+		curX, curY = bx, by
+	}
+	if hyp(xs[last]-curX, ys[last]-curY) > 0.5 {
+		c.PaintLine(curX, curY, xs[last], ys[last], col, strokeW).Send()
+	}
+}
+
+// drawHalo marks an edge along its whole length, under its own stroke.
+func drawHalo(pts []pipelineview.Point, tf func(pipelineview.Point) (float32, float32), col color.Color, strokeW float32, cornerR float32) {
+	if len(pts) < 2 {
+		return
+	}
+	xs, ys := make([]float32, len(pts)), make([]float32, len(pts))
+	for i, p := range pts {
+		xs[i], ys[i] = tf(p)
+	}
+	strokeOrtho(xs, ys, col, strokeW, cornerR)
 }
 
 // headSize is the arrow head's length along the edge and half its width

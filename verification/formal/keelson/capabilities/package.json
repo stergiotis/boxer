@@ -1,0 +1,23 @@
+{
+  "name": "keelson-capabilities-spec",
+  "version": "1.0.0",
+  "description": "Quint and Alloy 6 formal models of keelson's unified capability system (ADR-0438)",
+  "private": true,
+  "scripts": {
+    "typecheck": "for f in *.qnt; do quint typecheck \"$f\" || exit 1; done",
+    "test": "for f in authority_lattice.qnt difc_exits.qnt bus_membrane.qnt; do quint test --backend=\"${QUINT_BACKEND:-typescript}\" \"$f\" || exit 1; done",
+    "sweep": "quint run --backend=\"${QUINT_BACKEND:-typescript}\" authority_lattice.qnt --invariant=Safety --max-steps=16 --max-samples=\"${QUINT_SAMPLES:-2000}\" && quint run --backend=\"${QUINT_BACKEND:-typescript}\" difc_exits.qnt --invariant=Safety --max-steps=16 --max-samples=\"${QUINT_SAMPLES:-2000}\" && quint run --backend=\"${QUINT_BACKEND:-typescript}\" bus_membrane.qnt --invariant=Safety --max-steps=16 --max-samples=\"${QUINT_SAMPLES:-2000}\"",
+    "findings": "sh ../../algebraicarch/pushout/expect_violation.sh '[violation]' quint run --backend=\"${QUINT_BACKEND:-typescript}\" authority_unsafe_root_overwrite.qnt --invariant=ModeratorFloorMonotone --max-steps=12 && sh ../../algebraicarch/pushout/expect_violation.sh '[violation]' quint run --backend=\"${QUINT_BACKEND:-typescript}\" authority_unsafe_mode_proposal.qnt --invariant=NoProposalPastModeDrop --max-steps=12 && sh ../../algebraicarch/pushout/expect_violation.sh '[violation]' quint run --backend=\"${QUINT_BACKEND:-typescript}\" difc_unsafe_unattended_taint.qnt --invariant=NoUnattendedWideningWhileTainted --max-steps=12 && sh ../../algebraicarch/pushout/expect_violation.sh '[violation]' quint run --backend=\"${QUINT_BACKEND:-typescript}\" bus_unsafe_stale_sub.qnt --invariant=MembraneInvariant --max-steps=12",
+    "alloy": "java -jar \"${ALLOY_JAR:-$HOME/.alloy/org.alloytools.alloy.dist.jar}\" exec -c '*' -f -t none -o \"${TMPDIR:-/tmp}/keelson-alloy-out\" keelson_capabilities.als",
+    "check": "npm run typecheck && npm run test && npm run sweep && npm run findings"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@informalsystems/quint": "^0.35.0"
+  },
+  "overrides": {
+    "adm-zip": "0.6.1",
+    "tar": "8.1.6",
+    "cross-spawn": "7.1.2"
+  }
+}

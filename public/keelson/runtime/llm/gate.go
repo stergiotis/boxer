@@ -2,7 +2,6 @@ package llm
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
@@ -146,8 +145,14 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 		return nil
 	}
 	rec.RequestEntry = proof.EntryId
-	if proof.HasLabel && uint8(proof.Label.Tier) > rec.Tier {
-		rec.Tier = uint8(proof.Label.Tier)
+	recLevel := agentrun.LevelPerson
+	if proof.HasLabel {
+		if uint8(proof.Label.Tier) > rec.Tier {
+			rec.Tier = uint8(proof.Label.Tier)
+		}
+		if proof.Label.Level > recLevel {
+			recLevel = proof.Label.Level
+		}
 	}
 	if in.onBehalfTask != "" {
 		ref := inst.delegation.Load()
@@ -164,29 +169,36 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 			return nil
 		}
 		rec.Task, rec.TaskEpoch, rec.TaskCall = cc.Task, cc.Epoch, cc.Call
+		if cc.Tier > rec.Tier {
+			rec.Tier = cc.Tier
+		}
+		if agentrun.LevelE(cc.Level) > recLevel {
+			recLevel = agentrun.LevelE(cc.Level)
+		}
 		if ok, why := ref.d.AllowDestination(cc.Task, cc.Epoch, DelegationDestination); !ok {
 			inst.refuse(msg, "agent-caused work: "+why, *rec, t)
 			return nil
 		}
 	}
-	// The sensitivity wall (ADR-0254 §SD3, the ADR-0145 rule): confined
-	// content leaves for a loopback provider and nowhere else, whatever
-	// the declaration says. The tier wall below is the generalisation
-	// for labelled content; it does not loosen this one (ADR-0307 §SD6:
-	// a managed host is the stricter case), so no approval path opens
-	// sealed data to a remote route.
-	if rec.Sensitivity == queryengine.SensitivityConfined && !in.route.local {
-		inst.refuse(msg, "the content derives from sealed data that must not leave this box, and "+in.route.host+" is neither loopback nor a trusted host", *rec, t)
-		return nil
-	}
-	// The same wall in tiers (ADR-0312 §SD2): the route is a sink with a
-	// clearance when it is outside the cell, a ceiling. The tier on the
-	// row is the one the wall saw, confined content raised to the
-	// confined tier.
+	// Unified cell exit gate (ADR-0254 §SD3, ADR-0312 §SD2–§SD6, ADR-0438 §SD4):
+	// enforces hard confinement, canaries/shingles (law L10), and dual-lattice
+	// tier clearance + approval paths in one place.
 	decl := inst.cellOf()
-	tier := decl.TierOf(agentrun.TierE(rec.Tier), rec.Sensitivity == queryengine.SensitivityConfined)
-	rec.Tier = uint8(tier)
+	confined := rec.Sensitivity == queryengine.SensitivityConfined
 	clearance := decl.RouteClearance(in.route.endpoint)
+	sink := cell.Sink{Kind: cell.SinkKindModelRoute, Edge: in.route.host, Clearance: clearance}
+	gateReq := cell.ExitRequest{
+		Decl:           decl,
+		Sink:           sink,
+		Label:          agentrun.Label{Level: recLevel, Tier: agentrun.TierE(rec.Tier)},
+		Confined:       confined,
+		StrictConfined: true,
+		Local:          in.route.local,
+		Payload:        in.leaks,
+	}
+	exitDec := cell.GateExit(inst.base, gateReq)
+	tier := exitDec.Effective.Tier
+	rec.Tier = uint8(tier)
 	p = &passage{inst: inst}
 	// An approved resend holds its refused exit until the bytes leave or
 	// a check below the wall refuses it; a refusal gives it back, so the
@@ -198,12 +210,11 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 			p = nil
 		}
 	}()
-	if tier > clearance {
+	switch exitDec.Decision {
+	case harness.DecisionAllow:
+	case harness.DecisionAsk:
 		reason := "the content is " + tier.String() + ", above the clearance (" + clearance.String() + ") of the model route " + in.route.host + ", a sink of the cell"
-		sink := cell.Sink{Kind: cell.SinkKindModelRoute, Edge: in.route.host, Clearance: clearance}
-		d, path, why := cell.Decide(agentrun.Label{Tier: tier}, sink, decl.Approvals)
-		switch {
-		case d == harness.DecisionAsk && in.approval != "":
+		if in.approval != "" {
 			// The caller journaled the approval before resending
 			// (ADR-0312 §SD3); the route verifies it names this call,
 			// this sink and these bytes before anything leaves, and the
@@ -214,22 +225,28 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 				return
 			}
 			rec.ApprovalEntry = p.claim.entry
-		case d == harness.DecisionAsk:
+			gateReq.ConfidentialityApproved = true
+			if verified := cell.GateExit(inst.base, gateReq); verified.Decision != harness.DecisionAllow {
+				inst.refuse(msg, verified.Reason, *rec, t)
+				return
+			}
+		} else {
 			digest := requestDigest(in.body)
 			inst.pending.remember(rec.CallId, pendingExit{digest: digest, tier: tier, sink: sink, sender: msg.Sender, instance: msg.SenderInstance, run: in.run}, time.Now())
-			inst.refuseForApproval(msg, reason+"; "+why, path.String(), sink.Kind.String()+" "+sink.Edge, tier.String(), digest, *rec, t)
-			return
-		default:
-			inst.refuse(msg, reason+"; "+why, *rec, t)
+			inst.refuseForApproval(msg, reason+"; "+exitDec.Reason, exitDec.ApprovalPath.String(), sink.Kind.String()+" "+sink.Edge, tier.String(), digest, *rec, t)
 			return
 		}
-	}
-	// The canaries (ADR-0312 §SD6, law L10): a planted token or a protected
-	// body of a scope above the route's clearance in the bytes about to
-	// leave, or in the strings they encode, refuses the exit whatever the
-	// label said.
-	if leaks := decl.Leaks(in.leaks, clearance); len(leaks) > 0 {
-		inst.refuse(msg, "the request carries a canary of scope "+strings.Join(leaks, ", ")+" above the clearance ("+clearance.String()+") of the model route "+in.route.host, *rec, t)
+	default:
+		if confined && !in.route.local && len(exitDec.LeakedScopes) == 0 {
+			inst.refuse(msg, "the content derives from sealed data that must not leave this box, and "+in.route.host+" is neither loopback nor a trusted host", *rec, t)
+			return
+		}
+		if len(exitDec.LeakedScopes) > 0 {
+			inst.refuse(msg, exitDec.Reason, *rec, t)
+			return
+		}
+		reason := "the content is " + tier.String() + ", above the clearance (" + clearance.String() + ") of the model route " + in.route.host + ", a sink of the cell"
+		inst.refuse(msg, reason+"; "+exitDec.Reason, *rec, t)
 		return
 	}
 	// The call's bound starts here, so time spent waiting in the queue

@@ -1,217 +1,277 @@
+// Package compression implements compression-based similarity primitives
+// (NCD, CCC, relative compression, and cross-entropy rate) over resettable
+// compressors, split into an exact concatenation [Measurer] and an explicit
+// opt-in zstd raw-dictionary [DictReference] (ADR-0439 §SD7).
 package compression
 
 import (
+	"errors"
 	"io"
-	"iter"
+	"math"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/ea"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/unsafeperf"
 )
 
-// useZstdDictOptimization enables preloading the reference text as a raw zstd
-// dictionary (initial history). This avoids re-compressing the reference on
-// every joint measurement, yielding a large speedup for zstd encoders.
-// See: https://maxhalford.github.io/blog/text-classification-zstd/
-const useZstdDictOptimization = true
+var (
+	// ErrNilCompressor is returned when a nil CompressorI is passed.
+	ErrNilCompressor = errors.New("compression: nil compressor")
+	// ErrNotResettable is returned when a compressor implements neither
+	// ResettableErrI nor ResettableVoidI.
+	ErrNotResettable = errors.New("compression: compressor is not resettable")
+)
 
+// CompressorI is the minimal streaming writer/closer contract for compressors
+// used by [Measurer]. Implementations must also satisfy [ResettableVoidI] or
+// [ResettableErrI].
 type CompressorI interface {
 	io.Writer
 	io.Closer
 }
+
+// ResettableVoidI is implemented by compressors whose Reset method does not
+// return an error (e.g. gzip.Writer, zstd.Encoder).
 type ResettableVoidI interface {
 	Reset(w io.Writer)
 }
+
+// ResettableErrI is implemented by compressors whose Reset method returns an
+// error.
 type ResettableErrI interface {
 	Reset(w io.Writer) (err error)
 }
 
-// Similarity measures compression-based similarity between a fixed reference
-// text and arbitrary candidate texts. It is compressor-agnostic and supports
-// an optional zstd raw-dictionary optimization.
-type Similarity struct {
-	inputText          string
-	encoder            CompressorI
-	szWriter           *ea.SizeMeasureWriter
-	inputCompressedLen uint64
-	dictEncoder        *zstd.Encoder
-}
-
+// ResetCompressor resets compressor to write into w.
 func ResetCompressor(compressor CompressorI, w io.Writer) (err error) {
-	encR, ok := compressor.(ResettableErrI)
-	if ok {
+	if compressor == nil {
+		return ErrNilCompressor
+	}
+	if encR, ok := compressor.(ResettableErrI); ok {
 		err = encR.Reset(w)
 		if err != nil {
-			err = eh.Errorf("unable to reset compressor: %w", err)
-			return
+			return eh.Errorf("unable to reset compressor: %w", err)
 		}
-		return
+		return nil
 	}
-	encV, ok := compressor.(ResettableVoidI)
-	if ok {
+	if encV, ok := compressor.(ResettableVoidI); ok {
 		encV.Reset(w)
-		return
+		return nil
 	}
-	return eh.Errorf("compressor is not resettable")
+	return ErrNotResettable
 }
 
-func NewSimilarity(referenceText string, compressor CompressorI) (inst *Similarity, err error) {
-	w := &ea.SizeMeasureWriter{
-		Size: 0,
-	}
-	inst = &Similarity{
-		inputText: referenceText,
-		encoder:   compressor,
-		szWriter:  w,
-	}
-	err = ResetCompressor(compressor, w)
-	if err != nil {
-		err = eh.Errorf("unable to reset compressor: %w", err)
-		return
-	}
-	var l uint64
-	l, err = inst.MeasureCompressedLength(referenceText, "")
-	if err != nil {
-		err = eh.Errorf("unable to measure input text: %w", err)
-		return
-	}
-	log.Info().Int("uncompressedLength", len(referenceText)).Int("compressedLength", int(l)).Float64("ratio", float64(l)/float64(len(referenceText))).Msg("measured input text")
-	inst.inputCompressedLen = l
-
-	if useZstdDictOptimization {
-		_, ok := compressor.(*zstd.Encoder)
-		if ok {
-			var dictEnc *zstd.Encoder
-			dictEnc, err = zstd.NewWriter(nil,
-				zstd.WithEncoderDictRaw(0, unsafeperf.UnsafeStringToBytes(referenceText)))
-			if err != nil {
-				err = eh.Errorf("unable to create zstd dict encoder: %w", err)
-				return
-			}
-			inst.dictEncoder = dictEnc
-			log.Info().Msg("zstd dict optimization enabled")
-		}
-	}
-	return
+// Measurer measures exact compressed byte lengths C(p0 || p1 || ...) using a
+// resettable compressor. It performs no hidden dictionary approximation and
+// emits no logs.
+//
+// A Measurer is reusable across calls on a single goroutine and is not safe
+// for concurrent use. Call [Measurer.Close] when finished to release any
+// resources held by the underlying compressor.
+type Measurer struct {
+	encoder  CompressorI
+	szWriter ea.SizeMeasureWriter
 }
 
-func (inst *Similarity) InputText() string          { return inst.inputText }
-func (inst *Similarity) InputCompressedLen() uint64 { return inst.inputCompressedLen }
-func (inst *Similarity) HasDictOptimization() bool  { return inst.dictEncoder != nil }
-func (inst *Similarity) Encoder() CompressorI       { return inst.encoder }
-
-func (inst *Similarity) MeasureCompressedLength(text1 string, text2 string) (compressedLen uint64, err error) {
-	szWriter := inst.szWriter
-	szWriter.Size = 0
-	enc := inst.encoder
-	err = ResetCompressor(enc, szWriter)
-	if err != nil {
-		err = eh.Errorf("unable to reset compressor: %w", err)
-		return
+// NewMeasurer wraps compressor after verifying that it is non-nil and
+// resettable.
+func NewMeasurer(compressor CompressorI) (inst *Measurer, err error) {
+	if compressor == nil {
+		return nil, ErrNilCompressor
 	}
-	if len(text1) > 0 {
-		_, err = enc.Write(unsafeperf.UnsafeStringToBytes(text1))
-		if err != nil {
-			err = eh.Errorf("unable to write to encoder: %w", err)
-			return
-		}
+	inst = &Measurer{
+		encoder: compressor,
 	}
-	if len(text2) > 0 {
-		_, err = enc.Write(unsafeperf.UnsafeStringToBytes(text2))
-		if err != nil {
-			err = eh.Errorf("unable to write to encoder: %w", err)
-			return
-		}
+	if err = ResetCompressor(compressor, &inst.szWriter); err != nil {
+		return nil, err
 	}
-	err = enc.Close()
-	if err != nil {
-		err = eh.Errorf("unable to close compressor: %w", err)
-		return
-	}
-	compressedLen = szWriter.Size
-	return
+	return inst, nil
 }
 
-// MeasureCompressedLengthWithDict compresses only text using the dedicated
-// dict encoder (reference text preloaded as initial zstd history). Returns the
-// compressed length of text alone. Only valid when HasDictOptimization() is true.
-func (inst *Similarity) MeasureCompressedLengthWithDict(text string) (compressedLen uint64, err error) {
-	szWriter := inst.szWriter
-	szWriter.Size = 0
-	inst.dictEncoder.Reset(szWriter)
+// MeasureLength returns the exact compressed byte length of the concatenation
+// of parts. Passing zero parts or only empty strings measures the compressor's
+// empty-stream framing length.
+func (inst *Measurer) MeasureLength(parts ...string) (compressedLen uint64, err error) {
+	inst.szWriter.Size = 0
+	if err = ResetCompressor(inst.encoder, &inst.szWriter); err != nil {
+		return 0, err
+	}
+	for _, p := range parts {
+		if len(p) == 0 {
+			continue
+		}
+		if _, err = inst.encoder.Write(unsafeperf.UnsafeStringToBytes(p)); err != nil {
+			return 0, eh.Errorf("unable to write to compressor: %w", err)
+		}
+	}
+	if err = inst.encoder.Close(); err != nil {
+		return 0, eh.Errorf("unable to close compressor: %w", err)
+	}
+	return inst.szWriter.Size, nil
+}
+
+// Close releases resources held by the underlying compressor.
+func (inst *Measurer) Close() error {
+	if inst == nil || inst.encoder == nil {
+		return nil
+	}
+	return inst.encoder.Close()
+}
+
+// DictReference preloads a fixed reference text as a raw zstd dictionary so
+// many candidates can be scored against it without re-compressing the
+// reference on every call.
+//
+// Both the plain encoder (measuring C(x) and C(y)) and the dictionary encoder
+// (measuring C_x(y)) are constructed with identical zstd encoder options so
+// their frame headers and compression levels match.
+//
+// The joint approximation C(x) + C_x(y) is asymmetric in general (x as
+// dictionary vs y as dictionary) and differs from exact concatenation C(x||y)
+// when x exceeds zstd's window size or dictionary framing overhead matters;
+// callers wanting exact symmetric concatenation should use [Measurer].
+//
+// A DictReference is not safe for concurrent use. Call [DictReference.Close]
+// when finished.
+type DictReference struct {
+	referenceText          string
+	referenceCompressedLen uint64
+	plainEncoder           *zstd.Encoder
+	dictEncoder            *zstd.Encoder
+	szWriter               ea.SizeMeasureWriter
+}
+
+// NewDictReference constructs a DictReference for referenceText using opts for
+// both the plain and dictionary-preloaded zstd encoders.
+func NewDictReference(referenceText string, opts ...zstd.EOption) (inst *DictReference, err error) {
+	plainEnc, err := zstd.NewWriter(nil, opts...)
+	if err != nil {
+		return nil, eh.Errorf("unable to create plain zstd encoder: %w", err)
+	}
+	dictOpts := make([]zstd.EOption, len(opts)+1)
+	copy(dictOpts, opts)
+	dictOpts[len(opts)] = zstd.WithEncoderDictRaw(0, unsafeperf.UnsafeStringToBytes(referenceText))
+	dictEnc, err := zstd.NewWriter(nil, dictOpts...)
+	if err != nil {
+		_ = plainEnc.Close()
+		return nil, eh.Errorf("unable to create dict zstd encoder: %w", err)
+	}
+	inst = &DictReference{
+		referenceText: referenceText,
+		plainEncoder:  plainEnc,
+		dictEncoder:   dictEnc,
+	}
+	refLen, err := inst.measureWith(inst.plainEncoder, referenceText)
+	if err != nil {
+		_ = inst.Close()
+		return nil, eh.Errorf("unable to measure reference text: %w", err)
+	}
+	inst.referenceCompressedLen = refLen
+	return inst, nil
+}
+
+// ReferenceText returns the fixed reference text preloaded into this reference.
+func (inst *DictReference) ReferenceText() string { return inst.referenceText }
+
+// ReferenceCompressedLen returns C(referenceText) measured by the matching
+// plain zstd encoder.
+func (inst *DictReference) ReferenceCompressedLen() uint64 { return inst.referenceCompressedLen }
+
+// MeasureCandidateLength returns C(text) using the matching plain encoder.
+func (inst *DictReference) MeasureCandidateLength(text string) (compressedLen uint64, err error) {
+	return inst.measureWith(inst.plainEncoder, text)
+}
+
+// MeasureConditionalLength returns C_ref(text), the compressed byte length of
+// text alone with referenceText preloaded as raw zstd history.
+func (inst *DictReference) MeasureConditionalLength(text string) (compressedLen uint64, err error) {
+	return inst.measureWith(inst.dictEncoder, text)
+}
+
+// MeasureJointLength approximates C(referenceText || text) as
+// C(referenceText) + C_ref(text).
+func (inst *DictReference) MeasureJointLength(text string) (compressedLen uint64, err error) {
+	condLen, err := inst.MeasureConditionalLength(text)
+	if err != nil {
+		return 0, err
+	}
+	return inst.referenceCompressedLen + condLen, nil
+}
+
+func (inst *DictReference) measureWith(enc *zstd.Encoder, text string) (compressedLen uint64, err error) {
+	inst.szWriter.Size = 0
+	enc.Reset(&inst.szWriter)
 	if len(text) > 0 {
-		_, err = inst.dictEncoder.Write(unsafeperf.UnsafeStringToBytes(text))
-		if err != nil {
-			err = eh.Errorf("unable to write to dict encoder: %w", err)
-			return
+		if _, err = enc.Write(unsafeperf.UnsafeStringToBytes(text)); err != nil {
+			return 0, eh.Errorf("unable to write to zstd encoder: %w", err)
 		}
 	}
-	err = inst.dictEncoder.Close()
-	if err != nil {
-		err = eh.Errorf("unable to close dict encoder: %w", err)
-		return
+	if err = enc.Close(); err != nil {
+		return 0, eh.Errorf("unable to close zstd encoder: %w", err)
 	}
-	compressedLen = szWriter.Size
-	return
+	return inst.szWriter.Size, nil
 }
 
-// MeasureJointCompressedLength measures C(referenceText || text). Uses the dict
-// optimization when available, approximating C(xy) as C(x) + C_dict(y).
-func (inst *Similarity) MeasureJointCompressedLength(text string) (compressedLen uint64, err error) {
+// Close releases both internal zstd encoders.
+func (inst *DictReference) Close() error {
+	if inst == nil {
+		return nil
+	}
+	var errPlain, errDict error
+	if inst.plainEncoder != nil {
+		errPlain = inst.plainEncoder.Close()
+	}
 	if inst.dictEncoder != nil {
-		var dictLen uint64
-		dictLen, err = inst.MeasureCompressedLengthWithDict(text)
-		if err != nil {
-			return
-		}
-		compressedLen = inst.inputCompressedLen + dictLen
-		return
+		errDict = inst.dictEncoder.Close()
 	}
-	compressedLen, err = inst.MeasureCompressedLength(inst.inputText, text)
-	return
+	return errors.Join(errPlain, errDict)
 }
 
-func (inst *Similarity) MeasureCompressedLengthMany(text1 string, text2Iter iter.Seq[string]) (uncompressedLenText2 uint64, count int64, compressedLen uint64, err error) {
-	szWriter := inst.szWriter
-	szWriter.Size = 0
-	enc := inst.encoder
-	err = ResetCompressor(enc, szWriter)
-	if err != nil {
-		err = eh.Errorf("unable to reset compressor: %w", err)
-		return
-	}
-	if len(text1) > 0 {
-		_, err = enc.Write(unsafeperf.UnsafeStringToBytes(text1))
-		if err != nil {
-			err = eh.Errorf("unable to write to encoder: %w", err)
-			return
-		}
-	}
-	for text2 := range text2Iter {
-		count++
-		var n int
-		n, err = enc.Write(unsafeperf.UnsafeStringToBytes(text2))
-		uncompressedLenText2 += uint64(n)
-		if err != nil {
-			err = eh.Errorf("unable to write to encoder: %w", err)
-			return
-		}
-	}
-	err = enc.Close()
-	if err != nil {
-		err = eh.Errorf("unable to close compressor: %w", err)
-		return
-	}
-	compressedLen = szWriter.Size
-	return
-}
-
+// CalculateNormalizedCompressionDistance returns the Cilibrasi-Vitanyi
+// Normalized Compression Distance:
+//
+//	NCD(x, y) = (C(xy) - min(C(x), C(y))) / max(C(x), C(y))
+//
+// Returns NaN when max(x, y) == 0. Real compressors can violate ideal
+// monotonicity slightly due to framing or block boundaries, so values may dip
+// marginally below 0 or exceed 1; no silent clamping is applied so callers can
+// observe compressor overhead directly.
 func CalculateNormalizedCompressionDistance(xy, x, y uint64) float64 {
-	return (float64(xy) - float64(min(x, y))) / float64(max(x, y))
+	denom := max(x, y)
+	if denom == 0 {
+		return math.NaN()
+	}
+	return (float64(xy) - float64(min(x, y))) / float64(denom)
 }
 
+// CalculateConditionalComplexityOfCompression returns the unnormalized
+// conditional compression length C(xy) - C(x) in bytes. Because this value
+// scales with the length of y, compare values only across equal-length
+// candidates (or use [CalculateCrossEntropyRate] /
+// [CalculateRelativeCompression]).
 func CalculateConditionalComplexityOfCompression(xy, x uint64) float64 {
 	return float64(xy) - float64(x)
+}
+
+// CalculateRelativeCompression returns the length-normalized conditional
+// compression ratio (C(xy) - C(x)) / C(y), or conditionalBytes / C(y).
+// Values near 0 indicate y is almost entirely explained by x; values near 1
+// indicate x shares little redundancy with y. Returns NaN when
+// candidateCompressedLen == 0.
+func CalculateRelativeCompression(conditionalBytes float64, candidateCompressedLen uint64) float64 {
+	if candidateCompressedLen == 0 {
+		return math.NaN()
+	}
+	return conditionalBytes / float64(candidateCompressedLen)
+}
+
+// CalculateCrossEntropyRate returns the conditional compressed bytes per
+// uncompressed byte of the candidate text: conditionalBytes / uncompressedBytes
+// (multiply by 8 for bits per byte). Returns NaN when uncompressedBytes == 0.
+func CalculateCrossEntropyRate(conditionalBytes float64, uncompressedBytes uint64) float64 {
+	if uncompressedBytes == 0 {
+		return math.NaN()
+	}
+	return conditionalBytes / float64(uncompressedBytes)
 }

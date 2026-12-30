@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 )
 
 var updateSamples = flag.Bool("update-samples", false, "collect the sample notebooks again and write them")
@@ -54,6 +55,12 @@ func TestSamplesAreWhatCollectionWrites(t *testing.T) {
 	for _, file := range files {
 		stem := strings.TrimSuffix(filepath.Base(file), ".md")
 		t.Run(stem, func(t *testing.T) {
+			switch filepath.Base(file) {
+			case samples.Decisions:
+				t.Skip("reads boxer.facts; scripts/dev/notebook-decisions.sh collects it")
+			case samples.Wind:
+				t.Skip("reads gfs_wind; scripts/dev/notebook-wind.sh collects it")
+			}
 			src, rErr := os.ReadFile(file)
 			require.NoError(t, rErr)
 			nb, rErr := mdnotebook.Read(src)
@@ -130,6 +137,12 @@ func TestSamplesComputedLiveAreWhatTheyStore(t *testing.T) {
 	for _, file := range files {
 		stem := strings.TrimSuffix(filepath.Base(file), ".md")
 		t.Run(stem, func(t *testing.T) {
+			switch filepath.Base(file) {
+			case samples.Decisions:
+				t.Skip("reads boxer.facts; scripts/dev/notebook-decisions.sh collects it")
+			case samples.Wind:
+				t.Skip("reads gfs_wind; scripts/dev/notebook-wind.sh collects it")
+			}
 			src, rErr := os.ReadFile(file)
 			require.NoError(t, rErr)
 			nb, rErr := mdnotebook.Read(src)

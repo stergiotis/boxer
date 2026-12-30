@@ -86,32 +86,30 @@ func LineDiff(oldIDs []t.NodeID, oldContents [][]byte, newLines [][]byte) (resul
 		}
 	}
 
-	// Build the sequence of kept old IDs (in order) plus a NodeID -> content
-	// map so we don't do an O(m) linear scan per kept line.
-	var keptIDs []t.NodeID
-	idToContent := make(map[t.NodeID][]byte, m)
+	// Build the sequence of kept old indices (in order) so lookups into
+	// oldIDs and oldContents are O(1) without allocating a map.
+	var keptIdx []int
 	for idx := range m {
-		idToContent[oldIDs[idx]] = oldContents[idx]
 		if kept[idx] {
-			keptIDs = append(keptIDs, oldIDs[idx])
+			keptIdx = append(keptIdx, idx)
 		}
 	}
 
 	// Walk through newLines, inserting new nodes where needed. Track:
-	//  - position in keptIDs: the current anchor for up/down context
+	//  - position in keptIdx: the current anchor for up/down context
 	//  - lastInserted: the most recent inserted NodeID, used as upContext for
 	//    the next insertion when several new lines fall between the same two
 	//    anchors. Without this chaining, consecutive inserts share an anchor
 	//    pair and produce a fork (order conflict) instead of a sequence.
 	var newNodeIndex uint64
-	keptPos := 0 // index into keptIDs
+	keptPos := 0 // index into keptIdx
 	newIdx := 0  // index into newLines
 	var lastInserted *t.NodeID
 
 	for newIdx < n {
-		if keptPos < len(keptIDs) {
-			keptNodeID := keptIDs[keptPos]
-			if bytes.Equal(idToContent[keptNodeID], newLines[newIdx]) {
+		if keptPos < len(keptIdx) {
+			oldIdx := keptIdx[keptPos]
+			if bytes.Equal(oldContents[oldIdx], newLines[newIdx]) {
 				keptPos++
 				newIdx++
 				lastInserted = nil
@@ -125,13 +123,13 @@ func LineDiff(oldIDs []t.NodeID, oldContents [][]byte, newLines [][]byte) (resul
 		if lastInserted != nil {
 			upCtx = *lastInserted
 		} else if keptPos > 0 {
-			upCtx = keptIDs[keptPos-1]
+			upCtx = oldIDs[keptIdx[keptPos-1]]
 		} else {
 			upCtx = t.RootNodeID
 		}
 		var downCtx []t.NodeID
-		if keptPos < len(keptIDs) {
-			downCtx = []t.NodeID{keptIDs[keptPos]}
+		if keptPos < len(keptIdx) {
+			downCtx = []t.NodeID{oldIDs[keptIdx[keptPos]]}
 		}
 
 		newID := t.NodeID{Patch: t.PlaceholderHash, Index: newNodeIndex}

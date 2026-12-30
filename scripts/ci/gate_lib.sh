@@ -57,9 +57,9 @@ not_run() {
 # ---- ClickHouse ---------------------------------------------------------------
 #
 # Every ClickHouse client in the tree resolves its server through
-# chclient.ConfigFromEnv: CLICKHOUSE_ENDPOINT, then CLICKHOUSE_URL, then
-# http://localhost:8123/. Both functions below set both variables, so neither an
-# ambient value nor the built-in default decides where a lane's queries go.
+# chclient.ConfigFromEnv: CLICKHOUSE_ENDPOINT, else http://localhost:8123/. Both
+# functions below set the variable, so neither an ambient value nor the built-in
+# default decides where a lane's queries go.
 
 # The ports clickhouse_private tries first; it takes the first free one at or
 # above each. Both are away from ClickHouse's defaults (8123, 9000), so the
@@ -92,7 +92,6 @@ _gate_free_port() {
 _gate_point_clickhouse_at() {
     gate_clickhouse_url="$1"
     export CLICKHOUSE_ENDPOINT="$1"
-    export CLICKHOUSE_URL="$1"
     # A different server for the hosts' log lines, the anchor store or a
     # jackstay target: none of them belongs in a check run.
     unset BOXER_LOG_FACTS_URL BOXER_ANCHOR_STORE_URL BOXER_ANCHOR_STORE_USER \

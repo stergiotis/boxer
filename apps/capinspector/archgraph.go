@@ -305,13 +305,8 @@ const (
 // from frame to frame. A click on a card selects its capability, as the list
 // does. It does not pan or zoom: the graph is small, and a fixed frame keeps
 // captures the same.
-//
-// deferred: the nodes have no accessibility-tree entries — layeredgraph
-// hit-tests the canvas pointer rather than registering a widget per node, and
-// the bindings have no way to name an interactive painted region. Until both
-// exist a screen reader cannot reach a node and a scene clicks one by
-// coordinates (scenes/capinspector.scene.md); the list is the accessible
-// equivalent.
+// The cards carry their names in the accessibility tree but are no Tab stop; the
+// list is the way to them by keyboard.
 func (inst *App) renderGraph(spec CapSpec) {
 	sized, meta, err := ensureArchSized()
 	inst.problems.Check("graph", err, problems.Problem{Code: "graph_layout_failed", Anchor: "graph",

@@ -269,8 +269,7 @@ func (inst *PlayApp) renderSystemGraph() {
 		return
 	}
 	w := float32(min(max(lw, 480), 880))
-	hRatio := float32(lh / lw)
-	h := min(max(w*hRatio, 160), 440)
+	h := min(max(view.FullHeight(inst.vizLayout, w), 160), 440)
 
 	fill := func(id string) (col color.Color, ok bool) {
 		switch meta[id] {
@@ -312,7 +311,7 @@ func (inst *PlayApp) renderSystemGraph() {
 			inst.observedNode = id
 		}
 	}
-	for rt := range c.RichTextLabel("constants and signals feed queries feed panels; panel writes loop back (accent). drag pans, ctrl+scroll zooms; click a query node to observe it") {
+	for rt := range c.RichTextLabel("click a query node to observe it; " + graphMoveHint) {
 		rt.Small().Weak()
 	}
 }
@@ -323,18 +322,6 @@ func (inst *PlayApp) renderSystemGraph() {
 func nextVizSeed() uint64 {
 	vizSeedCounter += 0x9e3779b97f4a7c15
 	return vizSeedCounter
-}
-
-// renderReadoutWithHint draws a pane's readout line with the pane's gesture
-// hint as its hover text. The hint used to be a line of its own between the
-// readout and the picture; in an applet, where a pane shares the window with
-// three others, that line was height taken from the picture on every frame to
-// say something a reader needs once. The readout is where they are already
-// looking when they wonder what the picture does.
-func renderReadoutWithHint(line string, hint string) {
-	for range c.HoverText(hint).KeepIter() {
-		c.Label(line).Send()
-	}
 }
 
 // vizSeedCounter is render-thread-only (NewPlayApp runs there).

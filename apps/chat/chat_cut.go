@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
@@ -21,13 +22,19 @@ import (
 // instead: what the call wrote is not kept, a note tells the model what
 // happened, and the next round asks it again. The cut call has used a
 // round of the turn.
+//
+// A call that ends of itself with neither text nor a tool call is the same
+// case with another finish reason: a model that reasons can write its tool
+// call, or its answer, inside its reasoning and then stop. There is no
+// answer in it either, so it is asked again under the same limit; past the
+// limit the turn stops, where an empty text would have stood as its answer.
 
 // CutRetriesEnv is how many calls in a row a turn asks again after a cut.
 // It is a limit of the profile.
 var CutRetriesEnv = env.NewInt(env.Spec{
 	Name:        "BOXER_CHAT_CUT_RETRIES",
 	Default:     "0",
-	Description: "how many times in a row a chat turn asks the model again after the provider ended a call at the output ceiling (finish_reason length) without a tool call, whether it had only reasoned by then or was writing an answer: each time what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; a cut call uses a round of the turn, the turn's last round is not asked again, and 0 stops the turn at the first such call that holds no text and takes the cut text of one that does as the answer",
+	Description: "how many times in a row a chat turn asks the model again after the provider ended a call at the output ceiling (finish_reason length) without a tool call, whether it had only reasoned by then or was writing an answer: each time what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; a cut call uses a round of the turn, the turn's last round is not asked again, and 0 stops the turn at the first such call that holds no text and takes the cut text of one that does as the answer; a call that ended of itself with neither text nor a tool call counts as one that holds no text",
 	Category:    env.CategoryE("boxer-chat"),
 })
 
@@ -48,6 +55,25 @@ func cutNote(tokens int32, text bool) (s string) {
 		return s + " before it was finished, and none of it is kept. Do not think aloud in your answer: reason briefly, in smaller steps, then call a tool or give your answer."
 	}
 	return s + " before it held an answer or a tool call: it was reasoning only, and that reasoning is lost. Reason briefly this time, in smaller steps, then call a tool or give your answer."
+}
+
+// emptyNote is the note's text after a call that ended of itself and held
+// neither text nor a tool call; reasoned says it held reasoning.
+func emptyNote(reasoned bool) (s string) {
+	s = "Your last answer was empty: it held no text and no tool call"
+	if reasoned {
+		return s + ", only reasoning, and that reasoning is lost. A tool call or an answer written inside your reasoning reaches nobody. Finish your reasoning first, then call the tool or give your answer."
+	}
+	return s + ". Call a tool or give your answer."
+}
+
+// emptyStopped is why a turn stopped whose model gave no answer.
+const emptyStopped = "the model ended its answer without writing one: it held no text and no tool call"
+
+// emptyReply says a reply is one the model ended of itself with nothing to
+// hand over: no text, no tool call.
+func emptyReply(res llm.Response) bool {
+	return !res.Incomplete && len(res.ToolCalls) == 0 && strings.TrimSpace(res.Content) == ""
 }
 
 // cutEnd says a finish reason is the provider's for a call that reached its
@@ -87,15 +113,16 @@ func (inst *coordinator) cutRetries() int {
 	return p.CutRetries
 }
 
-// retryCut says whether the turn goes on after a model call cut at its
-// ceiling, one that held text or not: it does when fewer than the limit
-// were cut in a row before it and the round is not the turn's last, and
-// then the note of the cut is written for the next round to send.
-func (inst *coordinator) retryCut(ctx context.Context, w *agentrun.Writer, turn string, tokens int32, text bool, cuts int, lastRound bool) (again bool, err error) {
+// retryCut says whether the turn goes on after a model call that gave it
+// nothing to keep, one cut at its ceiling or an empty one: it does when
+// fewer than the limit were such calls in a row before it and the round is
+// not the turn's last, and then the note is written for the next round to
+// send.
+func (inst *coordinator) retryCut(ctx context.Context, w *agentrun.Writer, turn string, note string, cuts int, lastRound bool) (again bool, err error) {
 	if lastRound || cuts >= inst.cutRetries() {
 		return
 	}
-	if _, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindNote, Name: cutNoteName, Form: contextFormNotice.String(), Body: cutNote(tokens, text), Turn: turn, Label: harnessLabel()}); err != nil {
+	if _, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindNote, Name: cutNoteName, Form: contextFormNotice.String(), Body: note, Turn: turn, Label: harnessLabel()}); err != nil {
 		return
 	}
 	return true, nil

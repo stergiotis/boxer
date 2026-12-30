@@ -138,6 +138,18 @@ type Opts struct {
 	HideLabels bool
 	// FontSize for node labels; 0 means defaultFontSize.
 	FontSize float32
+	// FormatValue writes a value, unit included, "45.2 TWh". With it set a
+	// node's label carries the node's value where there is room for both,
+	// and the tooltip uses it too; nil keeps labels to names and makes the
+	// tooltip write the number and the layout's unit.
+	FormatValue func(float64) string
+	// NoTooltip suppresses the tooltip of the bar or ribbon under the
+	// pointer, and with it the regions that give them accessible names.
+	NoTooltip bool
+	// ResetView puts the whole diagram back in view this frame, discarding a
+	// pan or zoom — what a host's own button sets. Renderer.Zoomed says
+	// whether there is one to discard.
+	ResetView bool
 	// RibbonAlpha is the alpha applied to ribbon fills, 0 meaning
 	// defaultRibbonAlpha. Ribbons overlap, so they are translucent by
 	// default.
@@ -160,13 +172,17 @@ const (
 	hairlineWeight = 1.0
 	// labelGapPx is the space between a node bar and its label.
 	labelGapPx = 5.0
-	// minLabelBarPx is the shortest bar that still gets a label, and the only
-	// thing standing between one label and the next: the width estimate
-	// decides whether a label leaves the plot area, never whether it collides
-	// with its neighbour. A stage of short bars can still overlap, and
-	// aggregating upstream is the answer — the same answer the thin ribbons
-	// those bars belong to already get from Report.ThinLinks.
-	minLabelBarPx = 7.0
+	// minLabelBarPx is the shortest bar that still gets a label. Short bars
+	// may be labelled because planLabels leaves out a label that would run
+	// into one already placed; below this the bar itself is hard to see.
+	minLabelBarPx = 2.0
+	// labelRowFactor is a label's row height over its font size.
+	labelRowFactor = 1.3
+	// labelPadPx is how far the ground behind a label reaches past its text.
+	labelPadPx = 2.0
+	// labelGroundAlpha lets the ribbons show through that ground while the
+	// text keeps its contrast on them.
+	labelGroundAlpha = 0xb8
 )
 
 // Show opens a plot sized w×h, pins it to the unit box, probes the pointer,
@@ -194,11 +210,32 @@ func (r *Renderer) Show(ids *c.WidgetIdStack, title string, w float32, h float32
 	for p := range implot.Scoped(ids, title, w, h) {
 		Setup(p, opts)
 		hover, click, clicked = r.Probe(p, lay, opts.Samples)
+		r.zoomed = zoomed(p)
 		opts.Hover = hover
 		r.Draw(p, lay, opts)
 	}
 	return hover, click, clicked
 }
+
+// Zoomed reports whether the last Show drew less than the whole diagram.
+func (r *Renderer) Zoomed() bool { return r.zoomed }
+
+func zoomed(p *implot.Plot) bool {
+	const eps = 1e-4
+	for _, axis := range [2]implot.AxisE{implot.AxisX1, implot.AxisY1} {
+		if lo, hi, ok := p.AxisLimits(axis); ok && (lo > eps || hi < 1-eps) {
+			return true
+		}
+	}
+	return false
+}
+
+// noTicks are ticks outside the unit box: the axes carry no quantity, so any
+// drawn mark would be one to wonder about.
+var (
+	noTicks      = []float64{-1}
+	noTickLabels = []string{""}
+)
 
 // Setup applies the axis configuration a flow diagram needs: both axes pinned
 // to the unit box and their grid and labels suppressed. CondOnce, not
@@ -212,13 +249,21 @@ func (r *Renderer) Show(ids *c.WidgetIdStack, title string, w float32, h float32
 func Setup(p *implot.Plot, opts Opts) {
 	hidden := implot.AxisFlagsNoGrid | implot.AxisFlagsNoTickLabels
 	p.SetupAxes("", "", hidden, hidden)
-	p.SetupAxisLimits(implot.AxisX1, 0, 1, implot.CondOnce)
-	p.SetupAxisLimits(implot.AxisY1, 0, 1, implot.CondOnce)
+	p.SetupAxisTicks(implot.AxisX1, noTicks, noTickLabels)
+	p.SetupAxisTicks(implot.AxisY1, noTicks, noTickLabels)
+	cond := implot.CondOnce
+	if opts.ResetView {
+		cond = implot.CondAlways
+	}
+	p.SetupAxisLimits(implot.AxisX1, 0, 1, cond)
+	p.SetupAxisLimits(implot.AxisY1, 0, 1, cond)
 	p.SetupAxisLimitsConstraints(implot.AxisX1, 0, 1)
 	p.SetupAxisLimitsConstraints(implot.AxisY1, 0, 1)
 	if !opts.Layers {
 		p.NoLegend()
 	}
+	// The corner readout would be a position in the unit box.
+	p.NoMouseText()
 }
 
 // Probe resolves the pointer against the layout, in plot space. A node bar
@@ -315,6 +360,9 @@ func (r *Renderer) Draw(p *implot.Plot, lay *sankey.Layout, opts Opts) {
 	if !opts.HideLabels {
 		layer("labels", styletokens.NeutralTextPrimary.AsHex(), st.drawLabels)
 	}
+	if !opts.NoTooltip {
+		p.Custom("", st.declareMarks)
+	}
 }
 
 // representativeColor is the swatch a layer's legend row shows: the first
@@ -363,7 +411,8 @@ func normalizeHit(lay *sankey.Layout, h Hit) Hit {
 // and read by the Custom closures during End, so two diagrams sharing a
 // Renderer in one frame would see the second overwrite the first's geometry.
 type Renderer struct {
-	s state
+	s      state
+	zoomed bool
 }
 
 // state carries the per-draw scratch buffers.
@@ -376,8 +425,14 @@ type state struct {
 	nodeCol  []uint32
 	// paletteRepeats is how many bars had to reuse a hue; see PaletteRepeats.
 	paletteRepeats int
-	ribbon         sankey.Ribbon
-	xs, ys         []float32
+	// slots is the palette slot of each label that reached the palette.
+	slots map[string]int
+	// labels, order and spans are planLabels' result and scratch.
+	labels []nodeLabel
+	order  []int
+	spans  [][2]float32
+	ribbon sankey.Ribbon
+	xs, ys []float32
 	// batched rect scratch, FillColumns only
 	rMinX, rMinY, rMaxX, rMaxY []float32
 	rCols                      []uint32
@@ -398,15 +453,28 @@ func (s *state) prepare(lay *sankey.Layout, opts Opts) {
 		s.alpha = defaultRibbonAlpha
 	}
 	s.nodeCol = fit(s.nodeCol, len(lay.Nodes))
-	slot := 0
+	// One slot per label rather than per bar: a category that appears at
+	// several stages is one thing, and in one colour it can be followed.
+	if s.slots == nil {
+		s.slots = make(map[string]int, len(lay.Nodes))
+	}
+	clear(s.slots)
+	s.paletteRepeats = 0
 	for i := range lay.Nodes {
+		slot, seen := s.slots[lay.Nodes[i].Label]
+		if !seen {
+			slot = len(s.slots)
+		}
 		col, usedPalette := s.resolveNodeColor(i, slot)
 		s.nodeCol[i] = col
-		if usedPalette {
-			slot++
+		if !usedPalette {
+			continue
+		}
+		s.slots[lay.Nodes[i].Label] = slot
+		if slot >= styletokens.QualitativeCycleLen {
+			s.paletteRepeats++
 		}
 	}
-	s.paletteRepeats = max(0, slot-styletokens.QualitativeCycleLen)
 }
 
 // newState is the test and one-shot entry point: a fresh state, prepared.
@@ -416,8 +484,9 @@ func newState(lay *sankey.Layout, opts Opts) *state {
 	return s
 }
 
-// resolveNodeColor applies the colour precedence for node i. slot is how many
-// nodes have already reached the palette, which is what the cycle advances on:
+// resolveNodeColor applies the colour precedence for node i. slot is the one
+// its label has or would get: how many labels have already reached the
+// palette, which is what the cycle advances on —
 // counting every node instead would burn hues on the ones a caller has already
 // coloured and wrap that much sooner.
 //
@@ -436,8 +505,9 @@ func (s *state) resolveNodeColor(i int, slot int) (rgba uint32, usedPalette bool
 	return styletokens.QualitativeCycle(slot).AsHex(), true
 }
 
-// PaletteRepeats reports how many node bars fall back to a hue another bar
-// already carries, because the qualitative palette ran out.
+// PaletteRepeats reports how many node bars fall back to a hue a bar of
+// another label already carries, because the qualitative palette ran out.
+// Bars that share a label share a hue on purpose and are not counted.
 //
 // The palette is seven entries and says so: ADR-0156's own guidance is that a
 // consumer needing more should vary a second channel or encode something
@@ -449,7 +519,7 @@ func (s *state) resolveNodeColor(i int, slot int) (rgba uint32, usedPalette bool
 // tier reads as "related", which is a claim about the data, and it is not
 // checked against the palette's contrast floor. It reports instead, the way
 // the layout reports thin links, and Opts.NodeColor is how a host answers.
-// Zero means every bar is distinguishable, either from the palette or because
+// Zero means every label is distinguishable, either from the palette or because
 // the caller coloured it.
 func PaletteRepeats(lay *sankey.Layout, opts Opts) int {
 	if lay == nil {
@@ -632,40 +702,6 @@ func (s *state) drawNodes(dc implot.DrawCtx) {
 		if i := h.Node(); i >= 0 {
 			c.PaintRectStroke(s.rMinX[i], s.rMinY[i], s.rMaxX[i], s.rMaxY[i], 0, ring, styletokens.StrokeRegular).Send()
 		}
-	}
-}
-
-func (s *state) drawLabels(dc implot.DrawCtx) {
-	ink := color.Hex(styletokens.NeutralTextPrimary.AsHex())
-	last := s.lay.Stages - 1
-	for i := range s.lay.Nodes {
-		n := &s.lay.Nodes[i]
-		top, bot := dc.T.PxY(n.Y1), dc.T.PxY(n.Y0)
-		if bot-top < minLabelBarPx {
-			continue // too short to label without colliding with its neighbours
-		}
-		cy := (top + bot) / 2
-		// Labels sit outside the bar, turning inward at the last stage so
-		// they stay inside the plot area.
-		var px float32
-		var anchorH uint8
-		if n.Stage == last {
-			px, anchorH = dc.T.PxX(n.X0)-labelGapPx, 2
-		} else {
-			px, anchorH = dc.T.PxX(n.X1)+labelGapPx, 0
-		}
-		// A label that would leave the plot area is dropped rather than
-		// clipped mid-glyph. The width is the lane's shared figure (see
-		// implot's text.go): the drawn width where the host's faces are
-		// known, an estimate otherwise.
-		w := implot.EstimateTextWidth(n.Label, s.fontSize)
-		if anchorH == 0 && px+w > dc.AreaX+dc.AreaW {
-			continue
-		}
-		if anchorH == 2 && px-w < dc.AreaX {
-			continue
-		}
-		c.PaintText(px, cy, anchorH, 1, n.Label, s.fontSize, ink).Send()
 	}
 }
 

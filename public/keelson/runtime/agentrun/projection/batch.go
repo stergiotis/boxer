@@ -99,7 +99,7 @@ type canonicalReasonedMessage struct {
 	Reasoning   string `json:"reasoning"`
 }
 
-var digester = canonform.NewBlake3Digester()
+var digester = canonform.NewCShake256Digester()
 
 // Digest is the message's canonical digest.
 func (inst Message) Digest() (d string, err error) {

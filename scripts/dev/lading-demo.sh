@@ -57,7 +57,7 @@
 # LADINGDEMO_KEEP_STAGE=1 (keep the staged copy of the tracked tree).
 #
 # Prerequisites: a reachable ClickHouse (CLICKHOUSE_ENDPOINT, else
-# CLICKHOUSE_URL, else http://localhost:8123/), a Go toolchain, and git.
+# http://localhost:8123/), a Go toolchain, and git.
 # Nothing else — no display, no Rust client, no rclone. The read paths that
 # need a GUI or rclone are printed rather than run. The fs() macros are expanded
 # in-process by the host that issues the query (how-to §5), so a plain SQL client
@@ -79,9 +79,14 @@ DRY="${LADINGDEMO_DRY:-0}"
 KEEP_STAGE="${LADINGDEMO_KEEP_STAGE:-0}"
 
 # The endpoint is resolved the way chclient.ConfigFromEnv resolves it —
-# CLICKHOUSE_ENDPOINT, then CLICKHOUSE_URL, then the default — so this script's
-# own queries and the store's writes cannot end up talking to two servers.
-CH_URL="${CLICKHOUSE_ENDPOINT:-${CLICKHOUSE_URL:-http://localhost:8123/}}"
+# CLICKHOUSE_ENDPOINT, then the default — so this script's own queries and the
+# store's writes cannot end up talking to two servers.
+# The server's old variable alone would send this to the default server.
+if [ -n "${CLICKHOUSE_URL:-}" ] && [ -z "${CLICKHOUSE_ENDPOINT:-}" ]; then
+    echo "lading-demo: CLICKHOUSE_URL is no longer read; set CLICKHOUSE_ENDPOINT" >&2
+    exit 1
+fi
+CH_URL="${CLICKHOUSE_ENDPOINT:-http://localhost:8123/}"
 CH_HEADERS=()
 [[ -n "${CLICKHOUSE_USER:-}" ]] && CH_HEADERS+=(-H "X-ClickHouse-User: $CLICKHOUSE_USER")
 [[ -n "${CLICKHOUSE_PASSWORD:-}" ]] && CH_HEADERS+=(-H "X-ClickHouse-Key: $CLICKHOUSE_PASSWORD")

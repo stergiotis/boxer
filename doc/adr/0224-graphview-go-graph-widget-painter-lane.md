@@ -781,6 +781,28 @@ the paint and none in the declaration:
 *Caveat.* On a frame past its vertex budget the edges are unfeathered as
 before, at a floor of one pixel.
 
+### 2026-12-26 — emphasis, keys, and marks that keep a size
+
+The counterpart of ADR-0069's update of this date.
+
+- **Emphasis.** With nodes selected, what is neither selected nor next to a
+  selected node recedes, and the neighbours, unless there are many, are labelled
+  first, whatever `LabelsAlways` says. `Options.NoSelectionFocus` turns both off
+  for a view read by its colours, such as play's Projection. Hovering a node
+  only brings its edges out.
+  An edge with a declared colour keeps it. This revises, for the selection only,
+  the position of 2026-09-12 that the consumer derives its neighbours: here they
+  are the nodes one drawn edge away, in either direction. A consumer with another
+  notion turns it off and fades with `Opacity`.
+- **Marks.** A graph of a few dozen nodes fitted into a pane came out as specks
+  beside their labels, so the scale of the discs is held up where there is room, and
+  let go when one zooms out past the fit
+  (`View.markZoom`). The scale is held rather than the size, so discs that carry
+  a value stay in proportion. The least radius of the 2026-09-15 update still
+  applies below it, and a hosted view keeps its camera's scale.
+- **View, keyboard and names.** As in ADR-0069. The keys need `NodeClicking` or
+  `NodeSelection`; a hosted view has none, the focus being its host's.
+
 ## References
 
 - [ADR-0069](./0069-imzero2-layeredgraph-widget.md) — the first graph widget

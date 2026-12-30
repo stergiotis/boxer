@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 )
 
 // PageRankOptions tunes [PageRank].
@@ -38,7 +39,7 @@ type PageRankResult struct {
 	Delta float64
 	// Converged reports that Delta fell below the tolerance.
 	Converged bool
-	Truncation
+	limit.Truncation
 }
 
 // PageRank runs the pull form (the GAP reference): each vertex sums the rank
@@ -53,12 +54,15 @@ func PageRank(ctx context.Context, e *engine.Engine, g *csr.Graph, opts PageRank
 		return
 	}
 	damping := opts.Damping
-	if damping == 0 {
+	if !(damping > 0 && damping <= 1) {
 		damping = 0.85
 	}
 	budget := opts.Iterations
-	if budget == 0 {
+	if budget <= 0 {
 		budget = 20
+	}
+	if math.IsNaN(opts.Tolerance) || opts.Tolerance < 0 {
+		opts.Tolerance = 0
 	}
 	// tp is the teleport distribution, nil when it is uniform: the uniform
 	// path then keeps the exact expression it had, so a classic rank is
@@ -85,7 +89,7 @@ func PageRank(ctx context.Context, e *engine.Engine, g *csr.Graph, opts PageRank
 	inTgt := g.InTargets()
 	for r.Iterations < budget {
 		if engine.ContextDone(ctx) {
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			break
 		}
 		dangling := e.ReduceFloat64(n, func(lo, hi int) float64 {
@@ -128,7 +132,7 @@ func PageRank(ctx context.Context, e *engine.Engine, g *csr.Graph, opts PageRank
 		}
 	}
 	if opts.Tolerance > 0 && !r.Converged && !r.Truncated {
-		r.Truncation = truncatedBy(LimitIterations)
+		r.Truncation = truncatedBy(limit.LimitIterations)
 	}
 	r.Rank = rank
 	return

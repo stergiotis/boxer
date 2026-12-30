@@ -83,17 +83,19 @@ func Start(ctx context.Context, reg *app.Registry, bus *inprocbus.Inst, minter M
 		return
 	}
 	busClient, storage, err := docstore.Storage(bus, AppId,
-		app.SubjectFilter{Pattern: SubjectSave, Direction: app.CapDirectionBoth,
-			Reason: "applet store serves save requests (ADR-0132 O4)"},
-		app.SubjectFilter{Pattern: inprocbus.InboxPrefix + ">", Direction: app.CapDirectionPub,
-			Reason: "publish save replies to caller inboxes"})
+		app.SubjectFilter{Pattern: SubjectSave, Direction: app.CapDirectionSub,
+			Reason: "applet store serves save requests (ADR-0132 O4)"})
 	if err != nil {
+		if busClient != nil {
+			_ = busClient.Close()
+		}
 		err = eh.Errorf("appletstore: Start: %w", err)
 		return
 	}
 	store, err := docstore.New(docstore.Config{Kind: app.KindApplet, Noun: "applet", KeyPrefix: keyPrefix, IndexKey: indexKey, Catalog: catalog},
 		reg, storage, minter, logger)
 	if err != nil {
+		_ = busClient.Close()
 		err = eh.Errorf("appletstore: Start: %w", err)
 		return
 	}
@@ -101,6 +103,7 @@ func Start(ctx context.Context, reg *app.Registry, bus *inprocbus.Inst, minter M
 	store.Load(ctx)
 	unsub, subErr := busClient.Subscribe(SubjectSave, svc.handleSave)
 	if subErr != nil {
+		_ = busClient.Close()
 		err = eh.Errorf("appletstore: Start: subscribe: %w", subErr)
 		svc = nil
 		return
@@ -109,11 +112,17 @@ func Start(ctx context.Context, reg *app.Registry, bus *inprocbus.Inst, minter M
 	return
 }
 
-// Stop unsubscribes the save endpoint. Idempotent, nil-safe.
+// Stop unsubscribes the save endpoint and closes the bus client. Idempotent, nil-safe.
 func (inst *Service) Stop() {
-	if inst != nil && inst.unsub != nil {
+	if inst == nil {
+		return
+	}
+	if inst.unsub != nil {
 		inst.unsub()
 		inst.unsub = nil
+	}
+	if inst.busClient != nil {
+		_ = inst.busClient.Close()
 	}
 }
 
@@ -145,7 +154,7 @@ func (inst *Service) handleSave(msg *app.Msg) {
 			inst.log.Warn().Err(eerr).Msg("appletstore: encode save reply")
 			return
 		}
-		if perr := inst.busClient.Publish(msg.Reply, b); perr != nil {
+		if perr := inst.busClient.Reply(msg, b); perr != nil {
 			inst.log.Warn().Err(perr).Msg("appletstore: publish save reply")
 		}
 	}

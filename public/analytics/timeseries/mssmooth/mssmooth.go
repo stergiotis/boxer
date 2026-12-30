@@ -18,6 +18,11 @@ const alpha = 4.0
 const MinDegree = 2
 const MaxDegree = 10
 
+// MaxHalfWidth bounds the kernel half-width accepted by [NewKernel],
+// [HalfWidthForBandwidth], and [HalfWidthForPeak] so 2*m+1 cannot overflow or
+// allocate an unreasonable kernel.
+const MaxHalfWidth int32 = 1 << 20
+
 // FidelityE names the peak-height fidelity levels for which the paper fits
 // half-width parameters (Table 2): the smoothed height of a Gaussian peak as a
 // percentage of its original height. Only these four levels are available —
@@ -125,6 +130,11 @@ func NewKernel(degree int32, halfWidth int32) (inst *Kernel, err error) {
 	if halfWidth < MinHalfWidth(degree) {
 		err = eb.Build().Int32("degree", degree).Int32("halfWidth", halfWidth).
 			Int32("min", MinHalfWidth(degree)).Errorf("half-width too small for the degree")
+		return
+	}
+	if halfWidth > MaxHalfWidth {
+		err = eb.Build().Int32("halfWidth", halfWidth).Int32("max", MaxHalfWidth).
+			Errorf("half-width exceeds maximum")
 		return
 	}
 
@@ -351,24 +361,25 @@ func (inst *Kernel) fitBoundary(values []float64, start int, stride int) (icept 
 		return
 	}
 
+	y0 := values[start]
 	var s0, s1, s2, t0, t1 float64
 	for t := range fitLen {
 		c := math.Cos(math.Pi * float64(t) / (2.0 * span))
 		w := c * c
-		y := values[start+stride*t]
+		dy := values[start+stride*t] - y0
 		tf := float64(t)
 		s0 += w
 		s1 += w * tf
 		s2 += w * tf * tf
-		t0 += w * y
-		t1 += w * tf * y
+		t0 += w * dy
+		t1 += w * tf * dy
 	}
 	det := s0*s2 - s1*s1
 	if det <= 0.0 {
-		icept = values[start]
+		icept = y0
 		return
 	}
-	icept = (s2*t0 - s1*t1) / det
+	icept = y0 + (s2*t0-s1*t1)/det
 	slope = (s0*t1 - s1*t0) / det
 	return
 }
@@ -412,7 +423,7 @@ func HalfWidthForBandwidth(degree int32, bandwidth float64) (halfWidth int32, er
 		return
 	}
 	m := math.Round((0.745+0.249*float64(degree))/bandwidth - 1.0)
-	if m > math.MaxInt32 {
+	if math.IsInf(m, 0) || math.IsNaN(m) || m > math.MaxInt32 {
 		err = eb.Build().Int32("degree", degree).Float64("bandwidth", bandwidth).Float64("halfWidth", m).
 			Errorf("bandwidth too low: the half-width it asks for does not fit")
 		return
@@ -484,7 +495,7 @@ func HalfWidthForPeak(degree int32, fwhm float64, fidelity FidelityE) (halfWidth
 	}
 	nn := float64(degree)
 	m := math.Round(fwhm*(fc.a+fc.b*nn+fc.c*math.Log(nn)) - 1.0)
-	if m > math.MaxInt32 {
+	if math.IsInf(m, 0) || math.IsNaN(m) || m > math.MaxInt32 {
 		err = eb.Build().Int32("degree", degree).Float64("fwhm", fwhm).Str("fidelity", fidelity.String()).
 			Float64("halfWidth", m).Errorf("peak too wide: the half-width it asks for does not fit")
 		return

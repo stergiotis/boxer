@@ -165,7 +165,7 @@ impl Stub {
         let mut off = 0usize;
         while buf.len() - off >= 4 {
             let len =
-                u32::from_ne_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as usize;
+                u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as usize;
             if buf.len() - off < 4 + len {
                 break;
             }
@@ -176,7 +176,7 @@ impl Stub {
             if len < 4 {
                 continue;
             }
-            let op = u32::from_ne_bytes([msg[0], msg[1], msg[2], msg[3]]);
+            let op = u32::from_le_bytes([msg[0], msg[1], msg[2], msg[3]]);
             if let Some(f) = self.table.get(&op) {
                 self.stats.fetches += 1;
                 let (kinds, special) = (f.kinds.clone(), f.special);
@@ -189,14 +189,14 @@ impl Stub {
     fn answer(&mut self, kinds: &[Kind], special: Special) {
         match special {
             Special::AvailableSize => {
-                self.reply.extend_from_slice(&self.stage.0.to_ne_bytes());
-                self.reply.extend_from_slice(&self.stage.1.to_ne_bytes());
+                self.reply.extend_from_slice(&self.stage.0.to_le_bytes());
+                self.reply.extend_from_slice(&self.stage.1.to_le_bytes());
             }
             Special::FrameMetrics => {
                 self.pass += 1;
                 self.stats.frames += 1;
-                self.reply.extend_from_slice(&0u64.to_ne_bytes());
-                self.reply.extend_from_slice(&self.pass.to_ne_bytes());
+                self.reply.extend_from_slice(&0u64.to_le_bytes());
+                self.reply.extend_from_slice(&self.pass.to_le_bytes());
             }
             Special::None => {
                 for k in kinds {
@@ -354,7 +354,7 @@ impl Counter {
         let mut off = 0usize;
         while buf.len() - off >= 4 {
             let len =
-                u32::from_ne_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as usize;
+                u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as usize;
             if buf.len() - off < 4 + len {
                 break;
             }
@@ -365,7 +365,7 @@ impl Counter {
             self.cur.1 += total;
             self.cur.2 = self.cur.2.max(total);
             if len >= 4 {
-                let op = u32::from_ne_bytes([msg[0], msg[1], msg[2], msg[3]]);
+                let op = u32::from_le_bytes([msg[0], msg[1], msg[2], msg[3]]);
                 if let Some(e) = self.by_op.get_mut(op as usize) {
                     e.0 += 1;
                     e.1 += total;

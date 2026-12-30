@@ -150,6 +150,22 @@ func TestCheckElided(t *testing.T) {
 	assert.Equal(t, uint64(2), fs[0].Node.ID)
 	assert.Contains(t, fs[0].Detail, `"SELECT * FR…"`)
 
+	// A painted mark is named in full whatever it has room to draw.
+	nodes[1].Role = "unknown"
+	assert.Empty(t, CheckElided(nodes, runs))
+	nodes[1].Role = "label"
+
+	// Cut by the app at a word's end, with the space left before its ellipsis.
+	own := []Node{{ID: 5, Role: "label", Value: "SELECT * FR …", X: 15, Y: 147, W: 90, H: 18}}
+	assert.Empty(t, CheckElided(own, runs))
+
+	// A badge is read as its word, without the glyph it is drawn with.
+	badge := []Node{{ID: 6, Role: "label", Value: "Building the index", X: 15, Y: 147, W: 90, H: 18}}
+	cut := []TextRun{{X: 20, Baseline: 160, FontSize: 12, Text: "\ue2b2\u00a0Building th…"}}
+	assert.Len(t, CheckElided(badge, cut), 1)
+	badge[0].Value = "Building th…"
+	assert.Empty(t, CheckElided(badge, cut))
+
 	// The run must be over the node.
 	nodes[1].Y = 400
 	assert.Empty(t, CheckElided(nodes, runs))
@@ -240,6 +256,26 @@ func TestCutIsTextPastTheRightEdge(t *testing.T) {
 	image.Role = "image"
 	assert.Empty(t, at(image), "an image is not text")
 	assert.Empty(t, at(Node{ID: 2, Role: "label", Value: "never laid out"}), "no bounds")
+
+	// A pane in the window ends before it does, and is what cuts the text. The
+	// host gives a pane no name.
+	inPane := func(pane Node, x, w float32) []Finding {
+		pane.ID, pane.Role, pane.Depth = 3, "pane", 1
+		l := label(x, w)
+		l.Depth = 2
+		return byInvariant(Check([]Node{win, pane, l}, Options{ViewportW: 1000}), InvariantCut)
+	}
+	left := Node{X: 100, Y: 0, W: 150, H: 300}
+	assert.Empty(t, inPane(left, 110, 130), "inside the pane")
+	fs = inPane(left, 110, 300)
+	require.Len(t, fs, 1, "inside the window, past the pane")
+	assert.Equal(t, "x 110…410 past pane at x 100…250 by 160", fs[0].Detail)
+	assert.Equal(t, "chat", fs[0].Window)
+	assert.Empty(t, inPane(Node{}, 110, 380), "a pane without a rectangle leaves it to the window")
+	// The window is 400 wide: a panel that grew with its text holds it.
+	fs = inPane(Node{X: 100, Y: 0, W: 600, H: 300}, 110, 580)
+	require.Len(t, fs, 1, "inside the pane, past the window")
+	assert.Contains(t, fs[0].Detail, `past window "chat"`)
 
 	// A control past the edge is outside's, not cut's.
 	button := Node{ID: 2, Role: "button", Name: "Export", X: 450, Y: 40, W: 80, H: 20, Depth: 1}

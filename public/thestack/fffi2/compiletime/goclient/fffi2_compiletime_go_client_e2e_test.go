@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/ctabb"
-	"github.com/stergiotis/boxer/public/thestack/fffi2/compiletime"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir/idl"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
@@ -106,7 +105,7 @@ type testInterpreter struct {
 }
 
 func (inst *testInterpreter) interpret(u runtime.UnmarshallReaderI) {
-	f := u.ReadUInt32()
+	f := u.ReadUint32()
 	inst.dispatch(u, f, 0)
 }
 
@@ -114,23 +113,23 @@ func (inst *testInterpreter) dispatch(u runtime.UnmarshallReaderI, f uint32, d i
 	switch f {
 	case testFuncProcIdSetColor:
 		// arguments (matches goclient output for procedure with identity + plain args)
-		id := u.ReadUInt64()
-		r := u.ReadUInt8()
-		g := u.ReadUInt8()
-		b := u.ReadUInt8()
-		a := u.ReadUInt8()
+		id := u.ReadUint64()
+		r := u.ReadUint8()
+		g := u.ReadUint8()
+		b := u.ReadUint8()
+		a := u.ReadUint8()
 		inst.procedures = append(inst.procedures, recordedProcedure{
 			funcProcId: f, id: id, r: r, g: g, b: b, a: a,
 		})
 
 	case testFuncProcIdMyWidget:
 		// arguments (matches goclient output for factory with identity + plain args)
-		id := u.ReadUInt64()
+		id := u.ReadUint64()
 		label := u.ReadString()
 		// methods loop (matches goclient output: read method ID, switch, break on Build)
 		fc := recordedFactory{funcProcId: f, id: id, label: label}
 		for {
-			m := u.ReadUInt32()
+			m := u.ReadUint32()
 			switch m {
 			case testMyWidgetMethodIdBuild:
 				goto doneMyWidget
@@ -161,15 +160,11 @@ func TestE2E_GeneratedCodeStructure(t *testing.T) {
 	nodes := buildTestNodes()
 
 	var enumBuf, dispatchBuf bytes.Buffer
-	tracker := compiletime.NewStateAndErrTracker[GeneratorStateE](GenerateStateInitial, "")
 	wh := WriterHolder{
-		MethodWriter:   &bytes.Buffer{},
-		FactoryWriter:  &bytes.Buffer{},
 		DispatchWriter: &dispatchBuf,
 		EnumWriter:     &enumBuf,
-		TypeWriter:     &bytes.Buffer{},
 	}
-	err := GenerateCode(wh, nodes, tracker)
+	err := GenerateCode(wh, nodes, Config{})
 	if err != nil {
 		t.Fatalf("GenerateCode: %v", err)
 	}
@@ -205,8 +200,8 @@ func TestE2E_GeneratedCodeStructure(t *testing.T) {
 	t.Run("dispatch_procedure", func(t *testing.T) {
 		for _, want := range []string{
 			"case FuncProcIdSetColor:",
-			"u.ReadUInt64()", // identity
-			"u.ReadUInt8()",  // r,g,b,a
+			"u.ReadUint64()", // identity
+			"u.ReadUint8()",  // r,g,b,a
 		} {
 			if !strings.Contains(dispatchCode, want) {
 				t.Errorf("dispatch missing %q:\n%s", want, dispatchCode)
@@ -217,9 +212,9 @@ func TestE2E_GeneratedCodeStructure(t *testing.T) {
 	t.Run("dispatch_factory", func(t *testing.T) {
 		for _, want := range []string{
 			"case FuncProcIdMyWidget:",
-			"u.ReadUInt64()",                    // identity
+			"u.ReadUint64()",                    // identity
 			"u.ReadString()",                    // label
-			"MyWidgetMethodIdE(u.ReadUInt32())", // method dispatch
+			"MyWidgetMethodIdE(u.ReadUint32())", // method dispatch
 			"MyWidgetMethodIdBuild",             // build case
 			"u.ReadFloat32()",                   // width/height args
 		} {
@@ -531,7 +526,7 @@ func TestE2E_FramedMessages(t *testing.T) {
 
 	for i := range 2 {
 		// Read frame length (what InlineIoChannel does before yielding to interpreter)
-		frameLen := u.ReadUInt32()
+		frameLen := u.ReadUint32()
 		if frameLen == 0 {
 			t.Fatalf("message %d: unexpected zero-length frame", i)
 		}
@@ -566,15 +561,11 @@ func TestE2E_GoserverGoclientCodeConsistency(t *testing.T) {
 
 	// Generate goclient (interpreter) code
 	var gcEnumBuf, gcDispatchBuf bytes.Buffer
-	gcTracker := compiletime.NewStateAndErrTracker[GeneratorStateE](GenerateStateInitial, "")
 	gcWh := WriterHolder{
-		MethodWriter:   &bytes.Buffer{},
-		FactoryWriter:  &bytes.Buffer{},
 		DispatchWriter: &gcDispatchBuf,
 		EnumWriter:     &gcEnumBuf,
-		TypeWriter:     &bytes.Buffer{},
 	}
-	err := GenerateCode(gcWh, nodes, gcTracker)
+	err := GenerateCode(gcWh, nodes, Config{})
 	if err != nil {
 		t.Fatalf("goclient GenerateCode: %v", err)
 	}
@@ -599,8 +590,8 @@ func TestE2E_GoserverGoclientCodeConsistency(t *testing.T) {
 	t.Run("procedure_read_order_matches_write_order", func(t *testing.T) {
 		// goserver writes: FuncProcId, identity, r, g, b, a
 		// goclient should read in same order: identity, r, g, b, a (FuncProcId already consumed)
-		idFound := strings.Contains(gcDispatch, "u.ReadUInt64()")
-		u8Found := strings.Contains(gcDispatch, "u.ReadUInt8()")
+		idFound := strings.Contains(gcDispatch, "u.ReadUint64()")
+		u8Found := strings.Contains(gcDispatch, "u.ReadUint8()")
 		if !idFound || !u8Found {
 			t.Fatalf("missing reads in dispatch")
 		}
@@ -611,8 +602,8 @@ func TestE2E_GoserverGoclientCodeConsistency(t *testing.T) {
 			t.Fatal("missing SetColor case")
 		}
 		subDispatch := gcDispatch[caseIdx:]
-		subIdIdx := strings.Index(subDispatch, "u.ReadUInt64()")
-		subU8Idx := strings.Index(subDispatch, "u.ReadUInt8()")
+		subIdIdx := strings.Index(subDispatch, "u.ReadUint64()")
+		subU8Idx := strings.Index(subDispatch, "u.ReadUint8()")
 		if subIdIdx > subU8Idx {
 			t.Errorf("identity read (%d) should come before uint8 reads (%d)", subIdIdx, subU8Idx)
 		}
@@ -774,15 +765,13 @@ func TestE2E_EnumOffsetValues(t *testing.T) {
 	nodes := buildTestNodes()
 
 	var enumBuf bytes.Buffer
-	tracker := compiletime.NewStateAndErrTracker[GeneratorStateE](GenerateStateInitial, "")
 	wh := WriterHolder{
-		MethodWriter:   &bytes.Buffer{},
-		FactoryWriter:  &bytes.Buffer{},
 		DispatchWriter: &bytes.Buffer{},
 		EnumWriter:     &enumBuf,
-		TypeWriter:     &bytes.Buffer{},
 	}
-	_ = GenerateCode(wh, nodes, tracker)
+	if err := GenerateCode(wh, nodes, Config{}); err != nil {
+		t.Fatalf("GenerateCode: %v", err)
+	}
 
 	enumCode := enumBuf.String()
 
@@ -818,15 +807,13 @@ func TestE2E_NamingConventions(t *testing.T) {
 		Build()
 
 	var enumBuf, dispatchBuf bytes.Buffer
-	tracker := compiletime.NewStateAndErrTracker[GeneratorStateE](GenerateStateInitial, "")
 	wh := WriterHolder{
-		MethodWriter:   &bytes.Buffer{},
-		FactoryWriter:  &bytes.Buffer{},
 		DispatchWriter: &dispatchBuf,
 		EnumWriter:     &enumBuf,
-		TypeWriter:     &bytes.Buffer{},
 	}
-	_ = GenerateCode(wh, []ir.NodeI{proc}, tracker)
+	if err := GenerateCode(wh, []ir.NodeI{proc}, Config{}); err != nil {
+		t.Fatalf("GenerateCode: %v", err)
+	}
 
 	dispatchCode := dispatchBuf.String()
 

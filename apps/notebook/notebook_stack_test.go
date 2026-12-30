@@ -19,7 +19,7 @@ func editingOf(t testing.TB, name string) (ed *cellStack) {
 	t.Cleanup(egui2test.Install())
 	nb, records, err := cellEditingText(name)
 	require.NoError(t, err)
-	ed = newCellStack(c.NewWidgetIdStack())
+	ed = newCellStack(c.NewWidgetIdStack(), nil)
 	t.Cleanup(ed.close)
 	ed.showWith(nb, records, samples.FS())
 	return ed

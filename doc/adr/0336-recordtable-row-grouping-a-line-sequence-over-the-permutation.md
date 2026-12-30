@@ -644,6 +644,39 @@ row count, and its `get_table` page copy went stale after a fold. §SD1,
 flip; `LayoutGen` joined `GroupState` for readers that copy a layout.
 From here the text changes only by dated entries.
 
+### 2026-12-24 — numbers at the right edge, keys that step over groups, a second fit
+
+Three changes to the grid touch what this record describes. The aggregate on
+a group line stands where the column's leaves do, and the leaves of a numeric
+column now stand at the right edge with their header, so a mean can be read
+against the values under it. The arrow keys move the selection between leaf
+lines and step over group lines; a group is still folded by a click only.
+And a fit made while mostly group lines were in view measured hardly any
+leaf, so a path column could open as narrow as its header: the grid now fits
+once more when leaves come into view.
+
+The column lines still run through a band's label. `egui_table` paints them
+over the row block, so leaving them out on a group line is a change to the
+vendored table, which was not made here.
+
+### 2026-12-24 — no column lines on a group line
+
+The change to the vendored table is made. `egui_table`'s delegate now says
+per row whether the column lines run through it, and the etable binding has
+`bareRow` for it; the grid names its group lines. A line is still whole while
+it is pointed at or dragged, so a column can be resized from a group line as
+before. The delta is recorded in the vendored copy's `VENDORING.md`.
+
+### 2026-12-26 — per-group stripe parity, clipped-band hover, and keyboard recovery
+
+Leaf striping resets after every group band so the first leaf under a shaded
+band is never shaded too, and zebra striping runs in Standard density only
+while default row height scales with `ActiveDensity()`. A group band whose
+label and leaf count exceed `bandLabelSpan` (and a group aggregate cell cut
+by its column) shows its full key path and count (or value) on hover. When no
+row on the page is selected, the navigation keys enter at the first or last
+visible leaf; when the selected row is folded inside a closed group, they
+step from that group's drawn band rather than stalling.
 
 ## References
 

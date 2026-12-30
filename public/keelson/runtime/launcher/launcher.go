@@ -14,6 +14,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 )
 
@@ -171,6 +172,10 @@ type Inst struct {
 	frameCtx     app.FrameContextI
 	queryH       widgethandle.WidgetHandle
 	appliedKinds kindFilterT
+
+	// settings writes the facet filters to the app store; nil until the host
+	// binds one (BindSettings), and then nothing is remembered.
+	settings *filtersWriter
 }
 
 // New constructs a launcher over registry. host may be nil — the component
@@ -276,9 +281,12 @@ func (inst *Inst) renderListPane(ids *c.WidgetIdStack) {
 	}
 	fieldId := inst.renderSearchBox(ids)
 	inst.renderFilters(ids, "pane")
+	visible := inst.visibleManifests()
+	if inst.renderFilteredNotice(ids, len(visible)) {
+		visible = inst.visibleManifests()
+	}
 	c.Separator().Horizontal().Send()
 
-	visible := inst.visibleManifests()
 	rows := inst.buildRows(visible)
 	queryBefore := inst.query()
 	cursorBefore := inst.cursor
@@ -345,7 +353,7 @@ func (inst *Inst) renderSearchBox(ids *c.WidgetIdStack) (fieldId uint64) {
 			inst.queryH = widgethandle.Make(fieldId)
 			edit.SendRespVal(&inst.searchText)
 			if inst.searchText != "" {
-				if c.Button(ids.PrepareStr("launcher-search-clear"), c.Atoms().Text(icons.PhX).Keep()).
+				if c.Button(ids.PrepareStr("launcher-search-clear"), c.Atoms().Text(icons.PhX).Keep()).AccessibleName("Clear the search").HoverText("Clear the search").
 					SendResp().HasPrimaryClicked() {
 					f := inst.filterState()
 					f.query = ""
@@ -470,6 +478,40 @@ func (inst *Inst) renderFilters(ids *c.WidgetIdStack, scope string) {
 	}
 }
 
+// renderFilteredNotice says the list is filtered, how much of it is out of
+// sight, and offers the way back. The filters outlast the host (settings.go),
+// so a person may meet a list narrowed days ago, with the fold that did it
+// closed. The fold's title names what narrows; this line says that something
+// does, and is drawn while a facet is set even if it hides nothing.
+//
+// The query is not a facet here: it stands in the search box, and
+// renderSearchNotes counts what it matched.
+//
+// cleared reports that the person took the filters off in this frame.
+func (inst *Inst) renderFilteredNotice(ids *c.WidgetIdStack, nShown int) (cleared bool) {
+	if !inst.Filtered() {
+		return
+	}
+	for range c.HorizontalWrapped().KeepIter() {
+		badge.New(ids.PrepareStr("filtered-badge"), "Filtered").Icon(icons.PhFunnel).Tone(badge.TonePrimary).Send()
+		c.Label(filteredNotice(nShown, len(inst.registry.LaunchableManifests()))).Send()
+		if c.Button(ids.PrepareStr("filtered-show-all"), c.Atoms().Text("Show all apps").Keep()).Extend().
+			HoverText("Take the kind, maturity and topic filters off. The search stays.").
+			SendResp().HasPrimaryClicked() {
+			inst.setFilterGesture(filterT{query: inst.query()})
+			cleared = true
+		}
+	}
+	return
+}
+
+// filteredNotice is the notice's count. It counts apps, where the list may
+// hold a row per topic an app is filed under.
+func filteredNotice(nShown int, nTotal int) (s string) {
+	s = strconv.Itoa(nTotal-nShown) + " of " + strconv.Itoa(nTotal) + " hidden"
+	return
+}
+
 // filtersTitle is the fold's title: "Filters", followed by what the filters
 // inside it narrow.
 func (inst *Inst) filtersTitle() (s string) {
@@ -492,7 +534,7 @@ func (inst *Inst) filtersTitle() (s string) {
 		var names []string
 		for i, t := range app.Topics() {
 			if inst.topicFilter.selectedAt(i) {
-				names = append(names, topicLabel(t))
+				names = append(names, app.TopicLabel(t))
 			}
 		}
 		s += " · topics " + strings.Join(names, ", ")
@@ -604,7 +646,7 @@ func (inst *Inst) renderTopicChips(ids *c.WidgetIdStack) {
 				continue
 			}
 			if c.SelectableLabel(ids.PrepareStr("topic-chip-"+t.String()),
-				inst.topicFilter.selectedAt(i), topicLabel(t)).
+				inst.topicFilter.selectedAt(i), app.TopicLabel(t)).
 				SendResp().HasPrimaryClicked() {
 				// The click computes the next state, so the command sets and
 				// never toggles (ADR-0345 §SD2).
@@ -805,41 +847,6 @@ func maturityLabel(g app.MaturityE) (s string) {
 		s = "Core"
 	default:
 		s = g.String()
-	}
-	return
-}
-
-// topicLabel is a topic's reader-facing label (§SD10). A rendering function
-// over the closed vocabulary, not a change to it: the token stays the wire
-// value, the introspection column and the `--launch` predicate keep seeing
-// `observability`, and only the chip and the section heading read as English.
-//
-// An unregistered topic cannot reach here through a validated manifest, so the
-// default returns the token rather than inventing a label for it.
-func topicLabel(t app.TopicT) (s string) {
-	switch t {
-	case app.TopicRuntime:
-		s = "Runtime"
-	case app.TopicCode:
-		s = "Code"
-	case app.TopicTopology:
-		s = "Topology"
-	case app.TopicObservability:
-		s = "Observability"
-	case app.TopicData:
-		s = "Data"
-	case app.TopicSql:
-		s = "SQL"
-	case app.TopicUi:
-		s = "Widgets & UI"
-	case app.TopicGeo:
-		s = "Maps & terrain"
-	case app.TopicSensing:
-		s = "Sensors"
-	case app.TopicAbout:
-		s = "About"
-	default:
-		s = t.String()
 	}
 	return
 }

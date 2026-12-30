@@ -177,3 +177,34 @@ func TestRender_DeepLinearNoStackOverflow(tt *testing.T) {
 		tt.Fatalf("expected %d bytes, got %d", n*2, len(out))
 	}
 }
+
+// TestRender_DeepNestedConflictsIterative exercises a long chain of
+// series-parallel diamond conflicts to confirm the iterative renderer handles
+// deep graphs without recursing on the Go call stack.
+func TestRender_DeepNestedConflictsIterative(tt *testing.T) {
+	const depth = 2000
+	g := New()
+	prev := t.RootNodeID
+	for i := range depth {
+		a := nid("deep_cf_a", uint64(i))
+		b := nid("deep_cf_b", uint64(i))
+		join := nid("deep_cf_j", uint64(i))
+		if err := g.AddNode(a, []byte("a\n"), ph("deep_cf_a"), []t.NodeID{prev}, nil); err != nil {
+			tt.Fatal(err)
+		}
+		if err := g.AddNode(b, []byte("b\n"), ph("deep_cf_b"), []t.NodeID{prev}, nil); err != nil {
+			tt.Fatal(err)
+		}
+		if err := g.AddNode(join, []byte("j\n"), ph("deep_cf_j"), []t.NodeID{a, b}, nil); err != nil {
+			tt.Fatal(err)
+		}
+		prev = join
+	}
+	out := string(g.Render())
+	if got := strings.Count(out, ">>>>>>> order conflict\n"); got != depth {
+		tt.Fatalf("expected %d conflict blocks, got %d", depth, got)
+	}
+	if got := strings.Count(out, "<<<<<<< order conflict\n"); got != depth {
+		tt.Fatalf("expected %d closing conflict markers, got %d", depth, got)
+	}
+}

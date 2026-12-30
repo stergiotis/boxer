@@ -163,3 +163,28 @@ func TestDefaultBufferSizeIsIndependentOfCeiling(t *testing.T) {
 	require.Less(t, uint64(defaultBufferSize), uint64(runtime.PooledCeilingMin/8),
 		"defaultBufferSize must not track the ceiling")
 }
+
+func TestBuilderDoubleConsumePanics(t *testing.T) {
+	b := NewRetainedFffiBuilder()
+	b.WriteUint32(42)
+	_ = b.BuildRetained()
+	require.Panics(t, func() { _ = b.BuildRetained() })
+	require.Panics(t, func() { b.SendIntermediate() })
+}
+
+func TestResetCurrentFffiVar(t *testing.T) {
+	prev := GetCurrentFffiVar()
+	defer func() {
+		if prev != nil {
+			SetCurrentFffiVar(prev)
+		} else {
+			ResetCurrentFffiVar()
+		}
+	}()
+	f := runtime.NewFffi2[*runtime.Unmarshaller](nil)
+	SetCurrentFffiVar(f)
+	require.Same(t, f, GetCurrentFffiVar())
+	ResetCurrentFffiVar()
+	require.Nil(t, GetCurrentFffiVar())
+	require.Nil(t, GetCurrentFffiCapture())
+}

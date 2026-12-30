@@ -2,10 +2,27 @@ package ecdfbands
 
 import (
 	"context"
+	"errors"
 	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+)
+
+// ExactMaxN is the largest sample size accepted by the O(n²) exact inversion
+// entry points ([BandsForSample], [BandsForGrid], [QuantileBoundaries],
+// [CriticalValue], [WarmBand]). Above this ceiling, callers should use
+// [DkwBandForGrid] (O(len(xs)), closed-form Massart constant) or cap n
+// conservatively.
+const ExactMaxN = 100_000
+
+var (
+	// ErrInvalidInput is returned when sample, grid, n, or alpha inputs violate invariants.
+	ErrInvalidInput = errors.New("ecdfbands: invalid input")
+	// ErrUnknownMethod is returned when an unknown BandMethodE or CrossingAlgorithmE is passed.
+	ErrUnknownMethod = errors.New("ecdfbands: unknown method")
+	// ErrSampleTooLarge is returned when an exact inversion entry point receives n > ExactMaxN.
+	ErrSampleTooLarge = errors.New("ecdfbands: sample size exceeds ExactMaxN")
 )
 
 // SampleBand bundles a finite-sample exact simultaneous (1-α)·100%
@@ -45,15 +62,20 @@ type SampleBand struct {
 // returned Xs slice is a copy of sorted (mutating the input post-call
 // will not corrupt the returned band).
 func BandsForSample(sorted []float64, alpha float64, method BandMethodE) (b SampleBand, err error) {
+	return BandsForSampleContext(context.Background(), sorted, alpha, method)
+}
+
+// BandsForSampleContext is [BandsForSample] with context cancellation.
+func BandsForSampleContext(ctx context.Context, sorted []float64, alpha float64, method BandMethodE) (b SampleBand, err error) {
 	n := len(sorted)
 	if n == 0 {
-		err = eh.Errorf("empty sample")
+		err = eh.Errorf("empty sample: %w", ErrInvalidInput)
 		return
 	}
 	if err = validateSorted(sorted); err != nil {
 		return
 	}
-	c, lower, upper, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+	c, lower, upper, err := criticalValueAndBandsCtx(ctx, n, alpha, method, CrossingAlgorithmAuto, nil)
 	if err != nil {
 		return
 	}
@@ -117,33 +139,35 @@ type GridBand struct {
 // 1. Where the family itself has no bound, in the tails of
 // equal-precision and higher-criticism, an edge is the one of the
 // nearest grid point that has: F is monotone.
+// For large samples (n > [ExactMaxN]), BandsForGrid returns
+// [ErrSampleTooLarge]; use [DkwBandForGrid] instead.
 func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
-	if len(xs) != len(fnAt) {
-		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch")
-		return
-	}
-	if n <= 0 {
-		err = eb.Build().Int("n", n).Errorf("n must be positive")
-		return
-	}
-	for i, v := range fnAt {
-		if math.IsNaN(v) || v < 0 || v > 1 {
-			err = eb.Build().Int("index", i).Float64("value", v).Errorf("fnAt out of [0,1]")
-			return
-		}
-		if i > 0 && v < fnAt[i-1] {
-			err = eb.Build().Int("index", i).Float64("value", v).Float64("previous", fnAt[i-1]).Errorf("fnAt not monotone")
-			return
-		}
-	}
-	c, _, _, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
-	if err != nil {
-		return
-	}
+	return BandsForGridContext(context.Background(), xs, fnAt, n, alpha, method)
+}
 
+// BandsForGridContext is [BandsForGrid] with context cancellation.
+func BandsForGridContext(ctx context.Context, xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
+	if err = validateGrid(xs, fnAt, n, alpha); err != nil {
+		return
+	}
+	if n > ExactMaxN {
+		err = eb.Build().Int("n", n).Int("exactMaxN", ExactMaxN).
+			Errorf("n exceeds exact inversion ceiling; use DkwBandForGrid: %w", ErrSampleTooLarge)
+		return
+	}
 	family := bandFamilyDispatch(method)
 	if family == nil {
-		err = eb.Build().Uint8("method", uint8(method)).Errorf("unknown BandMethodE")
+		err = eb.Build().Uint8("method", uint8(method)).Errorf("unknown BandMethodE: %w", ErrUnknownMethod)
+		return
+	}
+	if len(xs) == 0 {
+		b.Method = method
+		b.Alpha = alpha
+		b.N = n
+		return
+	}
+	c, _, _, err := criticalValueAndBandsCtx(ctx, n, alpha, method, CrossingAlgorithmAuto, nil)
+	if err != nil {
 		return
 	}
 
@@ -182,32 +206,20 @@ func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) 
 // crossing probability — which is exactly what you want for a band drawn
 // immediately as a preview while a tighter exact band warms in the
 // background (see widgets/ecdf RenderGridPreview). xs/fnAt carry the same
-// contract as [BandsForGrid]: equal length, fnAt ∈ [0,1] non-decreasing; n
-// is the sample size F_n was built on.
+// contract as [BandsForGrid]: equal length, xs non-decreasing, fnAt ∈ [0,1]
+// non-decreasing; n is the sample size F_n was built on.
 func DkwBandForGrid(xs, fnAt []float64, n int, alpha float64) (b GridBand, err error) {
-	if len(xs) != len(fnAt) {
-		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch")
+	if err = validateGrid(xs, fnAt, n, alpha); err != nil {
 		return
-	}
-	if n <= 0 {
-		err = eb.Build().Int("n", n).Errorf("n must be positive")
-		return
-	}
-	if alpha <= 0 || alpha >= 1 || math.IsNaN(alpha) {
-		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1)")
-		return
-	}
-	for i, v := range fnAt {
-		if math.IsNaN(v) || v < 0 || v > 1 {
-			err = eb.Build().Int("index", i).Float64("value", v).Errorf("fnAt out of [0,1]")
-			return
-		}
-		if i > 0 && v < fnAt[i-1] {
-			err = eb.Build().Int("index", i).Float64("value", v).Float64("previous", fnAt[i-1]).Errorf("fnAt not monotone")
-			return
-		}
 	}
 	eps := dkwEpsilon(n, alpha)
+	if len(xs) == 0 {
+		b.Method = BandMethodDKW
+		b.Alpha = alpha
+		b.N = n
+		b.CritC = eps
+		return
+	}
 	fam := dkwFamily{}
 	lower := make([]float64, len(xs))
 	upper := make([]float64, len(xs))
@@ -221,6 +233,35 @@ func DkwBandForGrid(xs, fnAt []float64, n int, alpha float64) (b GridBand, err e
 	b.Alpha = alpha
 	b.N = n
 	b.CritC = eps
+	return
+}
+
+func validateGrid(xs, fnAt []float64, n int, alpha float64) (err error) {
+	if len(xs) != len(fnAt) {
+		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch: %w", ErrInvalidInput)
+		return
+	}
+	if n <= 0 {
+		err = eb.Build().Int("n", n).Errorf("n must be positive: %w", ErrInvalidInput)
+		return
+	}
+	if !(alpha > 0 && alpha < 1) {
+		err = eb.Build().Float64("alpha", alpha).Errorf("alpha must lie strictly inside (0, 1): %w", ErrInvalidInput)
+		return
+	}
+	if err = validateSorted(xs); err != nil {
+		return
+	}
+	for i, v := range fnAt {
+		if math.IsNaN(v) || v < 0 || v > 1 {
+			err = eb.Build().Int("index", i).Float64("value", v).Errorf("fnAt out of [0,1]: %w", ErrInvalidInput)
+			return
+		}
+		if i > 0 && v < fnAt[i-1] {
+			err = eb.Build().Int("index", i).Float64("value", v).Float64("previous", fnAt[i-1]).Errorf("fnAt not monotone: %w", ErrInvalidInput)
+			return
+		}
+	}
 	return
 }
 
@@ -240,7 +281,12 @@ func dkwEpsilon(n int, alpha float64) float64 {
 // This is the low-level entry point; callers wanting CDF-axis bands
 // for visualisation should prefer BandsForSample / BandsForGrid.
 func QuantileBoundaries(n int, alpha float64, method BandMethodE) (lower, upper []float64, err error) {
-	_, lower, upper, err = criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+	return QuantileBoundariesContext(context.Background(), n, alpha, method)
+}
+
+// QuantileBoundariesContext is [QuantileBoundaries] with context cancellation.
+func QuantileBoundariesContext(ctx context.Context, n int, alpha float64, method BandMethodE) (lower, upper []float64, err error) {
+	_, lower, upper, err = criticalValueAndBandsCtx(ctx, n, alpha, method, CrossingAlgorithmAuto, nil)
 	return
 }
 
@@ -249,7 +295,12 @@ func QuantileBoundaries(n int, alpha float64, method BandMethodE) (lower, upper 
 // band geometry. Useful when comparing band methods at the same
 // nominal coverage.
 func CriticalValue(n int, alpha float64, method BandMethodE) (c float64, err error) {
-	c, _, _, err = criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+	return CriticalValueContext(context.Background(), n, alpha, method)
+}
+
+// CriticalValueContext is [CriticalValue] with context cancellation.
+func CriticalValueContext(ctx context.Context, n int, alpha float64, method BandMethodE) (c float64, err error) {
+	c, _, _, err = criticalValueAndBandsCtx(ctx, n, alpha, method, CrossingAlgorithmAuto, nil)
 	return
 }
 
@@ -260,7 +311,7 @@ func CriticalValue(n int, alpha float64, method BandMethodE) (c float64, err err
 // this to choose between drawing the band now and scheduling a
 // background WarmBand.
 func BandReady(n int, alpha float64, method BandMethodE) bool {
-	key := bandCacheKey{n: n, method: method, alphaBits: quantizeAlpha(alpha)}
+	key := bandCacheKey{n: n, method: method, algo: CrossingAlgorithmAuto, alphaBits: quantizeAlpha(alpha)}
 	bandCacheMu.RLock()
 	_, ok := bandCache[key]
 	bandCacheMu.RUnlock()
@@ -284,11 +335,11 @@ func WarmBand(ctx context.Context, n int, alpha float64, method BandMethodE, onP
 func validateSorted(sorted []float64) (err error) {
 	for i, x := range sorted {
 		if math.IsNaN(x) {
-			err = eb.Build().Int("index", i).Errorf("NaN in sample")
+			err = eb.Build().Int("index", i).Errorf("NaN in sample: %w", ErrInvalidInput)
 			return
 		}
 		if i > 0 && x < sorted[i-1] {
-			err = eb.Build().Int("index", i).Float64("value", x).Float64("previous", sorted[i-1]).Errorf("sample not sorted")
+			err = eb.Build().Int("index", i).Float64("value", x).Float64("previous", sorted[i-1]).Errorf("sample not sorted: %w", ErrInvalidInput)
 			return
 		}
 	}

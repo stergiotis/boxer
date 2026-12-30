@@ -70,7 +70,7 @@ func ClientCaps(tables ...string) (caps []app.SubjectFilter) {
 	caps = make([]app.SubjectFilter, 0, len(tables))
 	for _, t := range tables {
 		caps = append(caps, app.SubjectFilter{
-			Pattern: Subject(t), Direction: app.CapDirectionPub, Sticky: true,
+			Pattern: Subject(t), Direction: app.CapDirectionPub,
 			Reason: "keelson.query: read keelson('" + t + "')",
 		})
 	}

@@ -17,7 +17,7 @@ scene:
 
 # flow
 
-Flow — clause-level dataflow inside one statement (ADR-0153), where the Graph tab's per-CTE boxes end
+Flow — clause-level dataflow inside one statement (ADR-0153), where the Graph tab's per-CTE boxes end. A click on a node, or the arrow keys and Space, shows its clause under the canvas
 
 ```sql
 WITH busy AS (
@@ -38,4 +38,11 @@ LIMIT 100
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":1800}
 {"do":"capture","text":"15_flow"}
+{"do":"click","name":"ORDER BY","role":"unknown","pointer":true}
+{"do":"wait","valueContains":"ORDER BY — ","role":"label"}
+{"do":"key","text":"ArrowRight","comment":"the click gave the pane the keyboard"}
+{"do":"key","text":"Space"}
+{"do":"wait","valueContains":"LIMIT — ","role":"label"}
+{"do":"capture","text":"15_flow_selected"}
+{"do":"key","text":"Escape"}
 ```

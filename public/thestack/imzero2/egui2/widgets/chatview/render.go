@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/functional"
+	"github.com/stergiotis/boxer/public/keelson/designsystem/colors/contrast"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -34,6 +35,10 @@ const (
 	// fitSlack keeps a measured body from wrapping its widest line again at
 	// exactly its own width.
 	fitSlack float32 = 1
+	// deletedText stands in for a retracted message's body.
+	deletedText = "Message deleted"
+	// instantLayout is a full instant, for a tooltip.
+	instantLayout = "Monday, 2 January 2006, 15:04:05 MST"
 	// messagesListName names the transcript's list to assistive technology.
 	messagesListName = "Messages"
 	// scrollAlignTop / scrollAlignCenter / scrollAlignBottom are
@@ -88,7 +93,7 @@ func Render(in Input) (res Result) {
 		first := st.beginFrame(n)
 		rows := plan(m, loc, first)
 
-		renderHeader(ids, st, m, first)
+		renderHeader(ids, st, m, first, st.unseen)
 		if !in.FillHost {
 			c.UiSetMinHeight(minHeight)
 		}
@@ -107,6 +112,8 @@ func Render(in Input) (res Result) {
 			m, rows, gap, func(u unit) float32 {
 				return estimate(m, rows, u, layout, in.Viewer, textW, dens)
 			})
+
+		st.noteSeen(m)
 
 		c.CaptureUiAvailableRect(viewSeq)
 		for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).Animated(!fp.correct).KeepIter() {
@@ -170,18 +177,22 @@ func Render(in Input) (res Result) {
 }
 
 // renderHeader is the one-line strip above the transcript: the count on the
-// left, the "newest" affordance on the right — always drawn, disabled while
-// following, so the scroll area below never shifts.
-func renderHeader(ids *c.WidgetIdStack, st *State, m *Model, first int) {
+// left, the "newest" affordance on the right — always drawn, so the scroll
+// area below never shifts, and disabled while following, which the count's
+// line says.
+func renderHeader(ids *c.WidgetIdStack, st *State, m *Model, first int, unseen int) {
 	for range c.HorizontalTop().KeepIter() {
 		shown, n := countMessages(m, first)
-		text := strconv.Itoa(shown) + " of " + strconv.Itoa(n) + " messages"
-		for rt := range c.RichTextLabel(text) {
+		for rt := range c.RichTextLabel(headerText(shown, n, st.Follow())) {
 			rt.Small().Weak()
 		}
 		for range c.UiWithLayout().MainDirRightToLeft().KeepIter() {
 			for range c.EnabledUi(!st.Follow()).KeepIter() {
-				if c.Button(ids.PrepareStr("newest"), c.Atoms().Text(icons.PhArrowDown+" Newest").Keep()).Small().
+				label := icons.PhArrowDown + " Newest"
+				if unseen > 0 {
+					label += " (" + strconv.Itoa(unseen) + " new)"
+				}
+				if c.Button(ids.PrepareStr("newest"), c.Atoms().Text(label).Keep()).Small().
 					SendResp().HasPrimaryClicked() {
 					st.unfollow = false
 				}
@@ -239,7 +250,9 @@ func renderRow(in Input, m *Model, st *State, r row, layout LayoutE, bubbleW flo
 					if r.first {
 						renderAvatar(ids, m, m.Sender[i], dens)
 					} else {
-						c.AddSpace(avatarPx)
+						// AddSpace brings no item spacing with it, which the
+						// avatar has after it.
+						c.AddSpace(avatarPx + styletokens.GapItems(dens))
 					}
 					renderBubbleColumn(in, m, st, i, r, layout, false, bubbleW, dens, loc, res)
 				}
@@ -261,11 +274,12 @@ func renderThreadMessage(in Input, m *Model, st *State, i int, r row, bubbleW fl
 	ids := in.Ids
 	mine := in.Viewer >= 0 && m.Sender[i] == in.Viewer
 	if q := m.ReplyTo[i]; q >= 0 {
-		renderQuote(ids, m, st, int(q), false, bubbleW, dens, res)
+		renderQuote(ids, m, st, int(q), bubbleW, dens, res)
 	}
-	fill := color.Transparent
+	fill, ground := color.Transparent, styletokens.NeutralBgSurface
 	stroke, strokeW := color.Transparent, float32(0)
 	if mine {
+		ground = styletokens.AccentSubtle
 		fill = color.Hex(styletokens.AccentSubtle.AsHex())
 		stroke, strokeW = color.Hex(styletokens.NeutralBorderFaint.AsHex()), styletokens.StrokeHair
 	}
@@ -285,7 +299,7 @@ func renderThreadMessage(in Input, m *Model, st *State, i int, r row, bubbleW fl
 		c.UiSetMinWidthAvailable()
 		for range c.HorizontalTop().KeepIter() {
 			if r.first && m.Sender[i] >= 0 && int(m.Sender[i]) < len(m.Participants) {
-				for rt := range c.RichTextLabelColored(participantColor(m, m.Sender[i]), color.Transparent, m.Participants[m.Sender[i]].Name) {
+				for rt := range c.RichTextLabelColored(readable(participantColor(m, m.Sender[i]), ground), color.Transparent, m.Participants[m.Sender[i]].Name) {
 					rt.Small().Strong()
 				}
 			}
@@ -295,7 +309,7 @@ func renderThreadMessage(in Input, m *Model, st *State, i int, r row, bubbleW fl
 		}
 		switch {
 		case m.Flags[i]&FlagDeleted != 0:
-			c.LabelAtoms(c.Atoms().BeginRichText("message deleted").Italics().Weak().End().Keep()).
+			c.LabelAtoms(c.Atoms().BeginRichText(deletedText).Italics().Weak().End().Keep()).
 				Wrap().Selectable(false).Send()
 		default:
 			drawn := false
@@ -344,7 +358,7 @@ func renderBubbleColumn(in Input, m *Model, st *State, i int, r row, layout Layo
 	ids := in.Ids
 	for range column(mine) {
 		if q := m.ReplyTo[i]; q >= 0 {
-			renderQuote(ids, m, st, int(q), mine, bubbleW, dens, res)
+			renderQuote(ids, m, st, int(q), bubbleW, dens, res)
 		}
 		renderBubble(in, m, st, i, r, layout, mine, bubbleW, dens, loc, res)
 		keys, counts, who := m.Reactions(i)
@@ -404,40 +418,43 @@ func ordered(n int, reverse bool) iter.Seq[int] {
 	}
 }
 
-// renderQuote is the quoted message's excerpt above a reply — its own
-// click-sensed frame, outside the bubble's, because a click-sensed Frame
-// wins the pointer over anything drawn inside it (the kanban card's
-// finding). A click asks for a jump to the quoted message.
-func renderQuote(ids *c.WidgetIdStack, m *Model, st *State, q int, mine bool, bubbleW float32, dens styletokens.DensityE, res *Result) {
-	who := "system"
+// renderQuote is the line above a reply that names what it answers: the
+// sender and the first line of the quoted message, cut at the bubble's limit.
+// It is one line without a box, so it does not outweigh the reply, and it
+// stands outside the bubble, because a click-sensed Frame wins the pointer
+// over anything drawn inside it (the kanban card's finding). A click asks for
+// a jump to the quoted message.
+func renderQuote(ids *c.WidgetIdStack, m *Model, st *State, q int, bubbleW float32, dens styletokens.DensityE, res *Result) {
+	who, excerpt := quoteParts(m, q)
+	pad := styletokens.PaddingTight(dens)
+	for range c.Frame(ids.PrepareStr("quote")).
+		InnerMarginSides(pad, 0, 0, 0).
+		EdgeBarLeft(styletokens.StrokeStrong, participantColor(m, m.Sender[q])).
+		KeepIter() {
+		c.UiSetMaxWidth(bubbleW)
+		text := c.Atoms().
+			BeginRichText(icons.PhArrowBendUpLeft + " " + who + ": ").Small().Strong().End().
+			BeginRichText(excerpt).Small().Weak().End()
+		if c.Button(ids.PrepareStr("jump"), text.Keep()).Frame(false).Small().Truncate().
+			AccessibleName("Go to the message from " + who + ": " + excerpt).
+			HoverText("Go to this message").
+			SendResp().HasPrimaryClicked() {
+			st.JumpTo(int32(q))
+			res.JumpTo = int32(q)
+		}
+	}
+}
+
+// quoteParts is who wrote message q and the line that stands for it.
+func quoteParts(m *Model, q int) (who string, excerpt string) {
+	who = "System"
 	if s := m.Sender[q]; s >= 0 {
 		who = m.Participants[s].Name
 	}
-	frame := c.Frame(ids.PrepareStr("quote")).
-		Fill(color.Hex(styletokens.NeutralBgFaint.AsHex())).
-		CornerRadius(styletokens.RoundingMd).
-		Stroke(styletokens.StrokeHair, color.Hex(styletokens.NeutralBorderFaint.AsHex())).
-		InnerMargin(styletokens.PaddingTight(dens)).
-		SenseClick().HoverCursorPointer()
-	fid := frame.Id()
-	for range frame.KeepIter() {
-		c.UiSetMaxWidth(bubbleW)
-		for range hrow(mine) {
-			for rt := range c.RichTextLabel(icons.PhArrowBendUpLeft + " " + who) {
-				rt.Small().Weak().Strong()
-			}
-		}
-		excerpt := firstLine(m.Body[q])
-		if m.Flags[q]&FlagDeleted != 0 {
-			excerpt = "message deleted"
-		}
-		c.LabelAtoms(c.Atoms().BeginRichText(excerpt).Small().Weak().End().Keep()).
-			Wrap().Selectable(false).Send()
+	if m.Flags[q]&FlagDeleted != 0 {
+		return who, deletedText
 	}
-	if c.CurrentApplicationState.StateManager.GetResponseByIdRaw(fid).HasPrimaryClicked() {
-		st.JumpTo(int32(q))
-		res.JumpTo = int32(q)
-	}
+	return who, firstLine(m.Body[q])
 }
 
 func renderBubble(in Input, m *Model, st *State, i int, r row, layout LayoutE, mine bool, bubbleW float32, dens styletokens.DensityE, loc *time.Location, res *Result) {
@@ -477,13 +494,13 @@ func renderBubble(in Input, m *Model, st *State, i int, r row, layout LayoutE, m
 		c.UiSetMaxWidth(bubbleW)
 		if layout == LayoutGroup && r.first && !mine {
 			p := m.Sender[i]
-			for rt := range c.RichTextLabelColored(participantColor(m, p), color.Transparent, m.Participants[p].Name) {
+			for rt := range c.RichTextLabelColored(readable(participantColor(m, p), styletokens.NeutralBgSurface), color.Transparent, m.Participants[p].Name) {
 				rt.Small().Strong()
 			}
 		}
 		switch {
 		case m.Flags[i]&FlagDeleted != 0:
-			c.LabelAtoms(c.Atoms().BeginRichText("message deleted").Italics().Weak().End().Keep()).
+			c.LabelAtoms(c.Atoms().BeginRichText(deletedText).Italics().Weak().End().Keep()).
 				Wrap().Selectable(false).Send()
 		default:
 			drawn := false
@@ -571,16 +588,19 @@ func footerItems(m *Model, i int, mine bool, loc *time.Location) (items []func()
 	t := time.UnixMilli(m.TimeMS[i]).In(loc)
 	items = make([]func(), 0, 3)
 	items = append(items, func() {
-		for range c.HoverText(t.Format(time.RFC3339)).KeepIter() {
+		for range c.HoverText(t.Format(instantLayout)).KeepIter() {
 			for rt := range c.RichTextLabel(t.Format("15:04")) {
 				rt.Small().Weak()
 			}
 		}
 	})
+	if m.Flags[i]&FlagDeleted != 0 {
+		return // what became of a text that is gone says nothing
+	}
 	if m.Flags[i]&FlagEdited != 0 {
 		tip := "edited"
 		if len(m.EditedMS) == m.Len() && m.EditedMS[i] != 0 {
-			tip = "edited " + time.UnixMilli(m.EditedMS[i]).In(loc).Format(time.RFC3339)
+			tip = "edited " + time.UnixMilli(m.EditedMS[i]).In(loc).Format(instantLayout)
 		}
 		items = append(items, func() {
 			for range c.HoverText(tip).KeepIter() {
@@ -625,7 +645,7 @@ func renderAvatar(ids *c.WidgetIdStack, m *Model, p int32, dens styletokens.Dens
 	name := m.Participants[p].Name
 	for range c.HoverText(name).KeepIter() {
 		for range c.Frame(ids.PrepareStr("avatar")).
-			Fill(participantColor(m, p)).
+			Fill(readable(participantColor(m, p), styletokens.NeutralBgPanel)).
 			CornerRadius(avatarRounding). // designlint:ignore=L4 (a disc: egui clamps the radius to half the side, the badge's Pill idiom)
 			InnerMargin(styletokens.PaddingTight(dens)).
 			KeepIter() {
@@ -656,6 +676,45 @@ func participantColor(m *Model, p int32) color.Color {
 		return col
 	}
 	return color.Hex(styletokens.QualitativeCycle(int(p)).AsHex())
+}
+
+// readable is col moved towards the primary text colour until text in it, or
+// on it, holds the body-text contrast against ground. A participant's colour
+// is picked to be told apart, not to be read: several of the cycle's are too
+// light for small text on the light theme.
+func readable(col color.Color, ground styletokens.RGBA8) color.Color {
+	const steps = 8
+	from, to := col.Literal(), styletokens.NeutralTextPrimary.AsHex()
+	floor := contrast.AAFloor(contrast.KindBody)
+	out := from
+	for i := 1; i <= steps; i++ {
+		if contrast.Ratio(uint8(out>>24), uint8(out>>16), uint8(out>>8), ground.R, ground.G, ground.B) >= floor {
+			break
+		}
+		out = 0xff
+		for shift := 8; shift <= 24; shift += 8 {
+			a, b := from>>shift&0xff, to>>shift&0xff
+			out |= (a*uint32(steps-i) + b*uint32(i)) / steps << shift
+		}
+	}
+	return color.Hex(out)
+}
+
+// headerText is the count line: how many messages, which part of them when
+// the window holds only the newest, and that the view keeps to the tail.
+func headerText(shown, n int, follow bool) (text string) {
+	switch {
+	case shown < n:
+		text = "Newest " + strconv.Itoa(shown) + " of " + strconv.Itoa(n) + " messages"
+	case n == 1:
+		text = "1 message"
+	default:
+		text = strconv.Itoa(n) + " messages"
+	}
+	if follow {
+		text += " · following the newest"
+	}
+	return
 }
 
 // countMessages is how many of the model's rows are messages, all and from

@@ -40,7 +40,6 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trailviewer/verdict"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
@@ -52,6 +51,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fieldview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker"
@@ -1460,22 +1460,20 @@ func (inst *App) renderContext() {
 	for range c.IdScope(inst.ids.PrepareStr("ctx")) {
 		n := uint64(0)
 		line := func(x *Row, self bool) {
-			text := inst.picker.format(x.Ts(), "15:04:05.000") + "  " + x.Kind + "  " + x.Headline
-			if self {
-				c.LabelAtoms(c.Atoms().BeginRichText(icons.PhCaretRight + " " + text).Strong().End().Keep()).Send()
-				return
-			}
-			if c.Button(inst.ids.PrepareSeq(n), c.Atoms().Text(text).Keep()).Frame(false).SendResp().HasPrimaryClicked() {
+			if listrow.New(inst.ids.PrepareSeq(n), x.Headline, self).State(x.Kind).
+				Right(inst.picker.format(x.Ts(), "15:04:05.000")).SendResp().HasPrimaryClicked() && !self {
 				inst.selectGesture(x.Id)
 			}
 			n++
 		}
-		for i := range d.before {
-			line(&d.before[i], false)
-		}
-		line(r, true)
-		for i := range d.after {
-			line(&d.after[i], false)
+		for range listrow.Rows() {
+			for i := range d.before {
+				line(&d.before[i], false)
+			}
+			line(r, true)
+			for i := range d.after {
+				line(&d.after[i], false)
+			}
 		}
 	}
 }
@@ -1632,21 +1630,22 @@ func (inst *App) renderExceptions(exc exceptionSet) {
 			byId[inst.cache.rows[i].Id] = &inst.cache.rows[i]
 		}
 		for range c.IdScope(inst.ids.PrepareStr("exc")) {
-			for i, e := range exc.open {
-				if i == exceptionsShown {
-					c.Label(fmt.Sprintf("… and %d more", len(exc.open)-exceptionsShown)).Send()
-					break
-				}
-				when := ""
-				if r, ok := byId[e.Id]; ok {
-					when = inst.picker.format(r.Ts(), "15:04:05") + "  "
-				}
-				sel := inst.hasSelected && inst.selected.Id == e.Id
-				if c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().Text(when+e.Rule+": "+appops.CutText(e.Reason, 120)).Keep()).
-					Frame(false).Selected(sel).SendResp().HasPrimaryClicked() && !sel {
-					inst.selectGesture(e.Id)
+			for range listrow.Rows() {
+				for i, e := range exc.open[:min(len(exc.open), exceptionsShown)] {
+					when := ""
+					if r, ok := byId[e.Id]; ok {
+						when = inst.picker.format(r.Ts(), "15:04:05")
+					}
+					sel := inst.hasSelected && inst.selected.Id == e.Id
+					if listrow.New(inst.ids.PrepareSeq(uint64(i)), e.Rule, sel).State(e.Reason).Right(when).
+						SendResp().HasPrimaryClicked() && !sel {
+						inst.selectGesture(e.Id)
+					}
 				}
 			}
+		}
+		if more := len(exc.open) - exceptionsShown; more > 0 {
+			c.Label(fmt.Sprintf("… and %d more", more)).Send()
 		}
 	}
 }

@@ -330,10 +330,17 @@ func TestKindE_String(t *testing.T) {
 }
 
 func TestCapPatternsFollowTheSubjectGrammar(t *testing.T) {
-	for _, ok := range []string{"runtime.llm.complete", "runtime.task.>", "app.play.event.>", "_INBOX.>", "ext.acme.tiles.fetch"} {
+	for _, ok := range []string{"runtime.llm.complete", "runtime.task.>", "app.play.event.>", "ext.acme.tiles.fetch"} {
 		assert.NoError(t, ValidateCapPattern(ok), ok)
 	}
-	for _, bad := range []string{"", "llm.complete", "*.x", ">", "ext.>", "ext.*.x", "ext.acme", "runtime..x"} {
+	for _, bad := range []string{
+		"", "llm.complete", "*.x", ">",
+		"runtime", "runtime.>", "runtime.*", "runtime.*.x", "runtime.llm",
+		"app", "app.>", "app.*", "app.*.event", "app.play",
+		"ext", "ext.>", "ext.*", "ext.*.x", "ext.acme",
+		"_INBOX.>", "_INBOX.abc.1",
+		"runtime..x",
+	} {
 		assert.Error(t, ValidateCapPattern(bad), bad)
 	}
 	m := Manifest{Id: "x/y", Display: "y", Surface: SurfaceWindowed, Topics: []TopicT{TopicRuntime}, Summary: "does y",
@@ -377,7 +384,7 @@ func TestManifest_Validate_WhenToUseIsBounded(t *testing.T) {
 func TestManifest_Validate_HardenedCapAndEnumChecks(t *testing.T) {
 	base := func() Manifest {
 		return Manifest{
-			Id:      "org.test.caps",
+			Id:      "org.test/caps",
 			Display: "Caps",
 			Topics:  []TopicT{TopicRuntime},
 			Summary: "fixture summary",
@@ -390,8 +397,8 @@ func TestManifest_Validate_HardenedCapAndEnumChecks(t *testing.T) {
 		assert.Error(t, ValidateCapPattern(bad), bad)
 	}
 
-	// _INBOX subscriptions are rejected by Manifest.Validate.
-	for _, dir := range []CapDirectionE{CapDirectionSub, CapDirectionBoth} {
+	// _INBOX is rejected in Manifest.Validate for every direction (replies use BusReplyI).
+	for _, dir := range []CapDirectionE{CapDirectionPub, CapDirectionSub, CapDirectionBoth} {
 		m := base()
 		m.Caps = []SubjectFilter{{Pattern: "_INBOX.>", Direction: dir}}
 		err := m.Validate()
@@ -399,10 +406,27 @@ func TestManifest_Validate_HardenedCapAndEnumChecks(t *testing.T) {
 		assert.Contains(t, err.Error(), "_INBOX")
 	}
 
-	// Out-of-range CapDirectionE rejected.
+	// Operation subjects are rejected directly by Manifest.Validate.
 	m := base()
-	m.Caps = []SubjectFilter{{Pattern: "runtime.fs.dialog.read", Direction: CapDirectionE(99)}}
-	require.Error(t, m.Validate())
+	m.Caps = []SubjectFilter{{Pattern: "app.caps.1.op.set", Direction: CapDirectionPub}}
+	require.ErrorContains(t, m.Validate(), "operation subjects")
+
+	// Cross-app capability targeting another app's alias is rejected.
+	m = base()
+	m.Caps = []SubjectFilter{{Pattern: "app.other.event.>", Direction: CapDirectionSub}}
+	require.ErrorContains(t, m.Validate(), "own alias")
+
+	// Own-alias non-operation app capability is accepted.
+	m = base()
+	m.Caps = []SubjectFilter{{Pattern: "app.caps.event.>", Direction: CapDirectionSub}}
+	require.NoError(t, m.Validate())
+
+	// Out-of-range and unspecified CapDirectionE rejected.
+	for _, dir := range []CapDirectionE{CapDirectionUnspecified, CapDirectionE(99)} {
+		m = base()
+		m.Caps = []SubjectFilter{{Pattern: "runtime.fs.dialog.read", Direction: dir}}
+		require.Error(t, m.Validate())
+	}
 
 	// Out-of-range SurfaceE rejected.
 	m = base()

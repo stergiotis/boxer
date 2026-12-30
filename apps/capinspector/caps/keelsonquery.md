@@ -51,8 +51,9 @@ The statement carries no FORMAT clause; the request names the format, and
   and nothing that is not provably read-only. An unparseable statement is
   refused rather than run, because the engine's fallback for one is to
   snapshot every table.
-- **Consent.** `ClientCaps` is sticky: the tables are redacted at the
-  provider, and one prompt per table per install is proportionate.
+- **Declaration.** `ClientCaps(tables...)` declares one publish grant per
+  introspection table in `Manifest.Caps`; providers redact sensitive fields
+  before serving.
 - **Audit.** The read is a request, and the bus records every request
   with the app as sender.
 

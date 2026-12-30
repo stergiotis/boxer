@@ -316,6 +316,15 @@ type Options struct {
 	// Boot copies it and adds what the binary registers (the egress
 	// destinations, the model host), so the caller's value is not changed.
 	Cell *cell.Declaration
+	// MountValues are app-owned values the host hands every window and
+	// service it mounts (ADR-0335 §SD1). Built-in runtime keys (cell,
+	// problems, suggestions) are populated by Boot and take precedence if
+	// repeated.
+	MountValues map[any]any
+	// AgentPolicy holds optional host-level policy overrides for the agent
+	// operations service (agent.Config.Policy). The zero value enforces
+	// strict defaults.
+	AgentPolicy agent.Policy
 	// ScreenshotDir, when non-empty, selects screenshot mode with that
 	// destination; empty reads IMZERO2_SCREENSHOT_DIR. Env values are cached
 	// process-wide on first read, so tests set this rather than the variable.
@@ -563,7 +572,7 @@ func Boot(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			ModulePath:   runInst.ModulePath,
 			Ts:           runInst.StartedAt,
 		}
-		stampDriver(&row, take)
+		stampDriver(&row, take, sceneOf())
 		_, wErr := rt.Facts.WriteRuntimeStart(ctx, row)
 		if wErr != nil {
 			logger.Warn().Err(wErr).Msg("runtime-start audit write failed")
@@ -711,6 +720,9 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 		if pErr != nil {
 			logger.Warn().Err(pErr).Msg("persist: service start failed; runtime.persist.* will be unbound")
 		} else {
+			if rt.opts.Registry != nil {
+				persistSvc.SetRegistry(rt.opts.Registry)
+			}
 			rt.Persist = persistSvc
 			rt.PersistBackend = label
 			rt.PersistExec = exec
@@ -976,6 +988,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 			Registry: reg,
 			Connect:  connectLading,
 			Limits:   ladingpublish.LimitsFromEnv(),
+			Cell:     rt.Cell,
 			Trail:    rt.Trail,
 			Log:      logger,
 		})
@@ -991,7 +1004,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 		// clearance is the free tier, the approval mapping says what may go
 		// above it, and an organisation-managed host enforces where an
 		// administered one records.
-		clipSvc, clipErr := clipboardbroker.NewServiceWithPolicy(rt.Bus, logger, clipboardbroker.PolicyOf(*rt.Cell))
+		clipSvc, clipErr := clipboardbroker.NewServiceWithPolicy(rt.Bus, logger, clipboardbroker.PolicyOf(*rt.Cell), clipboardbroker.WithCopyAudit(copyAuditOf(rt.Trail)))
 		if clipErr != nil {
 			logger.Warn().Err(clipErr).Msg("clipboardbroker: service start failed; clipboard.* will be unbound")
 		} else {
@@ -1081,6 +1094,9 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		// switches it afterwards.
 		_ = host.SetLayout(l)
 	}
+	for k, v := range rt.opts.MountValues {
+		host.SetMountValue(k, v)
+	}
 	if rt.Cell != nil {
 		// The apps label by the host's declaration (cell.OfMount).
 		host.SetMountValue(cell.MountKey{}, rt.Cell)
@@ -1168,6 +1184,7 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		lchr.BindHistory(histCtx, rt.Facts)
 		histCancel()
 	}
+	rt.bootLauncherSettings(lchr, reg)
 	host.SetLauncher(lchr)
 	if rt.opts.Services.Sysmetrics {
 		rt.bootSysmetrics()
@@ -1220,6 +1237,10 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		host.SetOpsBracket(rt.CoverageTrail.Bracket)
 	}
 	rt.Host = host
+	if rec := rt.Trail; rec != nil && windowhost.UseEnv.Get() {
+		// What the person did with each window, as it leaves (ADR-0444).
+		host.SetUseAudit(func(u windowhost.WindowUse) { recordWindowUse(rec, u, logger) })
+	}
 	// The model service orders its queue by window state (ADR-0300 §SD6).
 	if rt.LLM != nil {
 		rt.LLM.SetWindows(llmWindowClass{host: host})
@@ -1493,7 +1514,8 @@ func (rt *Runtime) bootAgent(att *attention.Service) {
 	// Durable where the trail is (ADR-0269 §SD9), as for llm_calls.
 	scene := sceneLaunched()
 	cfg := agent.Config{TestGrants: testLaneOnly(agent.TestGrantsEnv.Get(), scene),
-		Trail: rt.Trail, Coordinators: rt.coordinators, Deadline: agent.DeadlineEnv.Get(),
+		Policy: rt.opts.AgentPolicy,
+		Trail:  rt.Trail, Coordinators: rt.coordinators, Deadline: agent.DeadlineEnv.Get(),
 		RequestTimeout: agent.RequestTimeoutEnv.Get(),
 		Pace:           agent.PaceEnv.Get(), CallsMin: int(agent.CallsMinEnv.Get()), CallsMax: int(agent.CallsMaxEnv.Get()),
 		Attention: att}
@@ -1565,6 +1587,11 @@ func (rt *Runtime) bootAgent(att *attention.Service) {
 		// An agent-caused enqueue names its task; the worker records it
 		// only once the dispatcher confirms the call (ADR-0344 §SD2).
 		rt.Watchbill.SetDelegation(svc)
+	}
+	if rt.Lading != nil {
+		// An agent-caused tree publish carries the run's attested tier and
+		// integrity level (ADR-0438 §SD4).
+		rt.Lading.SetDelegation(svc)
 	}
 	if rt.LLM != nil {
 		rt.LLM.SetDelegation(svc)
@@ -1675,6 +1702,14 @@ func sceneLaunched() (yes bool) {
 	return imzero2env.HeadlessListen.Get() != "" && strings.HasPrefix(topo.Self(), sceneComponentPrefix)
 }
 
+// sceneOf is the scene that launched this host, "" when none did.
+func sceneOf() (name string) {
+	if !sceneLaunched() {
+		return ""
+	}
+	return strings.TrimPrefix(topo.Self(), sceneComponentPrefix)
+}
+
 // bootIntrospect starts the introspection HTTP host when the service is on;
 // the registry itself exists regardless so late registrations land.
 func (rt *Runtime) bootIntrospect() {
@@ -1781,6 +1816,35 @@ func (rt *Runtime) workstatelets() (cat *workstatelet.Catalog) {
 		cat = workstatelet.DefaultCatalog
 	}
 	return
+}
+
+// bootLauncherSettings hands the launcher its own app store, where it keeps
+// the filters the person set (ADR-0214 §Updates 2026-12-26). The host mints
+// the client as it does for a window, under the launcher's id and the keys its
+// manifest declares, because the empty-state pane draws the launcher with no
+// window mounted. Without the persist service the filters last until the host
+// stops.
+func (rt *Runtime) bootLauncherSettings(lchr *launcher.Inst, reg *app.Registry) {
+	m, ok := reg.LookupManifest(launcher.ManifestId)
+	if rt.Persist == nil || !ok {
+		return
+	}
+	alias := m.SubjectAlias()
+	client := rt.Bus.NewClient(m.Id, persist.CapsFor(alias, m.PersistedKeys))
+	storage, err := persist.NewClient(client, alias)
+	if err != nil {
+		rt.opts.Log.Warn().Err(err).Msg("hostboot: launcher settings unavailable; its filters are not remembered")
+		_ = client.Close()
+		return
+	}
+	// Bounded as the history read is: this is on the boot path, before the
+	// first frame. The cleanup waits for a write still queued, and runs before
+	// the persist service's own.
+	flush := lchr.BindSettings(rt.ctx, 2*time.Second, storage)
+	rt.onClose(func() {
+		flush()
+		_ = client.Close()
+	})
 }
 
 // workstateletMenuFor is the Window menu's save entry, offered only by a
@@ -2265,7 +2329,11 @@ func (rt *Runtime) bootServiceHost(ctx context.Context, reg *app.Registry, alloc
 		rec := rt.Trail
 		cfg.Audit = func(ev servicehost.Event) { recordServiceEvent(rec, ev, logger) }
 	}
-	cfg.MountValues = map[any]any{problems.MountKey{}: rt.Problems}
+	cfg.MountValues = make(map[any]any, len(rt.opts.MountValues)+2)
+	for k, v := range rt.opts.MountValues {
+		cfg.MountValues[k] = v
+	}
+	cfg.MountValues[problems.MountKey{}] = rt.Problems
 	if rt.Cell != nil {
 		cfg.MountValues[cell.MountKey{}] = rt.Cell
 	}
@@ -2565,6 +2633,31 @@ func recordPause(rec *trail.Recorder, ev windowhost.PauseEvent, log zerolog.Logg
 	rec.FlushSoon()
 }
 
+// recordWindowUse writes what the person did with a window on the trail, its
+// origin the window.
+func recordWindowUse(rec *trail.Recorder, u windowhost.WindowUse, log zerolog.Logger) {
+	if !keeps(rec) {
+		return
+	}
+	c := trail.Context{Origin: rec.OriginOf(u.AppId, uint64(u.Key))}
+	if err := rec.WindowUse(context.Background(), u.At.UTC(), c, windowUseRow(u)); err != nil {
+		log.Warn().Err(err).Str("app", string(u.AppId)).Msg("windowhost: write what the person did with a window")
+	}
+	rec.FlushSoon()
+}
+
+func windowUseRow(u windowhost.WindowUse) (row trail.WindowUse) {
+	row.ActiveMs = uint64(max(u.Active.Milliseconds(), 0))
+	if !u.LastInput.IsZero() {
+		row.LastInputMs = uint64(u.LastInput.UnixMilli())
+	}
+	for _, cu := range u.Commands {
+		row.Commands = append(row.Commands, cu.Name)
+		row.CommandCounts = append(row.CommandCounts, cu.Count)
+	}
+	return
+}
+
 // pauseRow is a pause's or a resume's audit event: the window and its app,
 // that the person did it and from where, and on a resume for how long.
 func pauseRow(ev windowhost.PauseEvent) (row trail.AuditEvent) {
@@ -2594,10 +2687,14 @@ func connectLading(ctx context.Context) (exec recordstore.ExecutorI, err error) 
 }
 
 // stampDriver writes the driver stamp of a window host's run row (ADR-0344
-// §SD5): the host, or the benchmark take the run was started for.
-func stampDriver(row *factsstore.RuntimeStartRow, take runinfo.BenchTake) {
+// §SD5): the host, the benchmark take the run was started for, or the scene
+// that launched it (ADR-0444 §SD2). A take a scene drives is the take's.
+func stampDriver(row *factsstore.RuntimeStartRow, take runinfo.BenchTake, scene string) {
 	if take.IsZero() {
 		row.Driver = factsstore.DriverHost
+		if scene != "" {
+			row.Driver, row.DriverJob = factsstore.DriverScene, scene
+		}
 		return
 	}
 	row.Driver, row.DriverJob, row.DriverAttempt, row.DriverJobKind = factsstore.DriverBench, take.Job, take.Attempt, take.Kind

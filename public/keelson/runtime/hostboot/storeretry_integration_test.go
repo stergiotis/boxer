@@ -146,7 +146,6 @@ func TestBoot_LiveStoreThatStallsThenAnswers(t *testing.T) {
 	persistOpenTimeout, storeRetryFirst, storeRetryCeiling = time.Second, 50*time.Millisecond, 200*time.Millisecond
 	t.Cleanup(func() { persistOpenTimeout, storeRetryFirst, storeRetryCeiling = bound, first, ceiling })
 	envtest.Set(t, clickhouseenv.Endpoint, endpoint)
-	envtest.Set(t, clickhouseenv.URL, endpoint)
 	envtest.Set(t, trail.RequiredEnv, "true")
 	boot := time.Now()
 	rt, err := Boot(context.Background(), liveOptions(t))

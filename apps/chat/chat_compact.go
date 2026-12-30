@@ -318,22 +318,29 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		// The tools stay as the turn has them (see the package's note on
 		// compaction); the choice is left to the model, since naming
 		// "none" is what some servers render by leaving the tools out.
-		sreq.Purpose, sreq.ToolChoice, sreq.MaxTokens = compactPurpose, "", int32(c.SummaryTokens)
+		sreq.Purpose, sreq.ToolChoice = compactPurpose, ""
 		lc, lerr := inst.turnLane(lanePurposeSummariser, rl, sreq.Sensitivity == queryengine.SensitivityConfined)
 		if lerr != nil {
 			inst.compactStep(s.round, "failed", lerr.Error(), false, true)
 			return inst.noteCompaction(jctx, w, req.Turn, compactNoteFailed, lerr.Error())
 		}
 		sreq.Route = lc.lane
-		instruction := summariserInstruction(plan.CutText, len(sreq.Tools) > 0)
+		size := inst.routeContext()
+		budget := summaryBudgetOf(c, inst.summaryReasoning(lc.lane), size)
+		instruction := summariserInstruction(plan.CutText, len(sreq.Tools) > 0, budget)
 		step := inst.steps.begin(turnStep{kind: stepCompact, round: s.round, name: "summarising"})
 		var res llm.Response
 		var cerr error
-		if size := inst.routeContext(); summaryFits(plan, c, instruction, size) {
+		whole, fits := wholeBudget(plan, instruction, budget, size)
+		if fits {
+			budget = whole
+		}
+		sreq.MaxTokens, sreq.Extra = budget.ceiling(), budget.extra(sreq.Extra)
+		if fits {
 			sreq.Messages = append(slices.Clip(msgs), openaichat.Message{Role: openaichat.ChatRoleUser, Content: instruction})
 			res, cerr, err = inst.askSummary(s, sreq, plan, key, s.digest, rl, servedSummary)
 		} else {
-			res, cerr, err = inst.summariseInParts(s, plan, c, sreq, key, rl, size, step)
+			res, cerr, err = inst.summariseInParts(s, plan, c, budget, sreq, key, rl, size, step)
 		}
 		if err != nil {
 			inst.steps.finish(step, func(st *turnStep) {
@@ -407,10 +414,16 @@ func (inst *coordinator) askSummary(s *requestState, sreq llm.Request, plan proj
 		inst.served.note(who, name, sreq.Route, res)
 	}
 	outcome := agentrun.Entry{Kind: agentrun.KindOutcome, Key: key, Name: res.CallId, Turn: turn, Label: inst.replyLabel(rl), WriterRun: w.Run().Id, WriterTurn: turn}
-	if cerr == nil && strings.TrimSpace(res.Content) == "" {
-		cerr = errSummaryWithoutText
-		if len(res.ToolCalls) > 0 {
+	if cerr == nil {
+		switch {
+		case strings.TrimSpace(res.Content) == "" && len(res.ToolCalls) > 0:
 			cerr = errSummaryOfCalls
+		case strings.TrimSpace(res.Content) == "":
+			cerr = errSummaryWithoutText
+		case res.Incomplete:
+			// Its end is where the open work stands, and nothing in the
+			// text would say that it is missing.
+			cerr = errSummaryCut
 		}
 	}
 	if cerr != nil {
@@ -433,21 +446,23 @@ func (inst *coordinator) routeContext() int32 {
 	return inst.route.context
 }
 
-// The summariser's answers that are no summary. Neither is asked again:
+// The summariser's answers that are no summary. None is asked again:
 // like any failed summary it is recorded, and the request goes out over
 // the trigger this turn.
 var (
 	errSummaryWithoutText = errors.New("it answered without text")
 	errSummaryOfCalls     = errors.New("it called a tool instead of answering")
+	errSummaryCut         = errors.New("its answer was cut off before the summary was finished")
 )
 
 // summariserInstruction is the message the summariser request ends in: the
 // book's note, where the span ends, and, for a request that carries the
-// turn's tools, that none is to be called. That last sentence is composed
-// here, beside the other per-call words, and not in the book: it is said
-// only to a request with tools.
-func summariserInstruction(cutText string, tools bool) (s string) {
-	s = summariserNote + "\n\nSummarise everything before the person's message that begins: " + strconv.Quote(clip(cutText, 120))
+// turn's tools, that none is to be called. The length and that last
+// sentence are composed here, beside the other per-call words, and not in the
+// book: the length is the call's, and the sentence is said only to a request
+// with tools.
+func summariserInstruction(cutText string, tools bool, budget summaryBudget) (s string) {
+	s = summariserNote + "\n\nSummarise everything before the person's message that begins: " + strconv.Quote(clip(cutText, 120)) + "\n\n" + budget.lengthNote()
 	if tools {
 		s += "\n\nThe tools above are listed for this request as for every other of the conversation, but none is run for it: call no tool, and answer in text."
 	}

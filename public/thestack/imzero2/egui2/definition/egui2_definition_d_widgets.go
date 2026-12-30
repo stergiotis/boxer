@@ -118,6 +118,21 @@ func definitionsWidgetProc() (widgets []*ir.ProceduralNode) {
 					}
 `)).
 		Build())
+	// uiLowerControls makes the buttons and rows drawn next in this Ui lower by
+	// `dy` at the top and at the bottom: inside a frame with that margin a row
+	// of buttons is then as high as a button beside the frame.
+	widgets = append(widgets, idl.NewProceduralNode("uiLowerControls").WithEffect(ir.EffectLocal).
+		AddArguments(idl.NewArgumentsBuilder().
+			PlainArg("dy", ctabb.F32).
+			Build()).
+		WithApplyCodeClientRust(rustClientCode(`
+					if {{EguiUiOptionalOuter}}.is_some() {
+						let spacing = {{EguiUiOptionalOuter}}.as_mut().unwrap().spacing_mut();
+						spacing.button_padding.y = (spacing.button_padding.y - dy).max(0.0);
+						spacing.interact_size.y = (spacing.interact_size.y - 2.0 * dy).max(0.0);
+					}
+`)).
+		Build())
 	widgets = append(widgets, idl.NewProceduralNode("endRow").WithEffect(ir.EffectLocal).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
@@ -330,9 +345,17 @@ func definitionsWidget() (widgets []*ir.BuilderFactoryNode) {
 				BeginMethod("wrap").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Wrap);")).EndMethod().
 				BeginMethod("truncate").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Truncate);")).EndMethod().
 				BeginMethod("extend").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Extend);")).EndMethod().
+				// What the accessibility tree reads for the label, for one
+				// that opens with an icon: without it the text is read with
+				// the glyph's private-use codepoint in front. A label keeps
+				// its text in the node's value, so that is what it sets.
+				// Nothing is drawn.
+				BeginMethod("accessibleName").Arg("name", ctabb.S).
+				CodeClientRust(rustClientCode("accessible_name = Some(name);\n")).EndMethod().
 				Build()...).
 			WithSettingImmediate(true).
 			WithSettingRetained(true).
+			WithApplyCodeClientRust(rustClientCode("if let Some(r) = self.apply_widget({{Instance}},{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},None) {\n\tif let Some(name) = accessible_name { r.ctx.accesskit_node_builder(r.id, |b| b.set_value(name)); }\n}\n")).
 			WithConstructionCodeClientRust(rustClientCode(`{
 	// Flatten atoms into a single LayoutJob so egui's text shaper word-wraps
 	// across style boundaries.
@@ -348,6 +371,7 @@ func definitionsWidget() (widgets []*ir.BuilderFactoryNode) {
 	// one is the plain Label (imzero2_egui::style::pill).
 	imzero2_egui::style::pill::PillLabel::new(lj)
 };
+let mut accessible_name: Option<String> = None;
 `)).
 			WithReturnType(structLabel()).
 			Build())
@@ -441,10 +465,10 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			AddArguments(idl.NewArgumentsBuilder().EvaluatedArg("atoms", structAtoms()).Build()).
 			AddMethods(idl.NewMethodBuilder().
 				BeginMethod("frame").Arg("val", ctabb.B).EndMethod().
-				// A small button is as low as its text and never narrower than
-				// egui's icon width, so that one holding a single glyph, a
-				// tree's fold arrow, can still be hit.
-				BeginMethod("small").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.small().min_size(egui::vec2(14.0, 0.0));\n")).EndMethod().
+				// Small: as low as its text and never narrower than egui's icon
+				// width, so a single glyph, a tree's fold arrow, can still be
+				// hit; the same size in every state (style::button::IdsButton).
+				BeginMethod("small").CodeClientRust(rustClientCode("small = true;\n")).EndMethod().
 				BeginMethod("wrap").EndMethod().
 				BeginMethod("truncate").EndMethod().
 				// Extend keeps the label on one line: in a wrapping row the
@@ -454,18 +478,20 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				BeginMethod("extend").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Extend);\n")).EndMethod().
 				// A selected button is framed at rest whatever its kind and
 				// frameWhenInactive say, or its selection would show only on
-				// hover (style::button::IdsButton).
+				// hover (style::button::IdsButton). Selected(false) says the
+				// button is a choice that is not taken: it never hovers in
+				// the selection's fill.
 				BeginMethod("selected").Arg("selected", ctabb.B).
-				CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.selected(selected);\nids_selected = selected;\n")).EndMethod().
+				CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.selected(selected);\nids_selected = Some(selected);\n")).EndMethod().
 				BeginMethod("frameWhenInactive").Arg("val", ctabb.B).
-				CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.frame_when_inactive(val);\nframe_at_rest = val;\n")).EndMethod().
+				CodeClientRust(rustClientCode("frame_when_inactive = val;\n")).EndMethod().
 				// ReserveFrame: a button that draws no frame at rest
 				// (FrameWhenInactive(false), or a ghost kind) takes at rest
 				// the space its frame takes when drawn, so hovering it does
 				// not change its size (style::button::IdsButton). Has no
 				// effect on a button framed at rest.
 				BeginMethod("reserveFrame").
-				CodeClientRust(rustClientCode("reserve_frame = true;\n")).EndMethod().
+				CodeClientRust(rustClientCode("reserve = true;\n")).EndMethod().
 				// Fill: the frame's fill in every state, over the kind's and
 				// the selection's. On a button framed only while hovered it
 				// is the hover's fill.
@@ -484,14 +510,50 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				// reason the command does not apply is read.
 				BeginMethod("hoverText").Arg("text", ctabb.S).
 				CodeClientRust(rustClientCode("hover_text = Some(text);\n")).EndMethod().
+				// The name the accessibility tree gives the button, for one
+				// whose text is an icon: without it the name is the glyph's
+				// private-use codepoint, which a screen reader cannot say
+				// and a scene can only match by code. Nothing is drawn.
+				BeginMethod("accessibleName").Arg("name", ctabb.S).
+				CodeClientRust(rustClientCode("accessible_name = Some(name);\n")).EndMethod().
 				Build()...).
-			WithConstructionCodeClientRust(rustClientCode("egui::Button::new(atoms);\nlet mut ids_kind: u8 = 0;\nlet mut hover_text: Option<String> = None;\nlet mut frame_at_rest = true;\nlet mut reserve_frame = false;\nlet mut ids_selected = false;\n")).
+			WithConstructionCodeClientRust(rustClientCode("egui::Button::new(atoms);\nlet mut ids_kind: u8 = 0;\nlet mut hover_text: Option<String> = None;\nlet mut accessible_name: Option<String> = None;\nlet mut frame_when_inactive = true;\nlet mut reserve = false;\nlet mut small = false;\nlet mut ids_selected: Option<bool> = None;\n")).
 			// Added through the design system's wrapper, which colours the
 			// button by its kind and adds the secondary kind unchanged.
-			WithApplyCodeClientRust(rustClientCode("let reserve = reserve_frame && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);\nif let Some(r) = self.apply_widget(imzero2_egui::style::button::IdsButton({{Instance}},ids_kind,reserve,ids_selected),{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},Some({{Id}})) && let Some(t) = hover_text { let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t); }\n")).
+			WithApplyCodeClientRust(rustClientCode("if let Some(r) = self.apply_widget(imzero2_egui::style::button::IdsButton { button: {{Instance}}, kind: ids_kind, frame_when_inactive, reserve, small, choice: ids_selected },{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},Some({{Id}})) {\n\tif let Some(name) = accessible_name { r.ctx.accesskit_node_builder(r.id, |b| b.set_label(name)); }\n\tif let Some(t) = hover_text { let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t); }\n}\n")).
 			WithSettingImmediate(true).
 			WithSettingRetained(true).
 			WithReturnType(structButton()).
+			Build())
+	// listRow: one row of a navigation list, as wide as the ui it is drawn in.
+	// Apps build it through widgets/listrow, which holds the contract; how it
+	// looks and what it cuts first is style::list_row.
+	widgets = append(widgets,
+		idl.NewBuilderFactoryNode("listRow").
+			WithIdentityId(true).
+			AddArguments(idl.NewArgumentsBuilder().
+				PlainArg("label", ctabb.S).
+				PlainArg("marked", ctabb.B).
+				PlainArg("padY", ctabb.F32).
+				Build()).
+			AddMethods(idl.NewMethodBuilder().
+				BeginMethod("icon").Arg("glyph", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.icon = glyph;\n")).EndMethod().
+				// The tone is a styletokens.Tone.
+				BeginMethod("state").Arg("text", ctabb.S).Arg("tone", ctabb.U8).
+				CodeClientRust(rustClientCode("{{Instance}}.state = text;\n{{Instance}}.state_tone = tone;\n")).EndMethod().
+				BeginMethod("right").Arg("text", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.right = text;\n")).EndMethod().
+				BeginMethod("indent").Arg("level", ctabb.U32).
+				CodeClientRust(rustClientCode("{{Instance}}.indent = level;\n")).EndMethod().
+				BeginMethod("tip").Arg("text", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.tip = text;\n")).EndMethod().
+				BeginMethod("accessibleName").Arg("name", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.name = Some(name);\n")).EndMethod().
+				Build()...).
+			WithConstructionCodeClientRust(rustClientCode("imzero2_egui::style::list_row::ListRow::new({{Id}}, label, marked, pad_y);\n")).
+			WithSettingImmediate(true).
+			WithReturnType(structListRow()).
 			Build())
 
 	{

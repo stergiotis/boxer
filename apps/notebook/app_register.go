@@ -16,7 +16,7 @@
 // it.
 //
 // Pane is the read-only notebook another app embeds by NewEmbedded
-// (notebook_embed.go, notebook_live.go): the document over its stored results
+// (notebook_embed.go, notebook_pane.go): the document over its stored results
 // or over one run of all its records (ADR-0380). It does not edit.
 //
 // The text can also be edited elsewhere and come back: in the editor app the
@@ -43,6 +43,10 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
+
+	// Register notebook-specific cell renderers (kv, marks, points) whenever
+	// the notebook app is linked.
+	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookcells"
 )
 
 // helpFS embeds the help book (apps/notebook/help/*.md): F1 opens it for
@@ -72,7 +76,9 @@ var manifest = app.Manifest{
 	// The open notebook is kept across a close (ADR-0148): by its snapshot,
 	// with its text when that was edited here.
 	Workingset: true,
-	Operations: ops.Catalog(),
+	// The notebooks with work in them that a closed window had (ADR-0441).
+	PersistedKeys: []string{draftIndexKey, draftKeyPrefix},
+	Operations:    ops.Catalog(),
 	// An agent opens the window to write a notebook and run its records on
 	// the environment's server, so the request that opens it asks for that
 	// server too.
@@ -85,14 +91,17 @@ var manifest = app.Manifest{
 		audioout.OpenCap("notebook: play a recording the notebook holds"),
 		fsbroker.DialogReadCap("notebook: Open file… — open a notebook from a file the person chooses"),
 		fsbroker.DialogWriteCap("notebook: Export… — write the notebook and the files it names as one file the person chooses"),
-		// The two below are declarations, not routes: nothing publishes on
-		// `runtime.ch.server.read.*`. They say what this process dials from the
-		// window's own code, where a reviewer looks for it (ADR-0026 §SD10).
-		app.SubjectFilter{Pattern: "runtime.ch.server.read.lading", Direction: app.CapDirectionPub,
-			Reason: "notebook: open a notebook and the stored results beside it from a lading snapshot"},
-		app.SubjectFilter{Pattern: "runtime.ch.server.read.records", Direction: app.CapDirectionPub,
-			Reason: "notebook: Run sends the notebook's queries, read-only, to the server the environment names (ADR-0380 §SD3)"},
 	),
+	ExternalReads: []app.ExternalRead{
+		{
+			Target: "clickhouse:lading",
+			Reason: "notebook: open a notebook and the stored results beside it from a lading snapshot",
+		},
+		{
+			Target: "clickhouse:records",
+			Reason: "notebook: Run sends the notebook's queries, read-only, to the server the environment names (ADR-0380 §SD3)",
+		},
+	},
 	SurfaceHints: app.SurfaceHints{
 		PreferredWidth:  styletokens.SurfaceWorkspace.W,
 		PreferredHeight: styletokens.SurfaceWorkspace.H,
@@ -103,7 +112,7 @@ var manifest = app.Manifest{
 // variable): what a scene drives, with no store behind it.
 var SampleSeed = env.NewString(env.Spec{
 	Name:        "BOXER_NOTEBOOK_SAMPLE",
-	Description: "the sample notebook a new notebook window opens: minimal, report or renderers; for scenes and demos",
+	Description: "the sample notebook a new notebook window opens: minimal, report, decisions, wind or renderers; for scenes and demos",
 	Category:    env.CategoryE("boxer-notebook"),
 })
 

@@ -71,12 +71,21 @@ func sequentialPalette() (palette []uint32) {
 	palette = make([]uint32, stops)
 	for i := range palette {
 		t := float32(i) / float32(stops-1)
+		// The end that stands off the ground is the high one, and the palest
+		// colours are left out: a single count has to be seen on the ground.
+		if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+			t = 0.88 * (1 - t)
+		}
 		rgba := styletokens.Sequential(s, t)
 		palette[i] = uint32(rgba.R)<<24 | uint32(rgba.G)<<16 | uint32(rgba.B)<<8 | uint32(rgba.A)
 	}
 	return
 }
 
-// Density-aware spacing (IDS spacing tokens at the active preset, ADR-0032 §SD2).
-func (inst *App) spaceInner() (px float32) { px = styletokens.PaddingInner(inst.density); return }
-func (inst *App) spaceTight() (px float32) { px = styletokens.PaddingTight(inst.density); return }
+// moreLooks says which end of the palette is the high one, for a caption.
+func moreLooks() string {
+	if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+		return "the darker, the more"
+	}
+	return "the brighter, the more"
+}

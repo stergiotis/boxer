@@ -1,13 +1,18 @@
 // Package samples holds notebooks to read and to start from (ADR-0371),
 // each with the blobs it names: `minimal`, a notebook in two records;
 // `report`, a report that leads with its figures and ends with how they
-// were collected; and `renderers`, one cell per renderer over the smallest
-// record that satisfies it.
+// were collected; `decisions`, a report over this repository's decision
+// records, read out of boxer.facts; `wind`, a 48-hour global wind report
+// over the committed NOAA GFS 10 m forecast; and `renderers`, one cell per
+// renderer over the smallest record that satisfies it.
 //
-// Every record makes its own rows, so a sample collects against any
-// ClickHouse. A sample is changed by editing its text and collecting it
-// again; the integration lane of package mdnotebook holds each to what
-// collection writes.
+// Except for `decisions` and `wind`, every record makes its own rows, so a
+// sample collects against any ClickHouse. A sample is changed by editing its
+// text and collecting it again; the integration lane of package mdnotebook
+// holds each to what collection writes. `decisions` is collected by
+// scripts/dev/notebook-decisions.sh and `wind` by
+// scripts/dev/notebook-wind.sh; what each stores is of the day it was
+// collected, which its entries' `at` says.
 package samples
 
 import (
@@ -27,4 +32,13 @@ func FS() fs.FS { return files }
 const BookId = "samples"
 
 // Names are the notebooks' files in [FS], in the order a reader meets them.
-func Names() []string { return []string{"minimal.md", "report.md", "renderers.md"} }
+func Names() []string { return []string{"minimal.md", "report.md", Decisions, Wind, "renderers.md"} }
+
+// Decisions is the sample that reads boxer.facts: it cannot be collected
+// against an empty server.
+const Decisions = "decisions.md"
+
+// Wind is the sample that reads the NOAA GFS wind table populated by
+// scripts/dev/notebook-wind.sh: it cannot be collected against an empty
+// server.
+const Wind = "wind.md"

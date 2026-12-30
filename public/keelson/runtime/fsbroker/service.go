@@ -48,7 +48,6 @@ const (
 	SubjectRoot         = "runtime.fs."
 	SubjectDialogRead   = "runtime.fs.dialog.read"
 	SubjectDialogWrite  = "runtime.fs.dialog.write"
-	SubjectDialogBundle = "runtime.fs.dialog.bundle"
 	SubjectDialogWatch  = "runtime.fs.dialog.watch"
 	HandleSubjectPrefix = "runtime.fs.handle." // followed by {uuid}.{op}
 	// HandleEventOp is the trailing token for the streaming-event subject
@@ -105,28 +104,26 @@ const MaxInflightOps = 64
 // streaming reads are a separate follow-up.
 const DefaultMaxReadBytes int64 = 64 << 20
 
-// DefaultMaxWriteBytes caps a single appdata write or resulting file size on
-// append. Hosts that need larger files raise it via SetMaxWriteBytes.
+// DefaultMaxWriteBytes caps a single handle write or appdata write/append.
+// Hosts that need larger files raise it via SetMaxWriteBytes.
 const DefaultMaxWriteBytes int64 = 64 << 20
 
 // DefaultMaxAppDataBytes caps the total bytes stored across all files in one
 // app's data area (runtime.fs.appdata.*). Hosts raise it via SetMaxAppDataBytes.
 const DefaultMaxAppDataBytes int64 = 256 << 20
 
-// HandleModeE encodes whether a granted handle permits read, write, or
-// directory enumeration. Single-op semantics for M2.6.
+// HandleModeE encodes whether a granted handle permits read, write, or watch.
 type HandleModeE uint8
 
 const (
 	HandleModeUnspecified HandleModeE = 0
 	HandleModeRead        HandleModeE = 1
 	HandleModeWrite       HandleModeE = 2
-	HandleModeBundle      HandleModeE = 3
 	// HandleModeWatch marks a handle as eligible for runtime.fs.handle.{uuid}.watch
 	// streaming notifications on a DIRECTORY the picker selected. Read/write
 	// are not permitted on watch handles. The reverse is narrower: a
 	// HandleModeRead handle may also watch — its own file, filtered
-	// broker-side (see handleWatch) — while write/bundle handles cannot.
+	// broker-side (see handleWatch) — while write handles cannot.
 	HandleModeWatch HandleModeE = 4
 )
 
@@ -277,6 +274,7 @@ func NewService(inst *inprocbus.Inst, log zerolog.Logger) (s *Service, err error
 	})
 	s.unsub, err = s.busClient.Subscribe(SubjectRoot+">", s.handleRequest)
 	if err != nil {
+		_ = s.busClient.Close()
 		err = eh.Errorf("fsbroker: subscribe: %w", err)
 		return
 	}
@@ -284,6 +282,7 @@ func NewService(inst *inprocbus.Inst, log zerolog.Logger) (s *Service, err error
 	if err != nil {
 		s.unsub()
 		s.unsub = nil
+		_ = s.busClient.Close()
 		err = eh.Errorf("fsbroker: subscribe: %w", err)
 		return
 	}
@@ -390,13 +389,28 @@ func (inst *Service) Resolve(reqId string, path string) (handleUuid string, err 
 		err = eb.Build().Str("reqId", reqId).Errorf("fsbroker: no pending request")
 		return
 	}
-	handleUuid, err = mintHandleUuid()
-	if err != nil {
-		inst.mu.Unlock()
+	delete(inst.pending, reqId)
+	inst.mu.Unlock()
+
+	// Verify the requesting window's client is still live BEFORE inserting the
+	// handle so a closed window never leaks an orphan handle or cross-binds.
+	client, clientOk := inst.inst.ClientByInstance(p.appId, p.instanceKey)
+	if !clientOk || (p.instanceKey == 0 && client.InstanceKey() != 0) {
+		inst.log.Warn().Str("appId", string(p.appId)).Uint64("instanceKey", p.instanceKey).Msg("fsbroker: resolve: requesting client is gone")
+		err = eb.Build().Str("appId", string(p.appId)).Uint64("instanceKey", p.instanceKey).Errorf("fsbroker: requesting client is closed")
 		return
 	}
-	delete(inst.pending, reqId)
+	handleUuid, err = mintHandleUuid()
+	if err != nil {
+		return
+	}
 	mode := modeFor(p.op)
+	inst.mu.Lock()
+	if client.IsClosed() {
+		inst.mu.Unlock()
+		err = eb.Build().Str("appId", string(p.appId)).Uint64("instanceKey", p.instanceKey).Errorf("fsbroker: requesting client is closed")
+		return
+	}
 	inst.handles[handleUuid] = &handle{
 		uuid:        handleUuid,
 		path:        path,
@@ -407,37 +421,19 @@ func (inst *Service) Resolve(reqId string, path string) (handleUuid string, err 
 	}
 	inst.mu.Unlock()
 
-	// The cap goes to the window that opened the dialog, not to whichever
-	// window of the app is newest.
-	client, ok := inst.inst.ClientByInstance(p.appId, p.instanceKey)
-	if ok {
-		dir := app.CapDirectionPub
-		if mode == HandleModeWatch {
-			// Watch handles also need Sub on .event so the app can
-			// subscribe to the broker-published event stream. Write /
-			// bundle stay Pub-only — they're request-reply.
-			dir = app.CapDirectionBoth
-		}
+	client.AddCap(app.SubjectFilter{
+		Pattern:   HandleSubjectPrefix + handleUuid + ".>",
+		Direction: app.CapDirectionPub,
+		Reason:    "granted via runtime.fs.dialog." + p.op,
+	})
+	if mode == HandleModeRead || mode == HandleModeWatch {
+		// Both read and watch handles may subscribe to .event only, never
+		// CapDirectionBoth on the whole handle prefix.
 		client.AddCap(app.SubjectFilter{
-			Pattern:   HandleSubjectPrefix + handleUuid + ".>",
-			Direction: dir,
-			Reason:    "granted via runtime.fs.dialog." + p.op,
+			Pattern:   HandleSubjectPrefix + handleUuid + "." + HandleEventOp,
+			Direction: app.CapDirectionSub,
+			Reason:    "watch events for the path granted via runtime.fs.dialog." + p.op,
 		})
-		if mode == HandleModeRead {
-			// A read handle may watch its own file (handleWatch accepts
-			// it), so the app also needs Sub — on exactly the event
-			// subject, not the whole prefix: the request-reply ops stay
-			// Pub through the wildcard above, and widening it to Both
-			// would let the app eavesdrop its own request stream for
-			// nothing.
-			client.AddCap(app.SubjectFilter{
-				Pattern:   HandleSubjectPrefix + handleUuid + "." + HandleEventOp,
-				Direction: app.CapDirectionSub,
-				Reason:    "watch events for the file granted via runtime.fs.dialog." + p.op,
-			})
-		}
-	} else {
-		inst.log.Warn().Str("appId", string(p.appId)).Uint64("instanceKey", p.instanceKey).Msg("fsbroker: resolve: no client to grant handle cap")
 	}
 	err = inst.replyDialog(p.replySubject, DialogReply{
 		Granted:             true,
@@ -481,8 +477,6 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		inst.queuePending(msg, "read")
 	case msg.Subject == SubjectDialogWrite:
 		inst.queuePending(msg, "write")
-	case msg.Subject == SubjectDialogBundle:
-		inst.queuePending(msg, "bundle")
 	case msg.Subject == SubjectDialogWatch:
 		inst.queuePending(msg, "watch")
 	case strings.HasPrefix(msg.Subject, HandleSubjectPrefix):
@@ -551,10 +545,10 @@ func (inst *Service) handleHandleOp(msg *app.Msg) {
 	h, ok := inst.handles[uuid]
 	inst.mu.Unlock()
 	// The bus cap check is not the only gate: a handle answers only the app
-	// it was granted to, so a manifest declaring a broad runtime.fs.handle.> cannot
-	// reach another app's grant. Refused as unknown, so the reply does not
-	// confirm that the handle exists.
-	if ok && msg.Sender != h.appId {
+	// and window instance it was granted to, so a broad manifest cap or
+	// sibling window cannot reach another window's grant. Refused as unknown,
+	// so the reply does not confirm that the handle exists.
+	if ok && (msg.Sender != h.appId || (h.instanceKey != 0 && msg.SenderInstance != h.instanceKey)) {
 		ok = false
 	}
 	if !ok {
@@ -610,20 +604,21 @@ func (inst *Service) handleRead(reply string, h *handle) {
 	_ = inst.busClient.Publish(reply, buf.Bytes())
 }
 
-// handleWrite persists the request payload to the handle's path. Rejected
-// unless the handle was minted via runtime.fs.dialog.write (HandleModeWrite) — a
-// read-mode handle can never be turned into a write. The payload is written
-// whole by replaceHandleFile (temporary file, fsync, rename): it already sits
-// in memory as the inbound bus message, so there is no incremental streaming
-// or additional size cap to impose beyond what the bus itself already did when
-// it delivered the message. On success the broker replies DialogReply{Granted:
-// true}; a mode mismatch or filesystem error replies DialogReply{Granted:
-// false, Reason:...} through replyError — the same shape every other handle op
-// uses — so the app gets an explicit positive or negative acknowledgement it
-// can surface to the user (a "Save" needs to report whether the bytes landed).
+// handleWrite persists the request payload to the handle's path, enforcing
+// maxWriteBytes before touching the filesystem.
 func (inst *Service) handleWrite(msg *app.Msg, h *handle) {
 	if h.mode != HandleModeWrite {
 		inst.replyError(msg.Reply, "handle not opened for write")
+		return
+	}
+	inst.mu.Lock()
+	maxWrite := inst.maxWriteBytes
+	inst.mu.Unlock()
+	if maxWrite <= 0 {
+		maxWrite = DefaultMaxWriteBytes
+	}
+	if int64(len(msg.Payload)) > maxWrite {
+		inst.replyError(msg.Reply, fmt.Sprintf("write exceeds max write size (%d bytes)", maxWrite))
 		return
 	}
 	err := replaceHandleFile(h.path, msg.Payload)
@@ -750,8 +745,6 @@ func modeFor(op string) (m HandleModeE) {
 		m = HandleModeRead
 	case "write":
 		m = HandleModeWrite
-	case "bundle":
-		m = HandleModeBundle
 	case "watch":
 		m = HandleModeWatch
 	default:

@@ -1,9 +1,10 @@
 // Package kanban is an immediate-mode imzero2 widget (ADR-0267) that renders
 // a board of columns and the cards in them, and lets the user move a card
 // between columns (and reorder it within a column) with per-card controls.
-// The host owns the data — a flat [Model] of [Column]s and [Card]s — and the
-// widget mutates only which column a card sits in (and its order), reporting
-// each change as a [Move] in [Result.Moves] for the host to persist.
+// Those are a drag, and Ctrl with an arrow key. The host owns the data — a
+// flat [Model] of [Column]s and [Card]s — and the widget mutates only which
+// column a card sits in (and its order), reporting each change as a [Move] in
+// [Result.Moves] for the host to persist.
 //
 // # Shape
 //
@@ -11,22 +12,26 @@
 // that carries the host id stack, the [Model], the host-owned [State] (the
 // selected card and an in-progress drag) and the standard FillHost flag (see
 // the field doc), and returning a [Result]. Render applies a move to the
-// Model on the same frame the button is clicked, so the card visibly
-// relocates immediately, and reports the Move.
+// Model on the frame it is made, so the card visibly relocates
+// immediately, and reports the Move.
 //
 // # Layout
 //
-// Columns lay out left-to-right inside one board-level ScrollArea (horizontal
-// for many columns, vertical for tall ones); each column is a fixed-width lane
-// (a panel Frame around a width-pinned Vertical) with a header — title + a count
-// badge — over a stack of card Frames. A card Frame senses clicks for selection
-// (accent-stroked when selected); a compact control row sits beneath it as a
-// footer: the left/right carets move to the adjacent column, up/down reorder
-// within it. Edge controls are omitted rather than disabled (no left control in
-// the first column, no right one in the last). The controls are a footer, not
-// in-card, because a click-sensed Frame wins the pointer over buttons drawn
-// inside it — placed inside, the card would select but the buttons would never
-// fire.
+// Columns lay out left-to-right as lanes, each a panel with a header — title
+// and a count badge, whose hover gives the lane's share of the board — over a
+// stack of cards. The lanes share the pane where they fit side by side, within
+// a least and a greatest width, and otherwise take a default width in a board
+// that scrolls sideways; [Input.ColumnWidth] fixes the width instead. Each
+// lane scrolls its own cards, so the headers stay and a long lane does not move
+// its neighbours. A grouped board scrolls as one, under one row of headers.
+//
+// Cards that are scrolled away are not drawn: their heights are remembered
+// from the frames that drew them, and the space is kept. [Input.Whole] draws
+// everything at full height, for a host that captures the board.
+//
+// The selected card has the accent stroke, whatever the card's own accent,
+// and keeps its size. Per-card move buttons exist as a footer under the card
+// frame but are switched off in the source until they are styled.
 //
 // # Sub-items and grouping
 //
@@ -53,13 +58,13 @@
 //
 // A [Card] may also carry up to 3 Dots: [DotTally] entries, each naming a
 // [DotKind.ID] in the board's [Model.DotLegend] plus a repeat Count. Rendered
-// along the card's bottom edge as a packed tally — Count small "•" dots per
-// entry, back to back with no gap even where the colour changes — a compact
-// stand-in for labels or flags that would otherwise need a tooltip on every
-// card. [RenderLegend] draws that vocabulary once instead — a label and an
-// optional hover tooltip per DotKind — as a separate call the host places
-// wherever it fits (above the board, a toolbar, a footer); it is not drawn
-// automatically by Render. Dots past the third, non-positive counts, and any
+// along the card's bottom edge as a packed tally — Count dots per entry, back
+// to back with no gap even where the colour changes. A card with more dots than
+// can be counted at a glance draws one dot and the number per entry instead. A
+// card's hover says its tally in words. [RenderLegend] draws the vocabulary
+// once — a label and an optional hover tooltip per DotKind — as a separate call
+// the host places wherever it fits (above the board, a toolbar, a footer); it
+// is not drawn automatically by Render. Dots past the third, non-positive counts, and any
 // id absent from DotLegend, are silently skipped.
 //
 // # Dragging
@@ -74,14 +79,20 @@
 // foreground layer. No Rust/IDL codegen was needed. A quick click still selects;
 // only a press-and-move starts a drag.
 //
+// # Keyboard
+//
+// A click on a card gives the board the keyboard focus (ADR-0177). ↑ and ↓ then
+// walk the lane, Page Up, Page Down, Home and End move further in it, and ← and
+// → go to the nearest lane with a card. Ctrl (or Command) with an arrow moves
+// the card itself, on a flat board that is not read-only. The selection is
+// scrolled into view with the least movement; [State.Reveal] asks for the same
+// from outside, and [Result.Selected] reports a selection made either way.
+//
 // # Scope
 //
-// GroupByParent is a read/select view for now: pointer-drag moves cards in flat
-// mode, and grouped-mode drag (horizontal to re-status, vertical to reparent) is
-// the next slice. Ordering is by slice position within a column; a fractional-
-// rank field is the recommended evolution once order is persisted or shared
-// (O(1) inserts, no renumbering). Independent per-column vertical scrolling is
-// deferred (the board scrolls together) to avoid the width-pinned-column /
-// nested-ScrollArea collapse documented in the imzero2 skill; the single board
-// ScrollArea sidesteps it.
+// The grouped modes are read/select views: a card is moved in flat mode, and
+// a grouped-mode move (horizontal to re-status, vertical to reparent) is
+// deferred. Ordering is by slice position within a column; a fractional-rank
+// field is the recommended evolution once order is persisted or shared (O(1)
+// inserts, no renumbering).
 package kanban

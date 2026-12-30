@@ -354,6 +354,24 @@ taken up by
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
+## Updates
+
+### 2026-12-24 — A dock pane has one whole frame
+
+§SD8 makes the dock the one pane mechanism, and its panes showed their rounded border cut: `egui_dock` draws the top edge outside the clip rectangle so that the tab strip's line can stand in for it, which leaves two half arcs under a strip and no top edge where the strip is hidden. Beside a split stood three lines, two borders and the divider. The client now draws the border of each pane itself after the dock's layout, whole on four sides and open under the active tab, and the divider is a gap that shows a line under the pointer and while dragged. Rejected: a fork of the crate, since its public leaf rectangles are enough. The code is [`interpreter/dock_frame.rs`](../../rust/imzero2/src/imzero2/interpreter/dock_frame.rs).
+
+### 2026-12-26 — Text is held to its pane, and shared widgets carry the rules
+
+§SD6's `cut` compared a text with the window and the viewport only, so a sentence cut at the edge of a dock pane passed. It now compares with the nearest pane or window, still advisory. `clipped` no longer reports a text that the app itself shortened after a space.
+
+Four rules that apps had each solved for themselves moved into the widgets: a phase chip has an icon from its tone; a badge with an icon is read as its word; a scope for a tooltip or a disabled state moves to the next line of a wrapping row as one; a table can leave out columns, and share the rest, by the width of its pane. Text an app shortens on purpose is still excused in the scene, not in the checker.
+
+### 2026-12-26 — A row of a navigation list is a widget
+
+The list of places in a side pane had no widget, so §SD8's rule had nothing to point at, and each app composed the row from a small ghost button. Composed that way the highlight was as wide as the label and reached past the row when hovered, the tooltip opened over the rows below, on the dark theme the hover had the colour of the pane, and a hovered small button grew and pushed the list down. The last was a fault of the button and is fixed there: a small button has one size in every state, and a selected one is drawn inside its rectangle. The rest is [`widgets/listrow`](../../public/thestack/imzero2/egui2/widgets/listrow), drawn by its own node in the client, since only the client knows whether a text was cut and where a tooltip has room.
+
+The row shows a mark and reports a click; it does not hold a choice. Rejected: extending `selector`, which assigns one value of several, while several views can be open or none. A second line under the label is left out until a list needs it inside the click area. That ghost buttons hover in the pane's own colour on the dark theme is not changed here.
+
 ## References
 
 - [ADR-0379](./0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md) — the chat window's earlier pass; SD7 replaces the last paragraph of its §SD5.

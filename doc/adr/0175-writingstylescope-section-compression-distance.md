@@ -350,3 +350,15 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0158](./0158-app-classification-topics-keywords-kind.md) — app manifest, topics, and launcher placement.
 - `public/analytics/similarity/compression` and its `stylometry` sub-package — the measurement engine.
 - `public/thestack/imzero2/egui2/widgets/ecdf` — ECDF with simultaneous confidence band.
+
+## Updates
+
+- **2026-12-18 ([ADR-0439](./0439-public-analytics-orthogonality-and-semantic-hardening.md) §SD7):**
+  `public/analytics/similarity/compression` split exact compression (`Measurer`)
+  from opt-in raw-dictionary approximation (`DictReference`), added explicit
+  `Close()`, and removed per-construction `zerolog` `Info` logging.
+  `stylometry` moved to `context.Context`, explicit `Options`, and result
+  structs with length-normalized cross-entropy rate and relative compression.
+  `apps/writingstylescope` migrated to the new APIs, removing the §SD5 log-line
+  caveat.
+

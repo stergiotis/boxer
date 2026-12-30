@@ -153,7 +153,21 @@ func axisTagText(ax *axisState, ticks []tick, v float64) string {
 	return ax.valueText(ticks, v, 4)
 }
 
-// readoutText is the hover readout for plot-space position (x, y).
+// readoutText is the hover readout for primary plot-space position (x, y).
 func (st *plotState) readoutText(x float64, y float64) string {
 	return axisValueText(&st.x, st.ticksX, x) + ", " + axisValueText(&st.y, st.ticksY, y)
+}
+
+// readoutTextAt is the hover readout at canvas position (px, py), appending
+// secondary axis coordinates whenever AxisX2 or AxisY2 is active.
+func (st *plotState) readoutTextAt(tr transform, tr2 transform, px, py float32) string {
+	xStr := axisValueText(&st.x, st.ticksX, tr.plotX(px))
+	if st.x2Active {
+		xStr += " (" + axisValueText(&st.x2, st.ticksX2, tr2.plotX(px)) + ")"
+	}
+	yStr := axisValueText(&st.y, st.ticksY, tr.plotY(py))
+	if st.y2Active {
+		yStr += " | " + axisValueText(&st.y2, st.ticksY2, tr2.plotY(py))
+	}
+	return xStr + ", " + yStr
 }

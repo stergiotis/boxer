@@ -73,6 +73,57 @@ func TestPageTabsNameEverySection(t *testing.T) {
 	assert.Equal(t, "Reading…", seen[secState].why)
 }
 
+func useRow(edit func(u *useCols)) (u useCols) {
+	u = useCols{Windows: []uint64{0}, Unrecorded: []uint64{0}, TestWindows: []uint64{0}, PersonWindows: []uint64{0}, PersonMs: []int64{0},
+		PersonRuns: []uint64{0}, PersonLastMs: []int64{0}, AgentWindows: []uint64{0}, AgentOpened: []uint64{0}, AgentCalls: []uint64{0},
+		AgentUndone: []uint64{0}, AgentTasks: []uint64{0}, AgentLastMs: []int64{0}}
+	edit(&u)
+	return
+}
+
+// The page says who used the app, and does not take a window without a
+// record, or a test run's, for one nobody or somebody used.
+func TestWhoUsedTheApp(t *testing.T) {
+	ago := func(d time.Duration) int64 { return textNow.Add(-d).UnixMilli() }
+	both := useRow(func(u *useCols) {
+		u.Windows[0], u.TestWindows[0], u.Unrecorded[0] = 7, 30, 1
+		u.PersonWindows[0], u.PersonMs[0], u.PersonRuns[0], u.PersonLastMs[0] = 5, 720_000, 9, ago(2*time.Hour)
+		u.AgentWindows[0], u.AgentOpened[0], u.AgentCalls[0], u.AgentUndone[0], u.AgentTasks[0], u.AgentLastMs[0] = 2, 1, 40, 3, 4, ago(time.Hour)
+	})
+	assert.Equal(t, "opened 7 times in the last 30 days (and 30 by test runs) · a person used it for 12 min, last 2 h ago · agents called it 40 times, last 1 h ago",
+		strings.Join(useStanding(&both, textNow), " · "))
+	lines := useLines(&both)
+	require.Len(t, lines, 4)
+	assert.Equal(t, "gave it input for 12 min, ran 9 commands", lines[0].did)
+	assert.Equal(t, "opened 1 window, made 40 calls, 3 not carried out", lines[1].did)
+	assert.EqualValues(t, 4, lines[1].tasks)
+	assert.Equal(t, []string{"a person", "agents", "not known", "test runs"}, []string{lines[0].who, lines[1].who, lines[2].who, lines[3].who})
+
+	for want, u := range map[string]useCols{
+		"not used in the last 30 days": {},
+		"opened 2 times in the last 30 days · no person used it · no agent used it": useRow(func(u *useCols) { u.Windows[0] = 2 }),
+		"opened 2 times in the last 30 days · no agent used it":                     useRow(func(u *useCols) { u.Windows[0], u.Unrecorded[0] = 2, 1 }),
+		"not opened in the last 30 days (and 3 by test runs) · no agent used it":    useRow(func(u *useCols) { u.TestWindows[0] = 3 }),
+		"not opened in the last 30 days · agents called it 1 time, last 1 h ago": useRow(func(u *useCols) {
+			u.AgentCalls[0], u.AgentTasks[0], u.AgentLastMs[0] = 1, 1, ago(time.Hour)
+		}),
+	} {
+		assert.Equal(t, want, strings.Join(useStanding(&u, textNow), " · "))
+	}
+
+	var p page
+	p.use.state, p.use.cols = lensStateOk, useRow(func(u *useCols) { u.Windows[0] = 2 })
+	assert.Equal(t, "Its windows were opened in the last 30 days, and neither a person nor an agent used one.", useSection(&p).why)
+	p.use.cols = both
+	assert.Equal(t, "7 windows opened in the last 30 days, besides 30 of test runs.", useSection(&p).summary)
+
+	p.commands.state = lensStateOk
+	assert.NotEmpty(t, commandsSection(&p).why)
+	p.commands.cols = commandCols{Operation: []string{"run", "query"}, Effect: []string{"run", ""}, PersonRuns: []uint64{3, 0}, PersonWindows: []uint64{1, 0},
+		AgentCalls: []uint64{2, 5}, AgentUndone: []uint64{1, 0}, AgentTasks: []uint64{1, 1}, AgentLastMs: []int64{ago(time.Hour), ago(time.Hour)}}
+	assert.Equal(t, "2 operations: 1 used by the person, 2 by agents, 1 by both.", commandsSection(&p).summary)
+}
+
 // A verb that does not apply says why, whichever way it is reached.
 func TestVerbsSayWhyTheyDoNotApply(t *testing.T) {
 	inst := newApp()

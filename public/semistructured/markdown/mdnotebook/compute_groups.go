@@ -2,6 +2,7 @@ package mdnotebook
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -10,14 +11,14 @@ import (
 // GroupResult is what one group of [ComputeGroups] came to.
 type GroupResult struct {
 	Group []string
-	// Records is the result of every record of the group, nil when Err is
-	// set. The receiver releases them.
+	// Records are the results of the group's records that answered: all of
+	// them, or beside [RecordErrors] the others. The receiver releases them.
 	Records map[string]arrow.RecordBatch
 	// Sent is, for a record whose statement was rewritten, the hash of what
 	// was sent ([RecordRef.Sent]).
 	Sent map[string]string
-	// Err is why the group has no results: [RecordErrors] where a record
-	// failed.
+	// Err is why a record of the group has no result: [RecordErrors] where
+	// one failed.
 	Err error
 }
 
@@ -31,6 +32,11 @@ type GroupResult struct {
 // A statement carries the records before it, so for n records the statements
 // composed grow with n²; each record's statement is rewritten once.
 func ComputeGroups(ctx context.Context, nb *Notebook, groups [][]string, run RunFunc, opts ComputeOptions, landed func(GroupResult)) {
+	sts := recordStatementsEvery(nb)
+	refuse(sts, opts.Refused)
+	if opts.Rewrite != nil {
+		_ = rewriteStatements(ctx, sts, opts.Rewrite, true)
+	}
 	slots := make(chan struct{}, max(opts.Parallel, 1))
 	limited := func(ctx context.Context, statement string) (stream []byte, err error) {
 		select {
@@ -41,58 +47,46 @@ func ComputeGroups(ctx context.Context, nb *Notebook, groups [][]string, run Run
 		}
 		return run(ctx, statement)
 	}
-	if opts.Rewrite != nil {
-		opts.Rewrite = rewriteOnce(opts.Rewrite)
-	}
+	send := makeRecordSend(limited, opts)
 	var (
-		mu sync.Mutex
-		wg sync.WaitGroup
+		doneMu sync.Mutex
+		landMu sync.Mutex
+		wg     sync.WaitGroup
 	)
 	done := opts.Done
 	for _, group := range groups {
+		if len(group) == 0 {
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			res := GroupResult{Group: group, Sent: make(map[string]string)}
+			for _, st := range sts {
+				if st.rewritten && (slices.Contains(group, st.name) || (st.onlyKey != "" && slices.Contains(group, st.onlyKey))) {
+					res.Sent[st.name] = StatementHash(st.text)
+				}
+			}
 			o := opts
 			o.Every, o.Only = true, group
-			o.Sent = func(record string, hash string) { res.Sent[record] = hash }
 			if done != nil {
 				o.Done = func(record string) {
-					mu.Lock()
-					defer mu.Unlock()
+					doneMu.Lock()
+					defer doneMu.Unlock()
 					done(record)
 				}
 			}
-			res.Records, res.Err = Compute(ctx, nb, limited, o)
-			mu.Lock()
-			defer mu.Unlock()
+			res.Records, res.Err = computeEvery(ctx, sts, send, o)
+			if landed == nil {
+				for _, r := range res.Records {
+					r.Release()
+				}
+				return
+			}
+			landMu.Lock()
+			defer landMu.Unlock()
 			landed(res)
 		}()
 	}
 	wg.Wait()
-}
-
-// rewriteOnce remembers what rewrite made of each statement.
-func rewriteOnce(rewrite RewriteFunc) RewriteFunc {
-	type rewritten struct {
-		once    sync.Once
-		sent    string
-		skipped []string
-	}
-	var (
-		mu   sync.Mutex
-		seen = make(map[string]*rewritten)
-	)
-	return func(ctx context.Context, statement string) (sent string, skipped []string) {
-		mu.Lock()
-		r, known := seen[statement]
-		if !known {
-			r = &rewritten{}
-			seen[statement] = r
-		}
-		mu.Unlock()
-		r.once.Do(func() { r.sent, r.skipped = rewrite(ctx, statement) })
-		return r.sent, r.skipped
-	}
 }

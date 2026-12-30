@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/patch"
 	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/qc"
 	t "github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/types"
 	"github.com/stergiotis/boxer/public/algebraicarch/pushout/repo"
@@ -401,5 +402,142 @@ func TestClaim_PushShipsDepsFirst(tt *testing.T) {
 	}
 	if len(bcells) != 1 || bcells[0].Value != "v3" {
 		tt.Fatalf("bob final state: %+v", bcells)
+	}
+}
+
+// Two rows of path a are ordered against each other, with row m between them,
+// and the first is in a conflict. The new row must not go both after and before
+// m. Which row sorts first depends on the hashes, hence the variants.
+func TestSetAndRecord_ResolvingDuplicateRowsMakesNoCycle(tt *testing.T) {
+	ctx := context.Background()
+	for i := range 8 {
+		r := newTestRepo(tt, NewPushoutBackend(), "alice")
+		add := func(line string, up, down t.NodeID) t.NodeID {
+			c := patch.Change{Kind: patch.ChangeKindNewNode, NodeID: t.NodeID{Patch: t.PlaceholderHash}, Content: []byte(line + "\n"), UpContext: []t.NodeID{up}}
+			if down != t.RootNodeID {
+				c.DownContext = []t.NodeID{down}
+			}
+			h, err := r.Engine().Record(ctx, "alice", line, []patch.Change{c})
+			if err != nil {
+				tt.Fatal(err)
+			}
+			return t.NodeID{Patch: h}
+		}
+		p := add(`p "`+string(rune('0'+i))+`"`, t.RootNodeID, t.RootNodeID)
+		a1 := add(`a "1"`, p, t.RootNodeID)
+		m := add(`m "1"`, a1, t.RootNodeID)
+		a2 := add(`a "2"`, m, t.RootNodeID)
+		add(`z "1"`, a2, t.RootNodeID)
+		add(`b "1"`, p, m)
+		cells, _ := stateCells(tt, r)
+		for j := range cells {
+			if cells[j].Path == "a" {
+				cells[j] = KVLine{Path: "a", Value: "3"}
+			}
+		}
+		mustRecord(tt, r, cells, "alice", "resolve a")
+		err := r.Engine().View(ctx, func(v repo.ViewI) error {
+			for _, c := range v.Conflicts() {
+				if c.Kind == "cycle" {
+					tt.Errorf("variant %d: resolving the conflict made a cycle of %d lines", i, len(c.Nodes))
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			tt.Fatal(err)
+		}
+		assertRepoInvariants(tt, r)
+	}
+}
+
+// Rows of different paths added at the same place are unordered, yet State
+// shows each as a clean cell. Leaving one out deletes it.
+func TestSetAndRecord_DeletesARowUnorderedAgainstOthers(tt *testing.T) {
+	ctx := context.Background()
+	b := NewPushoutBackend()
+	alice := newTestRepo(tt, b, "alice")
+	mustRecord(tt, alice, []KVLine{{Path: "k", Value: "1"}}, "alice", "base")
+	bobI, _, err := b.Clone(ctx, alice, tt.TempDir(), "bob")
+	if err != nil {
+		tt.Fatal(err)
+	}
+	bob := bobI.(*PushoutRepo)
+	mustRecord(tt, alice, []KVLine{{Path: "k", Value: "1"}, {Path: "x", Value: "1"}}, "alice", "add x")
+	mustRecord(tt, bob, []KVLine{{Path: "k", Value: "1"}, {Path: "y", Value: "1"}}, "bob", "add y")
+	if _, _, err = bob.Pull(ctx, alice); err != nil {
+		tt.Fatal(err)
+	}
+	cells, _ := stateCells(tt, bob)
+	if len(cells) != 3 {
+		tt.Fatalf("setup: %+v", cells)
+	}
+	id, audit, err := bob.SetAndRecord(ctx, []KVLine{{Path: "k", Value: "1"}, {Path: "y", Value: "1"}}, "bob", "drop x")
+	cells, _ = stateCells(tt, bob)
+	if len(cells) != 2 {
+		tt.Errorf("the deletion of x was dropped: id %q, audit %q, err %v, state %+v", id.Hex, audit, err, cells)
+	}
+}
+
+// A cell list read while a was in conflict, saved after the conflict was
+// resolved, leaves the resolved row alone.
+func TestSetAndRecord_StaleConflictCellKeepsTheResolvedRow(tt *testing.T) {
+	ctx := context.Background()
+	alice, bob := conflictPair(tt)
+	seen, _ := stateCells(tt, bob) // bob looks at the conflict on a
+	if _, _, err := alice.Pull(ctx, bob); err != nil {
+		tt.Fatal(err)
+	}
+	mustRecord(tt, alice, []KVLine{{Path: "a", Value: "alice"}, {Path: "b", Value: "1"}}, "alice", "resolve")
+	if _, _, err := bob.Pull(ctx, alice); err != nil {
+		tt.Fatal(err)
+	}
+	for i := range seen {
+		if seen[i].Path == "b" {
+			seen[i].Value = "2"
+		}
+	}
+	mustRecord(tt, bob, seen, "bob", "edit b only")
+	cells, _ := stateCells(tt, bob)
+	if len(cells) != 2 || cells[0].Value != "alice" || cells[1].Value != "2" {
+		tt.Errorf("saving an edit of b with a stale conflict cell for a: %+v", cells)
+	}
+}
+
+// Rows a and b exist twice, in opposite order in two unordered chains. Settling
+// both in one patch must not order the new rows around each other.
+func TestSetAndRecord_ResolvingCrossedRowsMakesNoCycle(tt *testing.T) {
+	ctx := context.Background()
+	for i := range 64 {
+		r := newTestRepo(tt, NewPushoutBackend(), "alice")
+		add := func(path string, up t.NodeID) t.NodeID {
+			line := FormatCellLine(KVLine{Path: path, Value: strings.Repeat("x", i)})
+			h, err := r.Engine().Record(ctx, "alice", path, []patch.Change{{Kind: patch.ChangeKindNewNode, NodeID: t.NodeID{Patch: t.PlaceholderHash}, Content: []byte(line), UpContext: []t.NodeID{up}}})
+			if err != nil {
+				tt.Fatal(err)
+			}
+			return t.NodeID{Patch: h}
+		}
+		top := add("top", t.RootNodeID)
+		add("b", add("m", add("a", top)))
+		add("a", add("n", add("b", top)))
+		cells, _ := stateCells(tt, r)
+		for j := range cells {
+			if cells[j].Path == "a" || cells[j].Path == "b" {
+				cells[j] = KVLine{Path: cells[j].Path, Value: "settled"}
+			}
+		}
+		mustRecord(tt, r, cells, "alice", "settle a and b")
+		err := r.Engine().View(ctx, func(v repo.ViewI) error {
+			for _, c := range v.Conflicts() {
+				if c.Kind == "cycle" {
+					tt.Fatalf("variant %d: settling two rows made a cycle of %d lines", i, len(c.Nodes))
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			tt.Fatal(err)
+		}
 	}
 }

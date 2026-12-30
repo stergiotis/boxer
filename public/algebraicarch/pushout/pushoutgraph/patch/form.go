@@ -38,6 +38,19 @@ func (inst *Patch) CheckForm() (err error) {
 	return
 }
 
+// CheckChangesForm validates a slice of changes before NewPatch hashes them,
+// refusing unknown change kinds and ill-formed changes with ErrIllFormed
+// without panicking inside ComputeHash.
+func CheckChangesForm(changes []Change) (err error) {
+	for i := range changes {
+		if defect := changes[i].formDefect(); defect != "" {
+			err = eb.Build().Int("change", i).Str("defect", defect).Errorf("patch: %w", ErrIllFormed)
+			return
+		}
+	}
+	return
+}
+
 // formDefect names what is ill-formed about the change; empty when nothing is.
 func (inst *Change) formDefect() string {
 	var unset t.NodeID
@@ -54,8 +67,11 @@ func (inst *Change) formDefect() string {
 			return "an edge into the root"
 		}
 	case ChangeKindDeleteNode:
-		if usesContext || usesEdge {
+		switch {
+		case usesContext || usesEdge:
 			return "a deletion with another kind's fields set"
+		case inst.NodeID == t.RootNodeID:
+			return "deletion of the root node"
 		}
 	case ChangeKindNewEdge:
 		switch {
@@ -66,6 +82,8 @@ func (inst *Change) formDefect() string {
 		case inst.Src == inst.Dest:
 			return "an edge from a node to itself"
 		}
+	default:
+		return "unknown change kind"
 	}
 	return ""
 }

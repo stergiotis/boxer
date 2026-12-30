@@ -81,7 +81,11 @@ func TestServer_AdhocQueryEndpoint(t *testing.T) {
 	t.Cleanup(func() { _ = s.Stop(context.Background()) })
 
 	post := func(sql string) string {
-		resp, perr := http.Post(s.BaseURL()+"/query", "text/plain", strings.NewReader(sql))
+		req, rerr := http.NewRequest(http.MethodPost, s.BaseURL()+"/query", strings.NewReader(sql))
+		require.NoError(t, rerr)
+		req.Header.Set("Content-Type", "text/plain")
+		req.Header.Set("Authorization", "Bearer "+s.SealedToken())
+		resp, perr := http.DefaultClient.Do(req)
 		require.NoError(t, perr)
 		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(resp.Body)

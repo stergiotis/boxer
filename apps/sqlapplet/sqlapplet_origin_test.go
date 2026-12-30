@@ -43,6 +43,10 @@ func TestLoadOriginAppletMintsReadClass(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "Origin read", m.Title)
 	assert.Equal(t, storeDefaultTopics, m.Topics)
+	require.NotNil(t, m.Operations)
+	defSpec, hasDef := m.Operations.Lookup(opGetDefinition)
+	require.True(t, hasDef)
+	assert.True(t, defSpec.Untrusted, "origin-fetched applets delimit get_definition as untrusted content (ADR-0274 §SD2)")
 }
 
 func TestLoadOriginAppletRefuses(t *testing.T) {

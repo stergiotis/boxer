@@ -4,9 +4,8 @@
 // registered with the boxer-wide registry (ADR-0058).
 //
 // Names match the ClickHouse client-tool convention (CLICKHOUSE_USER /
-// CLICKHOUSE_PASSWORD / CLICKHOUSE_DATABASE / CLICKHOUSE_ENDPOINT /
-// CLICKHOUSE_URL) and are not BOXER_*-prefixed: the names are shared
-// with external tooling.
+// CLICKHOUSE_PASSWORD / CLICKHOUSE_DATABASE / CLICKHOUSE_ENDPOINT) and are
+// not BOXER_*-prefixed: the names are shared with external tooling.
 package clickhouseenv
 
 import "github.com/stergiotis/boxer/public/config/env"
@@ -32,20 +31,12 @@ var (
 		Category:    env.CategoryDatabase,
 	})
 
+	// Endpoint is the one name for the server's address. It declares no
+	// default, so that a test can tell a server that was named from none; a
+	// client takes the address from chclient.ConfigFromEnv, which has it.
 	Endpoint = env.NewString(env.Spec{
 		Name:        "CLICKHOUSE_ENDPOINT",
-		Description: "ClickHouse HTTP endpoint (e.g. http://localhost:8123); tests skip when empty",
-		Category:    env.CategoryDatabase,
-	})
-
-	// URL is a sibling of Endpoint historically used by the spinnaker
-	// play HMI. The two will likely consolidate in a future cleanup;
-	// keeping both declared makes the duplication explicit to the
-	// registry.
-	URL = env.NewString(env.Spec{
-		Name:        "CLICKHOUSE_URL",
-		Default:     "http://localhost:8123/",
-		Description: "ClickHouse HTTP URL used by the play HMI; defaults to localhost",
+		Description: "ClickHouse HTTP endpoint, with or without a trailing slash; when unset, clients use http://localhost:8123/ and live tests skip",
 		Category:    env.CategoryDatabase,
 	})
 )

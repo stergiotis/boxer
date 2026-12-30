@@ -545,8 +545,9 @@ a level-1 chip with provenance and a level-2 window on click, sized by
 the inspector surface token.
 
 **A6 — Everything a person can point at has a name.** Buttons and check
-boxes take their text as the accessible name; a text input takes it from
-`AccessibleName`, since its hint is only the placeholder; labels are
+boxes take their text as the accessible name, and a button whose text is an
+icon takes it from `AccessibleName`; a text input takes it from
+`AccessibleName` too, since its hint is only the placeholder; labels are
 anchored by value. A painted mark gets a hit region with a `Label`
 (`PaintHitRect`, `PaintHitCircle`, `PaintHitPolygon`) and a painter area an
 `AccessibleRegion`, so the tree names it and a tooltip reads it

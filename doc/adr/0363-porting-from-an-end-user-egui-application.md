@@ -1,387 +1,370 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-08
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0363: Porting from an end-user egui application
 
 ## Context
 
-imzero2 is driven by Go through an opcode stream, and most of what it has
-learned about egui it has learned from its own apps. Those apps are used by
-the people who build them and by agents, so a class of failure surfaces late
-or not at all: what a screen reader announces, what a compositor does to a
-window it is not showing, what happens to a text selection when the list
-under it scrolls, what a narrow window does to a header. An application
-shipped to people who did not build it finds these failures through bug
-reports, and the fixes accumulate in its code.
+imzero2 is driven by Go over a per-frame opcode stream, and most of its egui
+knowledge comes from internal apps used by their authors and by agents. As a
+result, a class of end-user UI failures surfaces late or not at all: what screen
+readers announce, how compositors treat hidden windows, what happens to text
+selection when a scrolled list moves off screen, and how narrow windows clip
+toolbars. Applications shipped to external desktop users hit those bugs through
+issue reports and accumulate targeted fixes.
 
-[zapfast](https://github.com/crmne/zapfast) is such an application: a
-desktop messaging client written in Rust directly on eframe and egui, MIT
-licensed, released for Linux, macOS and Windows. It and the imzero2 host
-were both on egui 0.36.2 when this survey was made (2026-11-08, zapfast
-commit `421d194fb45530ad0811e2b5d81be8f805c47748`). Both had patched winit
-for the same Wayland stall, independently: ADR-0332 and zapfast's
-egui and winit forks. That overlap is why the comparison was made. The
-survey read zapfast's rendering and pacing, text and selection, testing and
-accessibility, and UI architecture and dependency handling, and checked each
-finding against the imzero2 host, the Go widgets and the scene tooling.
+[zapfast](https://github.com/crmne/zapfast) is one such desktop messaging
+client written directly in Rust on `eframe` and `egui` (MIT license, Linux,
+macOS, and Windows). On 2026-11-08 (zapfast commit
+`421d194fb45530ad0811e2b5d81be8f805c47748`), both zapfast and boxer's imzero2
+host ran on egui 0.36.2 and had independently patched `winit` for the same
+Wayland stall ([ADR-0332](./0332-a-hidden-desktop-host-keeps-running-passes.md)).
+A survey of zapfast's rendering, pacing, text selection, accessibility, testing,
+and dependency checks identified seven transferable areas where boxer had a
+confirmed gap on 2026-11-08 (desktop-only concerns such as custom window chrome,
+colour emoji, and right-to-left shaping did not transfer):
 
-Most of what it found does not transfer: the problems are a desktop client's
-(window chrome, colour emoji, right-to-left shaping), or boxer already
-solves them another way (headless capture with sidecars, profiling, context
-menus opened from raw input). Seven groups do transfer. Each fills a gap
-the survey confirmed in boxer on 2026-11-08:
-
-- **Layout checks.** zapfast asserts geometry (controls inside the
-  viewport, clear of the caption buttons, a minimum hit size, text not
-  clipped) at several window sizes, themes and zoom levels. Boxer's scenes
-  write every node's bounds beside each capture (`<name>.tree.jsonl`, the
-  [imzero2-drive skill](../skills/imzero2-drive/SKILL.md)), and nothing reads
-  them for invariants. A scene has a single `size:`.
-- **Accessibility semantics.** zapfast keeps
+- **Layout checks:** zapfast asserts geometric invariants (controls inside
+  viewports, minimum hit sizes, unclipped text) across window sizes, themes, and
+  zoom levels. Boxer's headless scenes wrote accessibility node bounds beside
+  each capture (`<name>.tree.jsonl`, see
+  [imzero2-drive skill](../skills/imzero2-drive/SKILL.md)) without checking them
+  for layout regressions, and ran each scene at one fixed size.
+- **Accessibility semantics:** zapfast maintains
   [two alternating live regions](https://github.com/crmne/zapfast/blob/421d194fb45530ad0811e2b5d81be8f805c47748/src/announcer.rs)
-  so a repeated announcement is still spoken, makes a long list
-  [one Tab stop with an active descendant](https://github.com/crmne/zapfast/blob/421d194fb45530ad0811e2b5d81be8f805c47748/src/ui/list_nav.rs),
-  and [traces focus](https://github.com/crmne/zapfast/blob/421d194fb45530ad0811e2b5d81be8f805c47748/src/demo/focus_trace.rs)
-  through key presses, failing when focus lands on the window root, when one
-  key moves it more than once, or when the focused item changes node id. The
-  imzero2 host sets no live region, list role or active descendant.
-- **Hidden-window pacing.** zapfast's egui fork runs `App::logic` without a
-  paint once a redraw is 250 ms overdue, and its winit fork reports the
-  Wayland `suspended` state as `Occluded`. Both are submitted upstream
-  (emilk/egui#8631, rust-windowing/winit#4709 and #4710). This is ADR-0332's
-  O3, rejected there because it means carrying eframe. Boxer's bounded wait
-  keeps painting a hidden window at up to 4 Hz.
-- **Repaint on demand.** zapfast repaints only on an event or when an
-  animation that is on screen is due its next frame, and stops the text
-  cursor blinking after idle. ADR-0062 keeps imzero2 continuous by default
-  because a visible monitor would throttle under the reactive heartbeat.
-  The survey found no way for Go to wake the desktop host between passes.
-- **Long transcripts.** zapfast caches each message's measured height,
-  estimates the rest, lays out the rows within three viewports either side
-  and stands the others in as space, and holds the reading position when history is
-  prepended. Boxer's `chatview` draws every message in its window
-  (`defaultWindow`, [plan.go](../../public/thestack/imzero2/egui2/widgets/chatview/plan.go)).
-- **Selection across a scrolled list.** egui drops a selection once either
-  end's text is not drawn in a frame. zapfast keeps off-screen ends
-  registered with `visible = false`, widens each message's selection bounds
-  to the list's width so a sweep crosses left- and right-aligned bubbles,
-  and rewrites copied text in a plugin's `output_hook`
-  ([`CopyAnnotator`](https://github.com/crmne/zapfast/blob/421d194fb45530ad0811e2b5d81be8f805c47748/src/transcript.rs)).
+  so repeated announcements are spoken and makes long lists
+  [one Tab stop with an active descendant](https://github.com/crmne/zapfast/blob/421d194fb45530ad0811e2b5d81be8f805c47748/src/ui/list_nav.rs).
+  It also [traces focus](https://github.com/crmne/zapfast/blob/421d194fb45530ad0811e2b5d81be8f805c47748/src/demo/focus_trace.rs)
+  across keystrokes, failing if focus moves to the window root, moves twice on
+  one key, or changes node ID unexpectedly. The imzero2 host emitted no live
+  regions, list roles, or active descendants.
+- **Hidden-window pacing:** zapfast's `egui` fork runs `App::logic` without
+  painting once a redraw is 250 ms overdue, and its `winit` fork reports Wayland
+  `suspended` as `Occluded` (submitted upstream as `emilk/egui#8631` and
+  `rust-windowing/winit#4709` / `#4710`). This matches ADR-0332's O3, rejected
+  there to avoid forking `eframe`; boxer's bounded wait still paints hidden
+  windows at up to 4 Hz.
+- **Repaint on demand:** zapfast repaints only on events or scheduled on-screen
+  animations and stops text-cursor blinking when idle.
+  [ADR-0062](./0062-imzero2-render-cadence.md) keeps imzero2 continuous by
+  default because monitors throttle under a reactive heartbeat, and Go lacked a
+  way to wake the desktop host between passes.
+- **Long transcripts:** zapfast caches measured message heights, estimates
+  unmeasured rows, lays out rows within three viewports of the visible area, and
+  preserves scroll position when prepending history. Boxer's `chatview` laid out
+  every message in its window (`defaultWindow` in
+  [`public/thestack/imzero2/egui2/widgets/chatview/plan.go`](../../public/thestack/imzero2/egui2/widgets/chatview/plan.go)).
+- **Selection across scrolled lists:** egui drops text selection whenever either
+  endpoint scrolls off screen. zapfast keeps off-screen endpoints registered
+  with `visible = false`, widens selection bounds to list width so drag sweeps
+  cross left- and right-aligned bubbles, and rewrites copied text via a plugin
+  `output_hook` ([`CopyAnnotator`](https://github.com/crmne/zapfast/blob/421d194fb45530ad0811e2b5d81be8f805c47748/src/transcript.rs)).
   Boxer's selectable labels
-  ([linked.rs](../../rust/imzero2/imzero2_egui/src/style/linked.rs),
-  [pill.rs](../../rust/imzero2/imzero2_egui/src/style/pill.rs)) take part
-  only while visible.
-- **Smaller items.** Texture caches that evict by frame count
-  (`MAX_AGE_FRAMES` in [image.rs](../../rust/imzero2/src/imzero2/image.rs)
-  and [scrolling_texture.rs](../../rust/imzero2/src/imzero2/scrolling_texture.rs)),
-  so the age stretches with the cadence; Linux text coverage left at egui's
-  dark-mode curve, which draws heavier than GTK; `ui.horizontal` reversing
-  inside a right-aligned cell; key matching that ignores Shift and shifted
-  symbols; no CI check on where dependencies come from; a shortcut table
-  ([shellchords.go](../../public/thestack/imzero2/egui2/keycodes/shellchords.go))
-  without descriptions.
+  ([`rust/imzero2/imzero2_egui/src/style/linked.rs`](../../rust/imzero2/imzero2_egui/src/style/linked.rs),
+  [`rust/imzero2/imzero2_egui/src/style/pill.rs`](../../rust/imzero2/imzero2_egui/src/style/pill.rs))
+  participated only while visible.
+- **Smaller fixes:** texture caches evicted by frame count (`MAX_AGE_FRAMES` in
+  [`rust/imzero2/src/imzero2/image.rs`](../../rust/imzero2/src/imzero2/image.rs)
+  and [`rust/imzero2/src/imzero2/scrolling_texture.rs`](../../rust/imzero2/src/imzero2/scrolling_texture.rs)),
+  stretching retention whenever frame cadence slowed. Linux text coverage used
+  egui's heavier dark-mode curve, `ui.horizontal` reversed inside right-aligned
+  cells, key-matching quirks went undocumented, CI lacked a Rust
+  dependency-source check, and shell chords in
+  [`public/thestack/imzero2/egui2/keycodes/shellchords.go`](../../public/thestack/imzero2/egui2/keycodes/shellchords.go)
+  had no descriptions.
 
-The question this ADR answers is the general one: how boxer takes work from
-an application of this kind, whose code is shaped by end users rather than
-by a platform, and what it owes the source for it.
+This ADR sets the rules for porting end-user techniques into boxer, records
+provenance and MIT notice obligations once for all seven groups, and tracks
+their delivery as milestones M1–M7.
 
 ## Decision
 
-We will port the seven groups above as boxer-shaped reimplementations,
-tracked as milestones M1–M7. Every port follows the rules in SD1–SD5. This
-ADR records the provenance and licence handling once for all of them. A
-milestone that changes an accepted contract gets its own ADR.
+We will reimplement the seven transferable groups idiomatically for boxer as
+milestones M1–M7 under the five porting rules SD1–SD5. Any follow-on work that
+revises an accepted contract (such as changing default render cadence in
+ADR-0062) gets its own ADR.
 
-### SD1 — Techniques cross, code is reimplemented
+### SD1 — Techniques cross, code is reimplemented ✓
 
-What is ported is a technique and the behaviour it produces, re-expressed in
-boxer's split between the Rust host, the IDL, Go widgets and the scene
-tooling. zapfast's code is written against its own application state
-(`App`, `Account`, `Action`) and does not lift out. No zapfast file is
-vendored, and boxer takes no dependency on zapfast, its `fastframe-*`
-crates, or its egui and winit forks.
+Boxer ports techniques and observable behaviours, re-expressed across the Rust
+host, egui2 IDL, Go widgets, and scene runner. zapfast's code is coupled to its
+own application types (`App`, `Account`, `Action`) and does not lift out
+directly. No zapfast source file is vendored, and boxer adds no dependency on
+zapfast, its `fastframe-*` crates, or its `egui`/`winit` forks.
 
-### SD2 — Notice is given once, and again where code is close
+### SD2 — Notice is given once, and again where code is close ✓
 
-zapfast is MIT licensed, and its notice is reproduced in
-[THIRD_PARTY_NOTICES.md §1.13](../../THIRD_PARTY_NOTICES.md), with this ADR
-and the surveyed commit as the provenance. Where a ported function follows
-zapfast's code closely enough to be a translation rather than a
-reimplementation, the boxer file carries the copyright line and permission
-notice in its header and is listed under §1.13. Doing so is the porting
-author's call, made when the file is written, and the default when in doubt.
-A technique taken from zapfast's documentation or a bug report carries
-attribution in its comment or ADR, not the notice.
+zapfast's MIT licence notice lives in
+[`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) §1.13, citing this
+ADR and the 2026-11-08 surveyed commit as provenance. Whenever a ported function
+tracks zapfast's implementation closely enough to constitute a translation, the
+boxer file also includes the copyright and permission header and is listed in
+§1.13 (defaulting to inclusion when in doubt). Techniques adapted from issue
+reports or prose documentation receive attribution in comments or ADRs without
+duplicating the licence header.
 
-### SD3 — A port reproduces boxer's failure first
+### SD3 — A port reproduces boxer's failure first ✓
 
-zapfast's fixes answer failures its users reported, on compositors, screen
-readers and platforms that boxer does not routinely run. A port starts with
-the failure shown in boxer, in a scene, a test or a recorded observation,
-and lands with that evidence going green. A group that cannot be reproduced
-in boxer is not ported. Its milestone is closed with the reason in an
-`Updates` entry.
+Before porting a fix from zapfast, boxer reproduces the corresponding failure in
+a test, headless scene, or recorded observation, and ships the fix alongside the
+passing check. Any technique whose failure does not reproduce in boxer is left
+unported and closed with its rationale.
 
-### SD4 — Upstream first for egui and winit
+### SD4 — Upstream first for egui and winit ✓
 
-Where zapfast's fix lives in its egui or winit fork, boxer tracks the
-upstream pull request and adopts the change when a release carries it. It
-does not track the fork. The pull request is recorded as the drop condition
-of the vendored copy it would replace.
+Where zapfast's fix lives in its `egui` or `winit` fork, boxer tracks the
+upstream pull request and adopts it in a future upstream release instead of
+tracking zapfast's fork. Upstream PR links serve as the drop condition for any
+temporary vendored patch.
 
-### SD5 — What stays out, and why
+### SD5 — What stays out, and why ✓
 
-- **Colour emoji** (a placeholder glyph with the picture painted over it,
-  and copy restoring the emoji). It needs a font pipeline and a
-  copy-restoration layer, with no boxer app asking for it.
-- **Right-to-left and mixed-direction text.** This needs shaping changes
-  inside epaint, which the Go side cannot supply. It is revisited if
-  upstream egui takes them.
-- **Window glass, a custom title bar, an app that outlives its window.**
-  Desktop-client concerns; boxer's windows are egui windows on its own
-  desktop.
-- **Applying view actions after the frame.** Boxer's operations catalog
-  already applies agent commands after the frame's write-back (ADR-0269
+- **Colour emoji** (placeholder glyphs overpainted with bitmaps plus copy
+  restoration): requires a dedicated font pipeline with no boxer consumer.
+- **Right-to-left and mixed-direction text:** requires text-shaping changes
+  inside `epaint` that Go cannot provide; revisit if upstream `egui` adds them.
+- **Window glass, custom title bars, and windowless background apps:**
+  consumer-desktop concerns outside boxer's egui-window model.
+- **Post-frame action application:** boxer's operations engine already applies
+  agent commands after frame write-back
+  ([ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md)
   §SD4).
 
 ### M1 — Layout invariants over scene captures ✓
 
-A checker reads the sidecars of scene captures and fails on:
+A layout checker inspects scene capture sidecars for three blocking invariants:
 
-- an interactive node outside the window, on the horizontal axis;
-- an interactive node below a minimum hit size, 14 points, the smallest
-  control egui itself draws;
-- text egui cut off with an ellipsis. It reports, without failing, overlapping
-  enabled siblings. The size, the position and the overlap read the
-  `.tree.jsonl` sidecar. The cut text reads the SVG sidecar: a label's
-  accessible text is its full text even when egui draws it elided, so the tree
-  never shows the cut. Tree bounds are not clipped by scrolling, so a row
-  scrolled below the fold cannot be told from overflow on the vertical axis,
-  and content under a fixed control or inside an egui `Scene` can report a
-  false overlap; the host exporting clipped rects would close that gap.
+- an interactive node extending past the horizontal window bounds;
+- an interactive node smaller than 14 points (egui's minimum control size);
+- text elided with an ellipsis (read from the SVG sidecar, since the
+  accessibility tree keeps full un-elided strings).
 
-It also reports, without failing, two neighbours in a row that are not on one
-line, a central panel left with next to none of its window, and an open menu
-past the viewport's edge. The last two need to know where a part of a window
-is, so the host gives the nodes of panels, dock tabs and open menus a role and
-a rectangle.
+Four advisory checks report findings beside scene output without failing the
+run: overlapping enabled siblings (ignoring duplicate nodes with identical
+bounds), misaligned row neighbours, cramped central panels, and open menus past
+viewport edges. The Rust host exports roles and rectangles for panels, dock
+tabs, and open menus to feed those checks.
 
-The runner writes the tree for every capture and checks all of them. A finding
-fails a scene only where the capture's step asks for the tree: most captures
-were taken before there was a check, and failing them at once would leave the
-scene lane red until every old finding is dealt with. A scene joins the strict
-ones by asking.
+Because accessibility tree bounds are unclipped by scrolling, vertical overflow
+and content scrolled beneath fixed headers cannot be distinguished reliably
+until the host exports clipped rectangles. Accepted
+[ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md)
+§SD6 later added a fifth advisory invariant, `cut`, for text nodes reaching past
+the window's right edge.
 
-A known exception is recorded in the scene, never in the checker. Scenes
-also gain a matrix axis that runs the same trace at several sizes and, at
-launch, in light and dark (ADR-0258 fixes the theme at launch).
+The scene runner writes `.tree.jsonl` and evaluates invariants for every
+capture, failing a scene only when the capture step requests strict tree
+checking so existing captures can opt in incrementally. Known exceptions live in
+the scene document instead of the checker. Scenes also support a matrix axis
+running one trace across multiple viewport sizes and light/dark launch themes
+([ADR-0258](./0258-imzero2-fresh-light-theme-chosen-at-launch.md)).
 
-Overlap is advisory: it is reported beside a scene's result and fails
-nothing, because unclipped bounds make it report content scrolled under a
-fixed control. Two nodes with the same rect are one control listed twice
-and are not an overlap. The first run over the scenes that capture a tree
-(2026-11-08) found the status bar's codec indicator past the right edge at
-any width under about 1700 points, frameless glyph buttons 13 points wide,
-and one-letter table headers 7.8 points wide; those are fixed. It also
-found that an app whose control rows are laid out on one line (play,
-mdedit) overflows a window narrower than the rows, and the window clips
-them. Wrapping those rows did not hold: a wrapped row is laid out at the
-width the window's content had, so it wraps past the window's edge. That
-is open, and the two scenes that show it carry exceptions naming it. A probe of
-egui alone (2026-11-08: a resizable window laid out wide, then placed
-narrower once) wraps such a row at the placed width on the next frame, so
-the overflow is not egui's resize memory by itself; where the desktop's
-cells and learned minimums (ADR-0346) come into it is the next thing to
-look at.
+The initial 2026-11-08 sweep fixed status-bar clipping and undersized buttons
+and headers; single-line control rows overflowing narrow windows in `play` and
+`mdedit` remain open for investigation alongside desktop cell minimums
+([ADR-0346](./0346-imzero2-tiled-desktop-dynamic-layouts-over-floating-windows.md)).
 
 ### M2 — Accessibility semantics in the IDL ✓
 
-The IDL gains three things:
+The egui2 IDL adds:
 
-- a role on accessible regions;
-- a live-region opcode with polite and assertive slots, alternating between
-  two nodes and marking a repeat so it is announced again;
-- list semantics: a list role, the active descendant, and each row's
-  position in the set.
+- a live-region opcode (`announce`) with polite and assertive slots, alternating
+  between two AccessKit nodes so repeated text is re-announced;
+- list semantics (`accessibleList`, `accessibleListItem`) supplying a list role,
+  active descendant, and per-row position in set.
 
-`imzero2 drive` shows live-region text, so `wait` and `read` can key on an
-announcement. A focus-trace check applies zapfast's three failure rules
-to a key step that asks for it (`focusTrace`). The rules run over trees
-sampled while the step settles, so a focus flicker shorter than the
-sampling interval is not seen.
-
-The role on accessible regions is not added: no painter-drawn widget in
-boxer was found to need a role other than the region's. The playground's
-settled query is the first announcement.
+A generic custom role on painter-drawn regions was omitted because no boxer
+widget needed one beyond the standard region role. `imzero2 drive` exposes
+live-region text so `wait` and `read` steps can key on announcements (first
+adopted by play's settled-query announcement). A `focusTrace` option on `key`
+steps enforces zapfast's three focus-stability rules over sampled accessibility
+trees (transient flickers shorter than the sampling interval are outside its
+visibility).
 
 ### M3 — Hidden-window pacing tracks upstream ✓
 
-The former vendored-winit notes recorded emilk/egui#8631 and
-rust-windowing/winit#4709/#4710 as the condition for dropping the copy (now
-un-vendored). ADR-0332 records that its O3 kill-reason weakens once those
-land. When a release carries them, the host runs logic without painting while
-hidden, and consumes `Occluded` under ADR-0062 §SD6.
+Boxer un-vendored its `winit` fork and tracks `emilk/egui#8631` and
+`rust-windowing/winit#4709` / `#4710` upstream (per SD4). Once upstream releases
+include them, ADR-0332's O3 rejection trigger relaxes: the desktop host can run
+logic without painting while hidden and consume `Occluded` under ADR-0062 §SD6.
 
 ### M4 — A wake path from Go, then repaint on demand ✓
 
-Go gains a way to wake the desktop host outside the lock-stepped frame, so
-data arriving between passes is drawn without a heartbeat. The channel is a
-FIFO the host creates and names to its client in `IMZERO2_WAKE_FIFO`; the
-client reads it on a thread of its own, without `unsafe`, and requests a
-repaint per read. Where FIFOs do not exist (Windows) there is no wake and the
-cadence is unchanged. Code anywhere in the Go process calls `hostwake.Wake`,
-which never blocks and coalesces; the operations engine calls it when it
-queues a command, so an agent's command no longer waits for the next pass. Two
-things the survey lists beside the wake path are not built: host-side motion
-that asks only for its next due frame and only while drawn, and a text cursor
-that stops blinking after idle. Both matter once the host repaints on demand,
-so they wait for that decision. Whether repaint on demand becomes the default
-is a successor to ADR-0062, decided on measurement once the wake path exists.
+Go can wake the desktop Rust host outside the lock-step frame loop so work
+arriving between passes draws immediately without waiting for a heartbeat. On
+Unix platforms, the Go launcher creates a named FIFO passed to the Rust client
+via `IMZERO2_WAKE_FIFO`. A dedicated safe-Rust thread reads the FIFO and
+requests a repaint on each wake. On platforms without FIFOs (Windows), the
+existing cadence stays unchanged.
+
+Any Go package calls `hostwake.Wake`, which coalesces wakes without blocking.
+The operations engine invokes it whenever a command is queued, eliminating
+inter-pass latency for agent commands. Two companion items from the survey
+(host-side animations requesting only their next due frame while visible, and
+halting text-cursor blink after idle) wait until a future successor to ADR-0062
+decides based on measurement whether repaint-on-demand becomes the default
+render cadence.
 
 ### M5 — Height-cached virtualization for transcripts ✓
 
-`chatview` keeps a measured height per message key and an estimate for rows
-not yet measured. It lays out only the rows near the viewport and stands the
-rest in as space. The host pins egui to one pass per frame (see `max_passes`
-in [apphost.rs](../../rust/imzero2/src/imzero2/apphost.rs)), so zapfast's
-discard-and-redo is unavailable. A height change above the viewport shows for
-one frame; the next frame takes the difference out of the space above the
-first laid-out row, so the content is back in place, and asks for the scroll,
-with `uiScrollWithDelta`, which lands the frame after. Rows not laid out are
-not in the accessibility tree, so a scene reaches a far message by scrolling
-to it.
+`chatview` caches measured heights per message key and estimates heights for
+unmeasured rows, laying out only rows near the viewport and reserving space for
+off-screen rows. Because the host pins egui to a single pass per frame
+(`max_passes` in [`rust/imzero2/src/imzero2/apphost.rs`](../../rust/imzero2/src/imzero2/apphost.rs)),
+zapfast's discard-and-redo multipass is unavailable. When a row above the
+viewport changes height, the difference shows for one frame, the next frame
+adjusts spacer height and emits `uiScrollWithDelta`, and scroll compensation
+applies on the following frame. Unlaid-out rows are absent from the
+accessibility tree, so scenes scroll to reach distant messages.
 
 ### M6 — Selection survives scrolling ✓
 
-Selectable host widgets stay registered with egui's selection while
-off-screen and selected. An option widens a label's selection bounds to its
-container, so sweeps cross aligned columns; egui needs it only for a drag
-that ends outside the labels it passes. Neither helps a row a virtualized
-list does not draw at all (M5).
+Selectable Rust host widgets stay registered with egui's selection state while
+selected and scrolled off screen. A `selectionColumn` option on
+`labelAtomsLinked` widens selection hit bounds to the enclosing container so
+pointer sweeps cross aligned columns cleanly. Neither mechanism applies to rows
+omitted by virtualization (M5).
 
-Rewriting copied text in a host plugin's `output_hook` is not ported: no
-boxer app copies across rows in a way that loses something, so under SD3
-there is no failure to reproduce. The seam is the place for it when one
-appears.
+Rewriting copied text via a host plugin `output_hook` was skipped under SD3
+because no boxer app loses formatting when copying across rows; the hook remains
+available if a failure arises.
 
 ### M7 — Smaller items ✓
 
-- Texture caches evict by wall-clock age or a byte budget, and a re-upload
-  of the same size reuses its handle (`TextureHandle::set`).
-- Linear text coverage on Linux.
-- An explicit left-to-right option on the `Horizontal` opcode.
-- An egui-pitfalls section in the imzero2 skill: key matching ignoring
-  Shift, shifted symbols, `Align::Center` claiming full height, rows
-  reversing in right-aligned containers.
-- A CI check allowing only listed dependency sources and `[patch]` targets
-  in the Rust manifests.
-- Descriptions on shell chord rows, rendered in the help book as a page
-  generated from the table and compared with it by a test.
+- **Wall-clock texture cache eviction and upload safety:** texture caches in
+  [`rust/imzero2/src/imzero2/image.rs`](../../rust/imzero2/src/imzero2/image.rs)
+  and [`rust/imzero2/src/imzero2/scrolling_texture.rs`](../../rust/imzero2/src/imzero2/scrolling_texture.rs)
+  evict idle entries by wall-clock age (`IdleClock::MAX_AGE = 10s` with an
+  8-pass `MIN_AGE_FRAMES` floor), skip uploads exceeding `max_texture_side`, and
+  reuse handles on same-size updates via `TextureHandle::set`.
+- **Linear text coverage on Linux:** matches GTK glyph weight instead of egui's
+  heavier dark-mode curve.
+- **Explicit left-to-right horizontal layout:** adds `horizontalLeftToRight` so
+  horizontal rows inside right-aligned containers keep left-to-right order.
+- **egui pitfalls reference:** documents Shift/shifted-symbol key matching,
+  `Align::Center` vertical expansion, and right-aligned row reversal in the
+  imzero2 skill.
+- **Rust dependency-source lint:**
+  [`scripts/ci/lint/rust-dep-sources.sh`](../../scripts/ci/lint/rust-dep-sources.sh)
+  checks every tracked Rust manifest and lockfile. Every `Cargo.lock` `source`
+  must be `crates.io`, and `Cargo.toml` must contain no `git` or alternate
+  `registry` dependencies. Every `[patch.*]` entry must target `vendor/<dir>`
+  containing a `VENDORING.md` file, and `.cargo/config*` must declare no
+  `[source]` or `[registries]` overrides.
+- **Shell chord help page:** adds descriptions to `keycodes.ShellChords` and
+  generates a help-book page checked by a drift test.
 
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| IDL (`definition/`) | added: `announce`, `accessibleList`, `accessibleListItem` (M2); `horizontalLeftToRight` (M7) | regenerated bindings and `interpreter.rs` dispatch; the browser host digest (`tabhost/browserhost.sum`) |
-| IDL (`definition/`) | added: `uiScrollWithDelta` (M5); `selectionColumn` on `labelAtomsLinked` (M6) | as above |
-| `TreeNode.flags` on the carrier wire | added: bit 16, a live region (M2) | `treemap.rs`, the Go `Flag*` constants, the drive tree's `live` flag |
-| Drive trace step | added: `focusTrace` on `key` (M2) | the [imzero2-drive skill](../skills/imzero2-drive/SKILL.md) |
-| Scene document | added: matrix axis; layout-check exceptions (M1) | scene runner, ADR-0248 |
-| Go↔host wake (M4) | added: `IMZERO2_WAKE_FIFO`, `hostwake` | desktop host's wake thread; the application launcher; ADR-0062 successor |
-| `chatview` state | reshaped: height cache (M5) | chat apps that persist `State` |
-| Help corpus | added: the desktop-keys page, generated from `keycodes.ShellChords` (M7) | the drift test beside the table |
-| Lint steps | added: `rust-dep-sources` (M7) | `scripts/ci/lint.sh` |
-| THIRD_PARTY_NOTICES §1.13 | added | header notice in any file SD2 marks as a translation |
+| IDL (`public/thestack/imzero2/egui2/definition/`) | added `announce`, `accessibleList`, `accessibleListItem` (M2), `uiScrollWithDelta` (M5), `selectionColumn` on `labelAtomsLinked` (M6), and `horizontalLeftToRight` (M7) | regenerated bindings, `interpreter.rs` dispatch, browser host digest (`tabhost/browserhost.sum`) |
+| `TreeNode.flags` on carrier wire | added bit 4 (value 16, `0x10`; `FLAG_LIVE` / `FlagLive`) for live regions (M2) | [`rust/imzero2/src/imzero2/treemap.rs`](../../rust/imzero2/src/imzero2/treemap.rs), [`public/thestack/imzero2/carrierclient/client.go`](../../public/thestack/imzero2/carrierclient/client.go), drive tree `live` flag |
+| Drive trace step | added `focusTrace` on `key` (M2) | [imzero2-drive skill](../skills/imzero2-drive/SKILL.md) |
+| Scene document | added matrix axis and layout-check exceptions (M1) | scene runner, [ADR-0248](./0248-imzero2-scenes-one-runner-and-assertions-in-the-trace.md) |
+| Go-to-host wake (M4) | added `IMZERO2_WAKE_FIFO` and `hostwake` | desktop host wake thread, launcher, future ADR-0062 successor |
+| `chatview` state | added per-message height cache (M5) | chat apps persisting `State` |
+| Help corpus | added generated desktop-keys page from `keycodes.ShellChords` (M7) | drift test beside `shellchords.go` |
+| Lint steps | added `rust-dep-sources` ([`scripts/ci/lint/rust-dep-sources.sh`](../../scripts/ci/lint/rust-dep-sources.sh), M7) | [`scripts/ci/lint.sh`](../../scripts/ci/lint.sh) |
+| [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) §1.13 | added zapfast MIT notice | file-level headers where SD2 marks a translation |
 
 ## Alternatives
 
-- **Depend on zapfast's `fastframe-*` crates or its egui fork.** The crates
-  are desktop-client infrastructure built for a family of sibling apps, and
-  a forked egui would pin every member of imzero2's egui ring (egui_table,
-  egui_dock, egui-wgpu) to another project's revision. The host also builds
-  for the browser and headless, which they do not target.
-- **Vendor the relevant zapfast files.** They depend on zapfast's
-  application types throughout. Detaching them is the reimplementation SD1
-  calls for, with a vendored copy left to keep in sync on top.
-- **One ADR per group.** The groups share provenance, licence handling and
-  the reproduce-first rule, and recording those seven times would let them
-  drift. Groups that change an accepted contract (M4's default cadence) still
-  get their own ADR.
-- **Leave it to boxer's own bug reports.** Several of these failures (screen
-  reader announcements, selection lost on scroll, focus landing on the root)
-  are invisible to the people who build boxer's apps and to agents reading
-  the tree, so they would not be reported.
+- **Depend on zapfast's `fastframe-*` crates or its egui fork:** rejected
+  because those crates target desktop messaging apps and do not build for
+  boxer's browser or headless hosts. A forked egui would also pin imzero2's
+  entire egui crate ring (`egui_table`, `egui_dock`, `egui-wgpu`) to an
+  external fork.
+- **Vendor selected zapfast source files:** rejected because zapfast's modules
+  depend pervasively on its application types; detaching them already amounts to
+  SD1's reimplementation without extra vendored copies to maintain.
+- **Write seven separate ADRs:** rejected because all seven groups share one
+  provenance source, MIT licence workflow, and reproduce-first rule. Follow-up
+  work changing an accepted contract (such as M4's default cadence) still gets
+  its own ADR.
+- **Wait for boxer's own bug reports:** rejected because screen-reader
+  announcements, off-screen selection loss, and root-focus escapes are invisible
+  to internal developers and automated agents.
 
 ## Consequences
 
 ### Positive
 
-- The scene captures already written become a layout regression lane at no
+- Existing scene captures double as an automated layout regression suite at no
   extra capture cost (M1).
-- Announcements and list positions reach screen readers and `drive` from
-  the same nodes, so an agent can wait on what a person would hear (M2).
-- Long transcripts cost per frame what is on screen, not what is in the
-  window (M5).
+- Live-region announcements and list positions feed both screen readers and
+  `imzero2 drive` from the same AccessKit nodes (M2).
+- Long transcripts pay per-frame layout cost proportional to visible rows
+  instead of total transcript length (M5).
 
 ### Negative
 
-- New IDL surface (M2, M7), each opcode a contract kept across egui bumps.
-- A height cache and a one-frame-late correction are state a Go widget must
-  keep right. A wrong estimate shows as a one-frame jump that zapfast, with
-  multipass, does not have (M5).
-- zapfast moves fast. A technique ported from a commit can be revised
-  upstream, and boxer does not follow it after the port.
+- New IDL opcodes (M2, M5, M6, M7) expand the compatibility contract maintained
+  across egui upgrades.
+- Height caching with single-pass scroll adjustment can show a one-frame jump
+  when an estimate misses, unlike zapfast's multipass redraw (M5).
+- Boxer does not track subsequent zapfast revisions automatically after a port.
 
 ### Neutral
 
-- The licence obligation is met by §1.13 whether or not any file ends up
-  close enough to need a header.
-- M3 may close with nothing ported if upstream declines the pull requests.
-  ADR-0332's bounded wait then stands.
+- Recording zapfast's MIT notice in `THIRD_PARTY_NOTICES.md` §1.13 satisfies
+  attribution regardless of whether individual files qualify as translations.
+- M3's upstream PRs may close unmerged; if so, ADR-0332's bounded wait stays in
+  force.
 
 ## Migration — Tier 1
 
-Nothing to migrate. Every surface above is additive. `chatview` state
-gains fields with zero values that mean "not measured".
+Nothing to migrate. Every change is additive, and zero-initialized `chatview`
+height-cache entries mean "unmeasured".
 
 ## Verification plan — Tier 1
 
-- **Lane.** M1 runs in the scene lane (`//go:build integration`) over every
-  capture. M2: a Rust unit test reading `accesskit_update`
-  for each new node kind, plus a scene that waits on an announcement and runs
-  the focus trace. M5: Go unit tests on the height cache. M7's
-  dependency-source check runs in the default CI lane.
-- **What would fail.** A layout invariant broken in any captured state. A
-  live region, active descendant or position missing from the tree. A
-  selection dropped after scrolling. A git source or `[patch]` entry
-  outside the allowlist.
-- **Gap.** M6 has no scene: that a selection survives being scrolled off
-  screen and copied is not checked by a lane. Real screen-reader speech is not
-  tested, only the AccessKit tree it reads. Hidden-window pacing (M3, M4)
-  needs a compositor and is checked by ADR-0332's manual hidden-window
-  procedure.
+- **Lanes:**
+  - M1 runs in the scene lane (`//go:build integration`) across every capture.
+  - M2 runs Rust unit tests inspecting `accesskit_update` for live regions and
+    list metadata, plus a scene asserting live-region announcements and
+    `focusTrace`.
+  - M5 runs Go unit tests on `chatview`'s height cache and virtualization window.
+  - M7's `rust-dep-sources` runs in the default CI lint lane
+    ([`scripts/ci/lint.sh`](../../scripts/ci/lint.sh)), alongside Rust unit
+    tests on `IdleClock` and `max_texture_side` and Go drift tests on shell
+    chords.
+- **Failure conditions:** a layout invariant violation in a strict capture; a
+  missing live region, active descendant, or list position in AccessKit output;
+  a `Cargo.lock` non-crates.io source, `git`/`registry` dependency, or
+  undocumented `[patch.*]` target.
+- **Gaps:** M6 off-screen selection copy lacks an automated scene; actual
+  screen-reader speech is untested beyond the AccessKit tree; hidden-window
+  pacing (M3, M4) requires a real compositor and uses ADR-0332's manual
+  hidden-window check.
 
 ## Status
 
-Proposed — awaiting review by @spx.
+Accepted 2026-12-26. All seven milestones (M1–M7) and porting
+rules (SD1–SD5) are implemented. M1–M2 cover layout invariants, matrix scenes,
+and accessibility opcodes; M3 un-vendored `winit` while tracking upstream PRs;
+M4 adds the `IMZERO2_WAKE_FIFO` wake path ahead of an ADR-0062 cadence
+successor; and M5–M7 deliver `chatview` virtualization, off-screen selection
+retention, wall-clock texture eviction, Linux linear text coverage,
+`horizontalLeftToRight`, `rust-dep-sources`, and shell-chord help generation.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
 ## References
 
-- zapfast, at the surveyed commit:
-  <https://github.com/crmne/zapfast/tree/421d194fb45530ad0811e2b5d81be8f805c47748>
-  (MIT; notice in [THIRD_PARTY_NOTICES.md §1.13](../../THIRD_PARTY_NOTICES.md)).
-- Upstream pull requests tracked under M3: emilk/egui#8631,
-  rust-windowing/winit#4709, rust-windowing/winit#4710.
-- ADR-0062 (render cadence), ADR-0248 (scenes), ADR-0258 (theme at launch),
-  ADR-0267 (Go widget contract), ADR-0269 (operations), ADR-0332 (hidden
-  desktop host).
+- [zapfast at surveyed commit `421d194f`](https://github.com/crmne/zapfast/tree/421d194fb45530ad0811e2b5d81be8f805c47748): MIT-licensed upstream source (notice in [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) §1.13).
+- Upstream pull requests tracked under M3: `emilk/egui#8631`, `rust-windowing/winit#4709`, and `rust-windowing/winit#4710`.
+- [ADR-0062](./0062-imzero2-render-cadence.md): render cadence.
+- [ADR-0248](./0248-imzero2-scenes-one-runner-and-assertions-in-the-trace.md): headless scenes and trace assertions.
+- [ADR-0258](./0258-imzero2-fresh-light-theme-chosen-at-launch.md): light/dark theme selected at launch.
+- [ADR-0267](./0267-imzero2-go-widget-api-contract-immediate-and-semi-retained.md): Go widget API contract.
+- [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md): app operations catalog and post-frame command application.
+- [ADR-0332](./0332-a-hidden-desktop-host-keeps-running-passes.md): hidden desktop host pacing.
+- [ADR-0346](./0346-imzero2-tiled-desktop-dynamic-layouts-over-floating-windows.md): tiled desktop layouts and cell minimums.
+- [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md): §SD6 advisory `cut` layout invariant.

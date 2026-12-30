@@ -363,6 +363,13 @@ func (inst *App) drainSnapshotLoad() {
 		inst.setSnapshotImages(newSnapshotImages(fsys, ref.path, key))
 		inst.snapRef = &ref
 		inst.setStatus("kept your edits to the handed-over text; its images come from " + label)
+	case handed && base != "" && base != text:
+		// The handed text already carried edits relative to the snapshot (for
+		// example from the notebook window): keep the handed text and attach
+		// only the snapshot's images and reference.
+		inst.setSnapshotImages(newSnapshotImages(fsys, ref.path, key))
+		inst.snapRef = &ref
+		inst.setStatus("kept the handed-over edits; its images come from " + label)
 	case inst.editedSince(base):
 		inst.armDiscard(key, "kept what you typed; "+label+" was not loaded — activate it again to discard your edits")
 	default:

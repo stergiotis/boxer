@@ -18,6 +18,7 @@ package pickerbridge
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -45,7 +46,7 @@ type Config struct {
 	StartDir string
 	// TitleOverride replaces the per-op default title ("Open file" /
 	// "Save as" / "Pick folder"). Empty leaves the default. Either way the
-	// requesting app's id is appended (see attributedTitle).
+	// requesting app's name is appended (see attributedTitle).
 	TitleOverride string
 	// ColumnWidths persists the dialogs' column widths (ADR-0151). Build
 	// it with filepicker.NewColumnWidths; the bridge hands it to every
@@ -67,6 +68,10 @@ type Bridge struct {
 
 	picker *filepicker.Dialog
 	curReq *fsbroker.PendingRequest
+	// lastDir is the directory of the last pick, where the next dialog
+	// starts: the person is often after its neighbour. It is the person's
+	// place and stays here; no app is told it.
+	lastDir string
 }
 
 // NewBridge constructs a Bridge with the given config. Idle until Render
@@ -128,6 +133,7 @@ func (inst *Bridge) Render(ids *c.WidgetIdStack) {
 			return
 		}
 		abs := inst.toAbsolute(picked[0])
+		inst.lastDir = pickedDir(action, picked[0])
 		_, err := inst.svc.Resolve(inst.curReq.Id, abs)
 		if err != nil {
 			inst.log.Err(err).Str("reqId", inst.curReq.Id).Msg("pickerbridge: resolve")
@@ -151,17 +157,41 @@ func (inst *Bridge) CurrentRequestId() (id string) {
 	return
 }
 
+// startDir is where the next dialog starts: the directory of the last pick
+// while it is there, the configured one otherwise.
+func (inst *Bridge) startDir() (dir string) {
+	if inst.lastDir != "" {
+		if info, err := fs.Stat(inst.fsys, inst.lastDir); err == nil && info.IsDir() {
+			return inst.lastDir
+		}
+	}
+	return inst.cfg.StartDir
+}
+
+// pickedDir is the directory a pick was made in, or the one picked, as an
+// io/fs path.
+func pickedDir(action filepicker.ActionE, picked string) (dir string) {
+	picked = strings.TrimPrefix(picked, "/")
+	if action == filepicker.ActionPickFolder && picked != "" {
+		return picked
+	}
+	return path.Dir(picked)
+}
+
 // startPicker raises the dialog for req under the frame's id stack. One
 // dialog is in flight at a time, so the scope is a constant: the window
 // keeps its place from one request to the next.
 func (inst *Bridge) startPicker(ids *c.WidgetIdStack, req *fsbroker.PendingRequest) {
 	mode, title := pickerOptionsFor(req.Op, inst.cfg.TitleOverride)
-	title = attributedTitle(title, req.AppId)
+	title = attributedTitle(title, appName(app.Manifests(), req.AppId))
 	inst.picker = filepicker.New(ids, "fs-picker", filepicker.Options{
 		Mode:     mode,
 		FS:       inst.fsys,
-		StartDir: inst.cfg.StartDir,
-		Title:    title,
+		StartDir: inst.startDir(),
+		// Over the whole file system a link leads nowhere else. A narrower
+		// root is a boundary, and following links would step out of it.
+		FollowLinks: inst.cfg.FsRoot == "/",
+		Title:       title,
 		// The pick grants the requesting app a handle: a modal, so no
 		// window can cover the dialog that asks for it.
 		Modal:        true,
@@ -199,9 +229,8 @@ func saveFilenameHint(mode filepicker.ModeE, suggested string) (name string) {
 // so the dispatch logic is testable without spinning up a real egui
 // render context. titleOverride (when non-empty) wins over the
 // op-derived default; the mode is never overridden — write maps to
-// ModeSave, the folder-oriented ops (bundle, watch) map to
-// ModePickFolder, and everything else (read and unknown subjects)
-// stays on ModeOpen.
+// ModeSave, watch maps to ModePickFolder, and everything else (read
+// and unknown subjects) stays on ModeOpen.
 func pickerOptionsFor(op string, titleOverride string) (mode filepicker.ModeE, title string) {
 	mode = filepicker.ModeOpen
 	title = "Open file"
@@ -209,9 +238,6 @@ func pickerOptionsFor(op string, titleOverride string) (mode filepicker.ModeE, t
 	case "write":
 		mode = filepicker.ModeSave
 		title = "Save as"
-	case "bundle":
-		mode = filepicker.ModePickFolder
-		title = "Pick folder"
 	case "watch":
 		mode = filepicker.ModePickFolder
 		title = "Pick folder to watch"
@@ -225,14 +251,35 @@ func pickerOptionsFor(op string, titleOverride string) (mode filepicker.ModeE, t
 // attributedTitle names the requesting app in the picker's title. The picker
 // is the grant prompt (ADR-0026 §SD7): a file the user picks goes to whoever
 // asked, and a request can come from a window that is not the one in front,
-// so the prompt has to say whose it is. The app id is the bus's record of the
-// sender, not a payload claim. Applied after pickerOptionsFor, so a host's
-// TitleOverride replaces the wording and never the attribution.
-func attributedTitle(title string, appId app.AppIdT) (out string) {
-	if appId == "" {
+// so the prompt has to say whose it is. The name comes from the registry by the
+// app id the bus recorded for the sender, not from a payload claim. Applied
+// after pickerOptionsFor, so a host's TitleOverride replaces the wording and
+// never the attribution.
+func attributedTitle(title string, name string) (out string) {
+	if name == "" {
 		return title
 	}
-	return title + " — for " + string(appId)
+	return title + " — for " + name
+}
+
+// appName is what the launcher calls the app. It is the id for an app that is
+// not registered, and for one whose name another app has too: a prompt that
+// grants something may not leave open to which of the two.
+func appName(manifests []app.Manifest, id app.AppIdT) (name string) {
+	for i := range manifests {
+		if manifests[i].Id == id {
+			name = strings.TrimSpace(manifests[i].Display)
+		}
+	}
+	if name == "" {
+		return string(id)
+	}
+	for i := range manifests {
+		if manifests[i].Id != id && strings.EqualFold(strings.TrimSpace(manifests[i].Display), name) {
+			return string(id)
+		}
+	}
+	return
 }
 
 func (inst *Bridge) clearCurrent() {

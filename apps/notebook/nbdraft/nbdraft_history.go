@@ -29,7 +29,9 @@ const (
 	MaxBytes     = 48 << 10
 	MaxRevisions = 200
 	KeptMaxBytes = 60 << 10
-	noteMaxRunes = 120
+	// RevisionMaxBytes bounds one revision of a kept history.
+	RevisionMaxBytes = 1 << 20
+	noteMaxRunes     = 120
 	// historyRawMaxBytes bounds what history compresses, and what restore
 	// decompresses.
 	historyRawMaxBytes = 2 << 20
@@ -82,8 +84,7 @@ type Draft struct {
 	Name string
 	// Revs are the revisions kept, oldest first; they are not changed in place.
 	Revs []Revision
-	// Limit bounds the text in bytes; 0 is MaxBytes. Only a text of MaxBytes
-	// is kept by a closed window.
+	// Limit bounds the text in bytes; 0 is MaxBytes.
 	Limit int
 	// lastN is the highest revision number handed out; a number is not
 	// handed out twice.
@@ -121,15 +122,10 @@ func (inst *Draft) Before(i int) string {
 	return inst.Revs[i-1].Text
 }
 
-// commit makes text the next revision. A text equal to the head's makes
-// none: changed is false and n the head. Whether the writer had read the
-// head is not asked here: the host refuses a command whose writer read an
-// earlier state of what it writes.
-func (inst *Draft) Commit(text string, source SourceE, by string, note string) (n int, changed bool, err error) {
-	return inst.CommitCells(text, source, by, note, nil)
-}
-
-// CommitCells is [Draft.Commit] with the names of the cells the change is in.
+// CommitCells makes text the next revision, noting the names of the cells the
+// change is in. A text equal to the head's makes none: changed is false and n
+// the head. Whether the writer had read the head is not asked here: the host
+// refuses a command whose writer read an earlier state of what it writes.
 func (inst *Draft) CommitCells(text string, source SourceE, by string, note string, cells []string) (n int, changed bool, err error) {
 	head, cur := inst.Head()
 	limit := inst.Limit
@@ -148,19 +144,6 @@ func (inst *Draft) CommitCells(text string, source SourceE, by string, note stri
 	rev := Revision{Text: text, Source: source, By: by, Note: cutNote(note), Cells: cells, AtMs: time.Now().UnixMilli()}
 	rev.First, rev.Last = changedLines(cur, text)
 	return inst.push(rev), true, nil
-}
-
-// revert makes revision to current again, as a new revision.
-func (inst *Draft) Revert(to int, by string) (n int, err error) {
-	text, ok := inst.TextOf(to)
-	if !ok {
-		return 0, eh.Errorf("no revision %d: list_revisions names the ones kept", to)
-	}
-	head, cur := inst.Head()
-	if head == to || text == cur {
-		return head, nil
-	}
-	return inst.push(Revision{Text: text, Source: SourceRevert, By: by, RevertedTo: to, AtMs: time.Now().UnixMilli()}), nil
 }
 
 // push appends rev under the next number and lets go of the oldest
@@ -185,9 +168,9 @@ func (inst *Draft) History(budget int) (encoded string, err error) {
 	}
 	older := inst.Revs[:len(inst.Revs)-1]
 	from, raw := len(older), 0
-	// A revision over MaxBytes is not read back, and nothing before it is
+	// A revision over RevisionMaxBytes is not read back, and nothing before it is
 	// kept without it.
-	for from > 0 && len(older[from-1].Text) <= MaxBytes && raw+len(older[from-1].Text) <= historyRawMaxBytes {
+	for from > 0 && len(older[from-1].Text) <= RevisionMaxBytes && raw+len(older[from-1].Text) <= historyRawMaxBytes {
 		from--
 		raw += len(older[from].Text)
 	}
@@ -242,6 +225,7 @@ func decodeHistory(history string) (revs []Revision, err error) {
 		if zErr != nil {
 			return nil, eh.Errorf("decode the draft's history: %w", zErr)
 		}
+		defer func() { _ = zr.Close() }()
 		// Twice the bound, since JSON escapes what the texts hold.
 		if raw, err = io.ReadAll(io.LimitReader(zr, 2*historyRawMaxBytes+1)); err != nil {
 			return nil, eh.Errorf("decode the draft's history: %w", err)
@@ -258,8 +242,8 @@ func decodeHistory(history string) (revs []Revision, err error) {
 		if r.N <= last {
 			return nil, eh.Errorf("decode the draft's history: revision %d follows %d", r.N, last)
 		}
-		if len(r.Text) > MaxBytes {
-			return nil, eh.Errorf("decode the draft's history: revision %d is over the %d bytes a draft holds", r.N, MaxBytes)
+		if len(r.Text) > RevisionMaxBytes {
+			return nil, eh.Errorf("decode the draft's history: revision %d is over the %d bytes a draft holds", r.N, RevisionMaxBytes)
 		}
 		last = r.N
 	}
@@ -388,6 +372,3 @@ func ValidName(name string) bool {
 	}
 	return true
 }
-
-// DefaultName is what a draft is called until it is named.
-const DefaultName = "untitled"

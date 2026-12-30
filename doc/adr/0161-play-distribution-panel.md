@@ -310,6 +310,27 @@ proposed). The column the statistics are computed over is unchanged.
 The honesty line names a band on the two views that shade one, and says whether
 it stands for a series or for a comparison.
 
+## Update 2026-12-25 — reading the plot
+
+- **A line under the plot** reads it at the pointer: the share of each series at
+  or below a value, the difference and its band at a quantile, a letter-value
+  box, a bin. Unhovered it summarises the selected series, and on Shift it gives
+  W1 against the baseline, which was in the legend.
+- **The chips are the legend.** Each has its series' colour, the same in all four
+  views, and hovering one brings its curve forward. The plot's own legend covered
+  the curves and is off, and with it hiding a series by a click. A click on a
+  curve or a column selects its series, as a click on the chip does.
+- **Long tails.** Where a few far values would take most of the value axis, the
+  first fit leaves them out and the pane says so; a double-click shows all. The
+  axes are fitted again for a new result and, on Shift, for another baseline.
+- **Shift with more than three comparisons** shades only the one whose chip is
+  hovered, as §SD5 has it for the selected series on ECDF.
+- **Constant series** are drawn (a step, a median without boxes) instead of
+  skipped.
+- **Histogram** heights are divided by the series' total weight, so that series
+  of unequal size compare by area.
+- **Labels** drop the column name they all start with; it titles the value axis.
+
 ## Status
 
 Accepted 2026-08-02. Milestones in §Migration; the four adjacent

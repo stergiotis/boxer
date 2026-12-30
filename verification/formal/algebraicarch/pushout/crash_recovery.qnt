@@ -8,16 +8,17 @@
 // and a crash (power loss) that can strike between ANY two steps:
 //
 //   Record/ApplyEnvelope (repo.Repo.commitPatchLocked):
-//     1. clone+Apply            volatile
-//     2. PutEnvelope            DURABLE
-//     3. AppendApplied          DURABLE   <= commit point
-//     4. in-memory commit       volatile
+//     1. clone+Apply                  volatile
+//     2. PutEnvelope + UpdateRetention DURABLE
+//     3. AppendApplied                DURABLE   <= commit point
+//     4. in-memory commit             volatile
 //
 //   Unrecord (repo.Repo.Unrecord):
-//     1. clone+Unapply          volatile  (pre-flight: no applied dependent)
-//     2. SaveSnapshot(next, newApplied)  DURABLE
-//     3. ReplaceApplied(newApplied)      DURABLE   <= commit point
-//     4. in-memory commit       volatile
+//     1. clone+Unapply                volatile  (pre-flight: no applied dependent)
+//     2. SaveSnapshot(next, newApplied) DURABLE
+//     3. ReplaceApplied(newApplied)   DURABLE   <= commit point
+//     4. in-memory commit             volatile
+//     5. UpdateRetention              DURABLE   (post-commit; drops resurrected stamps)
 //   The envelope is KEPT (never deleted) so a rolled-back unrecord replays.
 //
 // On restart repo.Open recovers: load the log; if the snapshot's Applied set
@@ -30,30 +31,33 @@
 // newApplied while the log still holds the old list — newApplied is a subset
 // of the old log (generally NOT a prefix: the unrecorded patch may sit in the
 // middle), so Open restores the snapshot and replays the unrecorded patch's
-// KEPT envelope on top: the unrecord rolls back atomically.
+// KEPT envelope on top: the unrecord rolls back atomically. Because
+// UpdateRetention runs AFTER ReplaceApplied, a crash before step 3 preserves
+// the durable tombstone stamps in the ledger, while a crash between steps 3
+// and 5 leaves only a stale entry that Open reconciles away.
 //
 // REFINEMENT MAP (spec action -> Go):
 //   recordBegin/putEnv/appendLog/memCommit -> repo.Repo.commitPatchLocked
-//   unrecordBegin   -> repo.Repo.Unrecord pre-flight + clone+Unapply
-//   unrSaveSnapshot -> repo.Repo.saveSnapshotLocked(next, newApplied)
-//   unrReplaceLog   -> StorageI.ReplaceApplied (COMMIT POINT)
-//   unrMemCommit    -> in-memory commit (tail of repo.Repo.Unrecord)
-//   checkpoint      -> repo.Repo.Checkpoint
-//   crash           -> power loss + repo.Open recovery (coverage = isSubset)
-//   sweep           -> repo.Repo.Sweep: ONE durable write (the retention
-//                      ledger when the store keeps one, else a snapshot
-//                      when it keeps those, else nothing), then commit
+//   unrecordBegin      -> repo.Repo.Unrecord pre-flight + clone+Unapply
+//   unrSaveSnapshot    -> repo.Repo.saveSnapshotLocked(next, newApplied)
+//   unrReplaceLog      -> StorageI.ReplaceApplied (COMMIT POINT)
+//   unrMemCommit       -> in-memory commit (repo.Repo.Unrecord)
+//   unrUpdateRetention -> repo.Repo.saveRetentionLocked (post-commit)
+//   checkpoint         -> repo.Repo.Checkpoint
+//   crash              -> power loss + repo.Open recovery (coverage = isSubset)
+//   sweep              -> repo.Repo.Sweep: ONE durable write to the retention
+//                         ledger when LedgerEnabled, else strictly in-memory
+//                         (no snapshot write on ledger-less stores, ADR-0220)
 //
-// PURGES (ADR-0220). A Sweep destroys tombstone content; the purge is the
-// one fact about the graph that is NOT a function of the applied set, so
-// replaying envelopes un-does it. The model abstracts a purge to the
-// patch whose content was purged, and carries three purge sets: volatile
-// memPurged, the durable ledgerPurged (the retention ledger's purge
-// flags), and snapPurged inside the snapshot. Two constants select the
-// store shape: LedgerEnabled (Capabilities.RetentionLedger) and
-// SnapshotsEnabled (Capabilities.Snapshots). PurgeDurable is the claim
-// that recovery reproduces memPurged; crash_recovery_unsafe_purge.qnt
-// instantiates the core with both carriers off and shows it fail.
+// PURGES & STAMPS (ADR-0220). A Sweep destroys tombstone content; the purge
+// and the tombstone stamp are the two facts about the graph that are NOT a
+// function of the applied set, so replaying envelopes un-does them. The model
+// abstracts both to sets of patches: memPurged/ledgerPurged/snapPurged and
+// memStamps/ledgerStamps. Two constants select the store shape: LedgerEnabled
+// (Capabilities.RetentionLedger) and SnapshotsEnabled (Capabilities.Snapshots).
+// PurgeDurable and StampDurable claim that recovery reproduces memPurged and
+// memStamps; crash_recovery_unsafe_purge.qnt instantiates the core with
+// LedgerEnabled = false and SnapshotsEnabled = true and shows PurgeDurable fail.
 module crash_recovery_core {
   const LedgerEnabled: bool
   const SnapshotsEnabled: bool
@@ -108,12 +112,14 @@ module crash_recovery_core {
   var hasSnap: bool             // a snapshot exists
   var snapPurged: Set[Patch]    // purge markers inside the snapshot
   var ledgerPurged: Set[Patch]  // purge flags in the retention ledger
+  var ledgerStamps: Set[Patch]  // tombstone stamps in the retention ledger
 
   // ---- Volatile in-memory (lost on crash) --------------------------
   var memApplied: Set[Patch]    // Repo.appliedSet
   var memPurged: Set[Patch]     // patches whose content a Sweep purged
+  var memStamps: Set[Patch]     // patches whose tombstone stamps are held in memory
   var opKind: int               // 0 none, 1 record, 2 unrecord
-  var opPhase: int              // step within the in-flight verb (1..3)
+  var opPhase: int              // step within the in-flight verb (1..4)
   var opPatch: Patch            // the verb's target patch
   var pendingApplied: List[Patch] // unrecord's computed newApplied, carried across its steps
   var pendingState: Set[Patch]    // unrecord's computed post-state
@@ -127,6 +133,7 @@ module crash_recovery_core {
     opKind' = 0, opPhase' = 0, opPatch' = 0,
     pendingApplied' = List(), pendingState' = Set(), corrupt' = false,
     snapPurged' = Set(), ledgerPurged' = Set(), memPurged' = Set(),
+    ledgerStamps' = Set(), memStamps' = Set(),
   }
 
   // ===== RECORD pipeline =====
@@ -140,15 +147,20 @@ module crash_recovery_core {
     snapState' = snapState, hasSnap' = hasSnap, memApplied' = memApplied,
     pendingApplied' = pendingApplied, pendingState' = pendingState, corrupt' = corrupt,
     snapPurged' = snapPurged, ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    ledgerStamps' = ledgerStamps, memStamps' = memStamps,
   }
 
+  // PutEnvelope + pre-commit UpdateRetention (when LedgerEnabled).
   action putEnv = all {
     opKind == 1, opPhase == 1,
-    envStore' = envStore.union(Set(opPatch)), opPhase' = 2,
+    envStore' = envStore.union(Set(opPatch)),
+    ledgerStamps' = (if (LedgerEnabled) ledgerStamps.union(Set(opPatch)) else ledgerStamps),
+    opPhase' = 2,
     appliedLog' = appliedLog, snapApplied' = snapApplied, snapState' = snapState,
     hasSnap' = hasSnap, memApplied' = memApplied, opKind' = opKind, opPatch' = opPatch,
     pendingApplied' = pendingApplied, pendingState' = pendingState, corrupt' = corrupt,
     snapPurged' = snapPurged, ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    memStamps' = memStamps,
   }
 
   action appendLog = all {
@@ -158,16 +170,19 @@ module crash_recovery_core {
     hasSnap' = hasSnap, memApplied' = memApplied, opKind' = opKind, opPatch' = opPatch,
     pendingApplied' = pendingApplied, pendingState' = pendingState, corrupt' = corrupt,
     snapPurged' = snapPurged, ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    ledgerStamps' = ledgerStamps, memStamps' = memStamps,
   }
 
   action memCommit = all {
     opKind == 1, opPhase == 3,
     memApplied' = memApplied.union(Set(opPatch)),
+    memStamps' = memStamps.union(Set(opPatch)),
     opKind' = 0, opPhase' = 0, opPatch' = 0,
     envStore' = envStore, appliedLog' = appliedLog, snapApplied' = snapApplied,
     snapState' = snapState, hasSnap' = hasSnap,
     pendingApplied' = pendingApplied, pendingState' = pendingState, corrupt' = corrupt,
     snapPurged' = snapPurged, ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    ledgerStamps' = ledgerStamps,
   }
 
   // ===== UNRECORD pipeline =====
@@ -185,6 +200,7 @@ module crash_recovery_core {
     envStore' = envStore, appliedLog' = appliedLog, snapApplied' = snapApplied,
     snapState' = snapState, hasSnap' = hasSnap, memApplied' = memApplied, corrupt' = corrupt,
     snapPurged' = snapPurged, ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    ledgerStamps' = ledgerStamps, memStamps' = memStamps,
   }
 
   // SaveSnapshot of the post-unrecord state (DURABLE) — a no-op step
@@ -200,6 +216,7 @@ module crash_recovery_core {
     opKind' = opKind, opPatch' = opPatch,
     pendingApplied' = pendingApplied, pendingState' = pendingState, corrupt' = corrupt,
     ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    ledgerStamps' = ledgerStamps, memStamps' = memStamps,
   }
 
   // ReplaceApplied with newApplied (DURABLE) -- the unrecord COMMIT POINT.
@@ -210,17 +227,36 @@ module crash_recovery_core {
     hasSnap' = hasSnap, memApplied' = memApplied, opKind' = opKind, opPatch' = opPatch,
     pendingApplied' = pendingApplied, pendingState' = pendingState, corrupt' = corrupt,
     snapPurged' = snapPurged, ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    ledgerStamps' = ledgerStamps, memStamps' = memStamps,
   }
 
   // in-memory commit (volatile). Envelope is kept: envStore unchanged.
   action unrMemCommit = all {
     opKind == 2, opPhase == 3,
     memApplied' = pendingState,
-    opKind' = 0, opPhase' = 0, opPatch' = 0,
-    pendingApplied' = List(), pendingState' = Set(),
+    memStamps' = memStamps.exclude(Set(opPatch)),
+    opPhase' = 4,
+    opKind' = opKind, opPatch' = opPatch,
+    pendingApplied' = pendingApplied, pendingState' = pendingState,
     envStore' = envStore, appliedLog' = appliedLog, snapApplied' = snapApplied,
     snapState' = snapState, hasSnap' = hasSnap, corrupt' = corrupt,
     snapPurged' = snapPurged, ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    ledgerStamps' = ledgerStamps,
+  }
+
+  // Post-commit UpdateRetention (DURABLE): drops the unrecorded patch's stamp
+  // AFTER ReplaceApplied has committed. A crash before ReplaceApplied never
+  // reaches this step, preserving the still-applied stamp; a crash between
+  // ReplaceApplied and this step leaves a benign stale entry that Open drops.
+  action unrUpdateRetention = all {
+    opKind == 2, opPhase == 4,
+    ledgerStamps' = (if (LedgerEnabled) ledgerStamps.exclude(Set(opPatch)) else ledgerStamps),
+    opKind' = 0, opPhase' = 0, opPatch' = 0,
+    pendingApplied' = List(), pendingState' = Set(),
+    envStore' = envStore, appliedLog' = appliedLog, snapApplied' = snapApplied,
+    snapState' = snapState, hasSnap' = hasSnap, memApplied' = memApplied, corrupt' = corrupt,
+    snapPurged' = snapPurged, ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    memStamps' = memStamps,
   }
 
   // Checkpoint: snapshot the current stable state (no op in flight).
@@ -234,50 +270,55 @@ module crash_recovery_core {
     opKind' = opKind, opPhase' = opPhase, opPatch' = opPatch,
     pendingApplied' = pendingApplied, pendingState' = pendingState, corrupt' = corrupt,
     ledgerPurged' = ledgerPurged, memPurged' = memPurged,
+    ledgerStamps' = ledgerStamps, memStamps' = memStamps,
   }
 
   // ===== SWEEP =====
 
-  // Sweep purges p's content (p applied, not yet purged) with ONE durable
-  // write before the volatile commit: the ledger if the store keeps one,
-  // else the snapshot if it keeps those, else nothing durable at all.
-  // Modelled as a single step because the engine's write is one call and
-  // a crash before it is "never happened", after it "happened".
+  // Sweep purges p's content (p applied, not yet purged): when LedgerEnabled,
+  // ONE durable write to the retention ledger before the volatile commit; when
+  // not LedgerEnabled, strictly in-memory (no snapshot write — ADR-0220).
   action sweep(p: Patch): bool = all {
     opKind == 0,
     memApplied.contains(p),
     not(memPurged.contains(p)),
     memPurged' = memPurged.union(Set(p)),
     ledgerPurged' = (if (LedgerEnabled) memPurged.union(Set(p)) else ledgerPurged),
-    hasSnap' = (hasSnap or (not(LedgerEnabled) and SnapshotsEnabled)),
-    snapApplied' = (if (not(LedgerEnabled) and SnapshotsEnabled) appliedLog else snapApplied),
-    snapState' = (if (not(LedgerEnabled) and SnapshotsEnabled) memApplied else snapState),
-    snapPurged' = (if (not(LedgerEnabled) and SnapshotsEnabled) memPurged.union(Set(p)) else snapPurged),
+    hasSnap' = hasSnap,
+    snapApplied' = snapApplied,
+    snapState' = snapState,
+    snapPurged' = snapPurged,
     envStore' = envStore, appliedLog' = appliedLog, memApplied' = memApplied,
     opKind' = opKind, opPhase' = opPhase, opPatch' = opPatch,
     pendingApplied' = pendingApplied, pendingState' = pendingState, corrupt' = corrupt,
+    ledgerStamps' = ledgerStamps, memStamps' = memStamps,
   }
 
-  // crash: power loss wipes volatile state; Open recovers from durable storage.
-  action crash = all {
-    // (parenthesised: `x' = a or b` would parse as `(x' = a) or b`)
-    corrupt'    = (logHasDup(appliedLog)
-                   or not(replayNeedsEnv(hasSnap, snapApplied, appliedLog).subseteq(envStore))),
-    memApplied' = recoveredSet(hasSnap, snapApplied, snapState, appliedLog),
-    memPurged'  = recoveredPurged(hasSnap, snapApplied, snapPurged, ledgerPurged, appliedLog,
-                                  recoveredSet(hasSnap, snapApplied, snapState, appliedLog)),
-    opKind' = 0, opPhase' = 0, opPatch' = 0,
-    pendingApplied' = List(), pendingState' = Set(),
-    envStore' = envStore, appliedLog' = appliedLog, snapApplied' = snapApplied,
-    snapState' = snapState, hasSnap' = hasSnap,
-    snapPurged' = snapPurged, ledgerPurged' = ledgerPurged,
+  // crash: power loss wipes volatile state; Open recovers from durable storage
+  // and reconciles the retention ledger against the recovered applied set.
+  action crash = {
+    val rec = recoveredSet(hasSnap, snapApplied, snapState, appliedLog)
+    all {
+      // (parenthesised: `x' = a or b` would parse as `(x' = a) or b`)
+      corrupt'      = (logHasDup(appliedLog)
+                       or not(replayNeedsEnv(hasSnap, snapApplied, appliedLog).subseteq(envStore))),
+      memApplied'   = rec,
+      memPurged'    = recoveredPurged(hasSnap, snapApplied, snapPurged, ledgerPurged, appliedLog, rec),
+      memStamps'    = (if (LedgerEnabled) ledgerStamps.intersect(rec) else Set()),
+      ledgerStamps' = (if (LedgerEnabled) ledgerStamps.intersect(rec) else ledgerStamps),
+      opKind' = 0, opPhase' = 0, opPatch' = 0,
+      pendingApplied' = List(), pendingState' = Set(),
+      envStore' = envStore, appliedLog' = appliedLog, snapApplied' = snapApplied,
+      snapState' = snapState, hasSnap' = hasSnap,
+      snapPurged' = snapPurged, ledgerPurged' = ledgerPurged,
+    }
   }
 
   action step =
     nondet p = Patches.oneOf()
     any {
       recordBegin(p), putEnv, appendLog, memCommit,
-      unrecordBegin(p), unrSaveSnapshot, unrReplaceLog, unrMemCommit,
+      unrecordBegin(p), unrSaveSnapshot, unrReplaceLog, unrMemCommit, unrUpdateRetention,
       checkpoint, sweep(p), crash,
     }
 
@@ -320,13 +361,19 @@ module crash_recovery_core {
   // THE PURGE-DURABILITY RESULT: with no verb in flight, a crash right now
   // would reconstruct exactly the purge set in memory — a Sweep that has
   // returned cannot un-happen. Holds when the store keeps a ledger (the
-  // ADR-0220 guarantee) and, as it happens, when it keeps only snapshots
-  // (every snapshot write carries memPurged); fails with neither carrier
-  // — crash_recovery_unsafe_purge.qnt.
+  // ADR-0220 guarantee); fails without a ledger even when snapshots are
+  // enabled — crash_recovery_unsafe_purge.qnt.
   val PurgeDurable =
     (opKind == 0) implies
       (recoveredPurged(hasSnap, snapApplied, snapPurged, ledgerPurged, appliedLog,
                        recoveredSet(hasSnap, snapApplied, snapState, appliedLog)) == memPurged)
+
+  // THE STAMP-DURABILITY RESULT: when the store keeps a retention ledger and
+  // no verb is in flight, every applied patch's tombstone stamp is durable in
+  // the ledger (including across crashes inside Unrecord before ReplaceApplied).
+  val StampDurable =
+    (opKind == 0 and LedgerEnabled) implies
+      (ledgerStamps.intersect(listToSet(appliedLog)) == memStamps and memStamps == memApplied)
 
   val Safety = and {
     NoCorruption,
@@ -338,6 +385,7 @@ module crash_recovery_core {
     RecoveryCorrect,
     PurgedApplied,
     PurgeDurable,
+    StampDurable,
   }
 
   // ===== WITNESS RUNS =====
@@ -356,13 +404,14 @@ module crash_recovery_core {
     init
       .then(recordBegin(1)).then(putEnv).then(appendLog).then(memCommit)
       .then(recordBegin(2)).then(putEnv).then(appendLog).then(memCommit)
-      .then(unrecordBegin(2)).then(unrSaveSnapshot).then(unrReplaceLog).then(unrMemCommit)
+      .then(unrecordBegin(2)).then(unrSaveSnapshot).then(unrReplaceLog).then(unrMemCommit).then(unrUpdateRetention)
       .expect(memApplied == Set(1) and appliedLog == List(1))
 
   // ATOMICITY — crash BEFORE ReplaceApplied, unrecording the MIDDLE patch 2.
   // The snapshot's applied list [1,3] is a subset (not a prefix) of the
   // durable log [1,2,3], so Open RESTORES it and replays the one uncovered
-  // entry, 2, from its kept envelope: the unrecord rolls back to {1,2,3}.
+  // entry, 2, from its kept envelope: the unrecord rolls back to {1,2,3} and
+  // preserves its durable retention stamp.
   run unrecordRollbackOnCrashTest =
     init
       .then(recordBegin(1)).then(putEnv).then(appendLog).then(memCommit)
@@ -372,8 +421,8 @@ module crash_recovery_core {
       .then(crash)
       .expect(memApplied == Set(1, 2, 3) and appliedLog == List(1, 2, 3) and not(corrupt))
 
-  // ATOMICITY — crash AFTER ReplaceApplied: the unrecord is durable; recovery
-  // keeps it backed out.
+  // ATOMICITY — crash AFTER ReplaceApplied (before unrUpdateRetention):
+  // the unrecord is durable and Open reconciles the stale stamp away.
   run unrecordDurableAfterCrashTest =
     init
       .then(recordBegin(1)).then(putEnv).then(appendLog).then(memCommit)
@@ -407,6 +456,16 @@ module crash_recovery {
       .then(sweep(2))
       .then(crash)
       .expect(memPurged == Set(2) and memApplied == Set(1, 2) and not(corrupt))
+
+  // STAMP DURABILITY — crashing inside Unrecord before ReplaceApplied preserves
+  // patch 2's tombstone stamp in the ledger.
+  run unrecordRollbackKeepsStampTest =
+    init
+      .then(recordBegin(1)).then(putEnv).then(appendLog).then(memCommit)
+      .then(recordBegin(2)).then(putEnv).then(appendLog).then(memCommit)
+      .then(unrecordBegin(2)).then(unrSaveSnapshot)
+      .then(crash)
+      .expect(memStamps == Set(1, 2) and ledgerStamps == Set(1, 2) and not(corrupt))
 }
 
 // A ledger without snapshots — the append-only / structured store shape

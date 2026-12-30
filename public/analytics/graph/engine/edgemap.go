@@ -38,8 +38,9 @@ const DefaultDenseFraction = 1.0 / 20
 type EdgeMapOptions struct {
 	// Direction selects the adjacency followed. Zero is DirectionOut.
 	Direction DirectionE
-	// DenseFraction overrides [DefaultDenseFraction]; a value of 1 or more
-	// never pulls, a value of 0 always pulls.
+	// DenseFraction overrides [DefaultDenseFraction]; 0 uses
+	// [DefaultDenseFraction], a value of 1 or more never pulls, and a
+	// negative value (or ForcePull) always pulls.
 	DenseFraction float64
 	// ForcePull or ForcePush fix the sweep regardless of the frontier size.
 	ForcePull bool
@@ -121,26 +122,38 @@ func (e *Engine) degree(g *csr.Graph, v int32, dir DirectionE) int64 {
 	}
 }
 
-// push runs serially over the frontier's edges in ascending (s, d) order.
+// push runs serially over the frontier's edges in ascending (s, d) order
+// in O(|frontier| + deg(frontier)) time using generation-stamped scratch.
 func (e *Engine) push(g *csr.Graph, frontier *Subset, f EdgeFuncs, dir DirectionE, next *Subset) {
 	n := g.NumVertices()
-	if cap(e.next) < n {
-		e.next = make([]bool, n)
+	if cap(e.pushStamp) < n {
+		e.pushStamp = make([]uint32, n)
+		e.pushGen = 0
+	} else if len(e.pushStamp) < n {
+		clear(e.pushStamp[len(e.pushStamp):n])
+		e.pushStamp = e.pushStamp[:n]
 	}
-	mark := e.next[:n]
-	clear(mark)
+	stamp := e.pushStamp[:n]
+	e.pushGen++
+	if e.pushGen == 0 {
+		clear(stamp)
+		e.pushGen = 1
+	}
+	gen := e.pushGen
+	e.pushList = e.pushList[:0]
 	buf := make([]int32, 0, 64)
 	for _, s := range frontier.Sparse() {
 		for _, d := range Forward(g, s, dir, &buf) {
 			if f.Cond != nil && !f.Cond(d) {
 				continue
 			}
-			if f.Update(s, d) {
-				mark[d] = true
+			if f.Update(s, d) && stamp[d] != gen {
+				stamp[d] = gen
+				e.pushList = append(e.pushList, d)
 			}
 		}
 	}
-	next.SetDense(mark)
+	next.SetSparse(e.pushList)
 }
 
 // Forward returns the neighbours of s in the sweep direction, ascending.

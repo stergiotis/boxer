@@ -91,7 +91,8 @@ func (lg *lineGraph) matcher(opts MatchOptions) *Matcher {
 
 func TestCandidatesAreNearestFirstWithinRadius(t *testing.T) {
 	lg := newLineGraph(t, 5, 5, 100)
-	c := lg.index.Candidates(150, 3, 60, 4, nil, nil)
+	sq := NewSnapQuery(lg.index)
+	c := sq.Candidates(150, 3, 60, 4, nil, nil)
 	require.NotEmpty(t, c)
 	for i := 1; i < len(c); i++ {
 		require.LessOrEqual(t, c[i-1].Dist, c[i].Dist)
@@ -101,7 +102,7 @@ func TestCandidatesAreNearestFirstWithinRadius(t *testing.T) {
 	for _, s := range c {
 		require.LessOrEqual(t, s.Dist, 60.0)
 	}
-	require.Empty(t, lg.index.Candidates(150, 3, 60, 4, func(int32) bool { return false }, nil))
+	require.Empty(t, sq.Candidates(150, 3, 60, 4, func(int32) bool { return false }, nil))
 }
 
 // A noisy walk along a known path over the lattice: the matcher must put

@@ -805,3 +805,36 @@ func TestDeleteTableAndTablesLRUCap(t *testing.T) {
 	r.Resolve("tbl-079", []Column{colA}, 12, []float64{99})
 	assert.Greater(t, r.Epoch("tbl-079"), before)
 }
+
+func TestLookup_SideEffectFreePrecedenceAndClamp(t *testing.T) {
+	store := statestore.NewMemory()
+	r, err := New(t.Context(), store, Opts{AppId: "play", MinPoints: 30, MaxPoints: 300})
+	require.NoError(t, err)
+	cols := []Column{colA, colB, {Name: "c", Type: "String"}}
+
+	ws, has := r.Lookup("tbl", cols, 12)
+	assert.Equal(t, []float64{0, 0, 0}, ws)
+	assert.Equal(t, []bool{false, false, false}, has)
+	assert.NotContains(t, r.tables, "tbl", "Lookup must not allocate per-table baseline state")
+	assert.Zero(t, r.Epoch("tbl"))
+
+	require.NoError(t, store.WriteColumnWidth(t.Context(), statestore.ColumnWidthRow{
+		AppId: "play", Tier: statestore.ColWidthTierColumn, ColumnKey: colA.Key(), Points: 500, FontSize: 12,
+	}))
+	require.NoError(t, store.WriteColumnWidth(t.Context(), statestore.ColumnWidthRow{
+		AppId: "play", Tier: statestore.ColWidthTierShape, Scope: ShapeHash(cols), ColumnKey: colB.Key(), Points: 100, FontSize: 10,
+	}))
+	require.NoError(t, r.Load())
+
+	ws, has = r.Lookup("tbl", cols, 15)
+	assert.Equal(t, []bool{true, true, false}, has)
+	assert.Equal(t, 300.0, ws[0], "clamped to MaxPoints")
+	assert.InDelta(t, 150.0, ws[1], 1e-9, "rescaled from FontSize 10 to 15")
+	assert.Zero(t, ws[2])
+	assert.Zero(t, r.Epoch("tbl"), "Lookup must not bump the table epoch")
+
+	var nilResolver *Resolver
+	nws, nhas := nilResolver.Lookup("tbl", cols, 12)
+	assert.Equal(t, []float64{0, 0, 0}, nws)
+	assert.Equal(t, []bool{false, false, false}, nhas)
+}

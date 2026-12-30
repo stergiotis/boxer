@@ -103,7 +103,11 @@ func adhocReadPlane(t *testing.T) (svc *adhocdata.Service, queryURL string) {
 	// exemption, which is what lets a CONFINED run reach this endpoint — so
 	// setting it here is not test scaffolding, it is the condition under test.
 	introspect.SetLocalQueryEndpoint(queryURL)
-	t.Cleanup(func() { introspect.SetLocalQueryEndpoint("") })
+	introspect.SetLocalQueryToken(srv.SealedToken())
+	t.Cleanup(func() {
+		introspect.SetLocalQueryEndpoint("")
+		introspect.SetLocalQueryToken("")
+	})
 	return
 }
 

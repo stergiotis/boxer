@@ -45,17 +45,29 @@ func PriorFromSample(vals []float64) (prior NormalGammaPrior, err error) {
 		return
 	}
 	var mean float64
-	for _, v := range vals {
-		mean += v
+	for i, v := range vals {
+		mean += (v - mean) / float64(i+1)
 	}
-	mean /= float64(n)
-	var m2 float64
+	var maxDev float64
 	for _, v := range vals {
-		m2 += (v - mean) * (v - mean)
+		maxDev = max(maxDev, math.Abs(v-mean))
 	}
-	variance := m2 / float64(n-1)
-	if variance <= 0 {
+	if maxDev == 0 {
 		err = eb.Build().Int("len", n).Errorf("the sample has no variation to scale a prior with")
+		return
+	}
+	if math.IsInf(maxDev, 0) || math.IsNaN(maxDev) {
+		err = eb.Build().Int("len", n).Errorf("the sample spans more than a float can hold")
+		return
+	}
+	var scaledM2 float64
+	for _, v := range vals {
+		s := (v - mean) / maxDev
+		scaledM2 += s * s
+	}
+	variance := maxDev * maxDev * (scaledM2 / float64(n-1))
+	if !(variance > 0) || math.IsInf(variance, 0) {
+		err = eb.Build().Int("len", n).Errorf("the sample variance is not finite and positive")
 		return
 	}
 	prior = NormalGammaPrior{Mean: mean, Kappa: 1, Alpha: 1, Beta: variance}
@@ -79,7 +91,7 @@ type BocpdConfig struct {
 	MaxRun int32
 	// Lag is the window of [BocpdReading.RecentChange]: the reading is the
 	// probability that the current regime began within the last Lag samples.
-	// Zero accepts 1.
+	// Zero accepts 1. Must be strictly less than MaxRun.
 	Lag int32
 }
 
@@ -169,6 +181,10 @@ func NewBocpd(cfg BocpdConfig) (inst *Bocpd, err error) {
 	}
 	maxRun := max(int(limit), 2)
 	lag := max(int(cfg.Lag), 1)
+	if lag >= maxRun {
+		err = eb.Build().Int("lag", lag).Int("maxRun", maxRun).Errorf("lag must be strictly less than maxRun")
+		return
+	}
 	inst = &Bocpd{
 		hazard:  1 / cfg.ExpectedRun,
 		lag:     lag,
@@ -197,13 +213,39 @@ func NewBocpd(cfg BocpdConfig) (inst *Bocpd, err error) {
 	return
 }
 
-// predictive returns the density of v under the hypothesis holding r samples.
-func (inst *Bocpd) predictive(r int, v float64) (density float64) {
-	d := v - inst.mean[r]
+// logPredictive returns the log density of v under the hypothesis holding r
+// samples, staying finite without underflow or overflow even for extreme shifts.
+func (inst *Bocpd) logPredictive(r int, v float64) float64 {
+	d := math.Abs(v - inst.mean[r])
 	k := inst.kappa[r]
 	b := inst.beta[r]
-	density = math.Exp(inst.lnorm[r] - 0.5*math.Log(b) - (inst.alpha[r]+0.5)*math.Log1p(d*d*k/(2*b*(k+1))))
-	return
+	denom := 2 * b * (k + 1) / k
+	var logQuad float64
+	if d == 0 {
+		logQuad = 0
+	} else {
+		ratio := d / math.Sqrt(denom)
+		if math.IsInf(ratio, 0) || math.IsInf(ratio*ratio, 0) {
+			// log(1 + d²/denom) ≈ 2*log(d) - log(denom) when d²/denom >> 1.
+			logQuad = 2*math.Log(d) - math.Log(denom)
+		} else {
+			logQuad = math.Log1p(ratio * ratio)
+		}
+	}
+	return inst.lnorm[r] - 0.5*math.Log(b) - (inst.alpha[r]+0.5)*logQuad
+}
+
+func bocpdLogAddExp(a, b float64) float64 {
+	if math.IsInf(a, -1) {
+		return b
+	}
+	if math.IsInf(b, -1) {
+		return a
+	}
+	if a < b {
+		a, b = b, a
+	}
+	return a + math.Log1p(math.Exp(b-a))
 }
 
 // Push feeds one sample and returns the posterior after it. A sample that is
@@ -215,9 +257,13 @@ func (inst *Bocpd) Push(v float64) (reading BocpdReading, err error) {
 	}
 	inst.count++
 	top := inst.maxRun
-	// Only the slots this sample can reach are written and read.
-	next := inst.scratch
-	clear(next[:min(inst.active+2, top+1)])
+	newActive := min(inst.active+1, top)
+	logNext := inst.scratch
+	negInf := math.Inf(-1)
+	for r := 0; r <= newActive; r++ {
+		logNext[r] = negInf
+	}
+
 	// A change: whatever the run was, this sample starts a new one and is
 	// scored under the prior. The first sample has nothing before it, so it
 	// starts a run with certainty.
@@ -229,12 +275,21 @@ func (inst *Bocpd) Push(v float64) (reading BocpdReading, err error) {
 		}
 		total *= inst.hazard
 	}
-	next[1] = total * inst.predictive(0, v)
+	if total > 0 {
+		logNext[1] = math.Log(total) + inst.logPredictive(0, v)
+	}
 	// Growth: the run continues and the sample is scored under what the run
 	// has learned. The longest hypothesis grows into itself.
+	logStay := math.Log1p(-inst.hazard)
 	for r := 1; r <= inst.active; r++ {
-		next[min(r+1, top)] += inst.prob[r] * (1 - inst.hazard) * inst.predictive(r, v)
+		if inst.prob[r] <= 0 {
+			continue
+		}
+		dst := min(r+1, top)
+		lg := math.Log(inst.prob[r]) + logStay + inst.logPredictive(r, v)
+		logNext[dst] = bocpdLogAddExp(logNext[dst], lg)
 	}
+
 	// Sufficient statistics, from the longest run down so each write reads a
 	// value not yet overwritten. The top hypothesis keeps its own statistics
 	// once it exists; the one arriving from below is merged into it by mass
@@ -249,23 +304,35 @@ func (inst *Bocpd) Push(v float64) (reading BocpdReading, err error) {
 	if hadTop {
 		inst.absorb(top, top, v)
 	}
-	inst.active = min(inst.active+1, top)
-	var sum float64
+	inst.active = newActive
+
+	maxLog := negInf
 	for r := 1; r <= inst.active; r++ {
-		sum += next[r]
+		if !math.IsNaN(logNext[r]) && logNext[r] > maxLog {
+			maxLog = logNext[r]
+		}
 	}
-	if !(sum > 0) {
-		// Every hypothesis gave the sample a density of zero in floating
-		// point. The sample is then beyond what any regime on record explains,
-		// which the model can only read as a new one.
-		clear(next[:inst.active+1])
-		next[1], sum = 1, 1
+	var sum float64
+	if !math.IsInf(maxLog, -1) && !math.IsInf(maxLog, 1) {
+		for r := 1; r <= inst.active; r++ {
+			if math.IsInf(logNext[r], -1) || math.IsNaN(logNext[r]) {
+				logNext[r] = 0
+				continue
+			}
+			p := math.Exp(logNext[r] - maxLog)
+			logNext[r] = p
+			sum += p
+		}
+	}
+	if !(sum > 0) || math.IsInf(sum, 0) || math.IsNaN(sum) {
+		clear(logNext[:inst.active+1])
+		logNext[1], sum = 1, 1
 	}
 	inv := 1 / sum
 	mapRun, mapProb, recent := 1, -1.0, 0.0
 	for r := 1; r <= inst.active; r++ {
-		p := next[r] * inv
-		next[r] = p
+		p := logNext[r] * inv
+		logNext[r] = p
 		if p > mapProb {
 			mapRun, mapProb = r, p
 		}
@@ -273,7 +340,7 @@ func (inst *Bocpd) Push(v float64) (reading BocpdReading, err error) {
 			recent += p
 		}
 	}
-	inst.prob, inst.scratch = next, inst.prob
+	inst.prob, inst.scratch = logNext, inst.prob
 	reading.RecentChange = min(recent, 1)
 	reading.MapRun = int32(mapRun)
 	return
@@ -283,7 +350,20 @@ func (inst *Bocpd) Push(v float64) (reading BocpdReading, err error) {
 func (inst *Bocpd) absorb(src int, dst int, v float64) {
 	k := inst.kappa[src]
 	d := v - inst.mean[src]
-	beta := inst.beta[src] + k*d*d/(2*(k+1))
+	weight := k / (2 * (k + 1))
+	var add float64
+	if math.IsInf(d, 0) {
+		add = math.MaxFloat64 / 4
+	} else {
+		add = weight * d * d
+		if math.IsInf(add, 0) {
+			add = math.MaxFloat64 / 4
+		}
+	}
+	beta := inst.beta[src] + add
+	if math.IsInf(beta, 0) {
+		beta = math.MaxFloat64 / 4
+	}
 	if src == dst {
 		// The truncated hypothesis keeps the sample count of its slot, so its
 		// sum of squares is scaled back to that count; otherwise it would grow
@@ -292,7 +372,11 @@ func (inst *Bocpd) absorb(src int, dst int, v float64) {
 		beta *= a / (a + 0.5)
 	}
 	inst.beta[dst] = beta
-	inst.mean[dst] = inst.mean[src] + d/(k+1)
+	nextMean := inst.mean[src] + d/(k+1)
+	if math.IsInf(nextMean, 0) || math.IsNaN(nextMean) {
+		nextMean = inst.mean[src]
+	}
+	inst.mean[dst] = nextMean
 }
 
 // Posterior copies the current run-length posterior into dst: dst[r−1] is the

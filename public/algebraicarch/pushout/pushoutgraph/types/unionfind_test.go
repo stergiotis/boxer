@@ -281,3 +281,56 @@ func TestUnionFind_MembersAfterMultipleUnions(t *testing.T) {
 		}
 	}
 }
+
+func TestUnionFind_RemoveComponentAndClone(t *testing.T) {
+	uf := NewUnionFind()
+	a, b, c, d := nid("uf11", 0), nid("uf11", 1), nid("uf11", 2), nid("uf11", 3)
+	uf.Union(a, b)
+	uf.Union(c, d)
+
+	cp := uf.Clone()
+	uf.RemoveComponent(a)
+	if uf.Contains(a) || uf.Contains(b) {
+		t.Fatal("RemoveComponent should remove every member of the component")
+	}
+	if !uf.SameSet(c, d) {
+		t.Fatal("RemoveComponent should leave unrelated components intact")
+	}
+	if !cp.SameSet(a, b) || !cp.SameSet(c, d) {
+		t.Fatal("Clone must remain independent of mutations to original")
+	}
+}
+
+func TestUnionFind_ConcurrentReadOnly(t *testing.T) {
+	uf := NewUnionFind()
+	nodes := make([]NodeID, 32)
+	for i := range nodes {
+		nodes[i] = nid("uf_conc", uint64(i))
+		uf.Add(nodes[i])
+	}
+	for i := 1; i < len(nodes); i += 2 {
+		uf.Union(nodes[i-1], nodes[i])
+	}
+	for i := 2; i < len(nodes); i += 4 {
+		uf.Union(nodes[i-2], nodes[i])
+	}
+
+	done := make(chan struct{}, 8)
+	for range 8 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			reps := uf.Representatives()
+			for _, rep := range reps {
+				members := uf.Members(rep)
+				for _, m := range members {
+					if uf.FindReadOnly(m) != rep {
+						t.Errorf("FindReadOnly(%v) != %v", m, rep)
+					}
+				}
+			}
+		}()
+	}
+	for range 8 {
+		<-done
+	}
+}

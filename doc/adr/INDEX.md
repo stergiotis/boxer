@@ -264,7 +264,7 @@ withdrawn, deferred — is described in the
 | [0248](./0248-imzero2-scenes-one-runner-and-assertions-in-the-trace.md) | imzero2 scenes — one runner, a scene document, and assertions in the trace | accepted | 2026-09-19 |  |
 | [0249](./0249-vector-fields-on-the-map-particles-over-a-batched-segment-opcode.md) | vector fields on the map — Go-advected particles over a batched segment opcode | accepted | 2026-09-19 |  |
 | [0250](./0250-a-sql-backed-vector-field-source-and-plays-vector-field-pane.md) | a SQL-backed vector-field source, and play's Vector field pane over a named CTE | accepted | 2026-09-20 |  |
-| [0251](./0251-a-time-strip-for-stepped-series.md) | a time strip for stepped series | proposed | 2026-09-20 |  |
+| [0251](./0251-a-time-strip-for-stepped-series.md) | a time strip for stepped series | accepted | 2026-09-20 |  |
 | [0252](./0252-stevedore-routing-failure-and-state-handling-for-framework-driven-ingestion.md) | stevedore — routing, failure and state handling for ingestion processors driven by a streaming framework | accepted | 2026-09-22 |  |
 | [0253](./0253-introspection-table-reads-as-a-bus-capability.md) | Introspection table reads as a bus capability — `keelson.query.<table>` | accepted | 2026-09-22 |  |
 | [0254](./0254-model-inference-as-a-keelson-capability.md) | Model inference as a keelson capability — `llm.<verb>`, and what a model may touch | accepted | 2026-09-23 |  |
@@ -287,7 +287,7 @@ withdrawn, deferred — is described in the
 | [0271](./0271-jackstay-row-filters-and-packs.md) | jackstay — per-table row filters, and packs that carry a sync between hosts | accepted | 2026-10-02 |  |
 | [0272](./0272-limit-launchable-apps-with-a-sql-predicate.md) | Limit the launchable apps with a SQL predicate | accepted | 2026-10-02 |  |
 | [0273](./0273-imzero2-ids-button-kinds.md) | imzero2 — button kinds named by role, coloured from the IDS palette | accepted | 2026-10-02 |  |
-| [0274](./0274-sql-applets-as-agent-operable-windows.md) | SQL applets as windows an agent can operate | proposed | 2026-10-03 |  |
+| [0274](./0274-sql-applets-as-agent-operable-windows.md) | SQL applets as windows an agent can operate | accepted | 2026-10-03 |  |
 | [0275](./0275-imzero2-window-arrangement-rust-reports-go-decides.md) | Window arrangement — Rust reports geometry, Go decides placement | accepted | 2026-10-04 |  |
 | [0276](./0276-agents-read-and-arrange-windows.md) | Agents read windows from keelson and arrange them under a task grant | accepted | 2026-10-04 |  |
 | [0277](./0277-one-audit-trail-for-model-calls-and-agent-work.md) | One audit trail for model calls and agent work — shared components, always written | accepted | 2026-10-04 |  |
@@ -372,11 +372,11 @@ withdrawn, deferred — is described in the
 | [0356](./0356-geodesy-wgs84-ecef-and-local-tangent-frames-as-a-science-package.md) | geodesy — WGS84, ECEF and local tangent frames as a science package | accepted | 2026-11-04 |  |
 | [0357](./0357-a-model-call-names-the-journal-entry-written-before-it.md) | A model call names the journal entry written before it | accepted | 2026-11-04 |  |
 | [0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md) | Asynchronous operations — a pending outcome, and a turn a completion wakes | accepted | 2026-11-04 |  |
-| [0359](./0359-egui-console-a-terminal-widget-over-a-vendored-vt-core.md) | egui-console — a terminal widget over a vendored VT core | proposed | 2026-11-06 |  |
+| [0359](./0359-egui-console-a-terminal-widget-over-a-vendored-vt-core.md) | egui-console — a terminal widget over a vendored VT core | accepted | 2026-11-06 |  |
 | [0360](./0360-kernels-composite-data-products-as-keelson-calls-with-relation-arguments-under-a-governor-the-deployment-picks.md) | kernels — composite data products as keelson calls with relation arguments, under a governor the deployment picks | proposed | 2026-11-07 |  |
 | [0361](./0361-the-playground-is-a-launch-kind-the-runtime-owns-and-the-host-resolves.md) | The playground is a launch kind the runtime owns and the host resolves | accepted | 2026-11-07 |  |
 | [0362](./0362-dependency-updates-land-as-gated-local-commits.md) | Dependency updates land as gated local commits; Dependabot only alerts | accepted | 2026-11-07 |  |
-| [0363](./0363-porting-from-an-end-user-egui-application.md) | Porting from an end-user egui application | proposed | 2026-11-08 |  |
+| [0363](./0363-porting-from-an-end-user-egui-application.md) | Porting from an end-user egui application | accepted | 2026-11-08 |  |
 | [0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md) | Chatlets — the chat specialised by a committed markdown document | accepted | 2026-11-08 |  |
 | [0365](./0365-external-edit-a-text-handed-to-the-hosts-editor-app-and-each-save-returned.md) | External edit — a text handed to the host's editor app, each save returned | accepted | 2026-11-09 |  |
 | [0366](./0366-the-facts-envelope-says-what-a-row-is-where-it-lives-and-how-long.md) | The facts envelope says what a row is, where it lives and how long | superseded | 2026-11-09 | ADR-0397, ADR-0402, ADR-0405 |
@@ -388,31 +388,31 @@ withdrawn, deferred — is described in the
 | [0372](./0372-audio-output-for-the-browser-hosts-a-host-provided-sink-and-a-side-lane.md) | Audio output for the browser hosts — a host-provided sink, a side lane beside FFFI2, one player in the viewer page | accepted | 2026-11-14 |  |
 | [0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) | An image viewer — samples apart from presentation, mapped in Go, shipped as tiles | accepted | 2026-11-14 |  |
 | [0374](./0374-imageview-shows-a-tile-source-and-the-decoder-streams-into-one.md) | imageview shows a tile source, and the decoder streams into one | accepted | 2026-11-15 |  |
-| [0375](./0375-an-app-states-its-maturity-a-grade-on-the-manifest-and-two-columns-on-keelson-apps.md) | An app states its maturity — a grade on the manifest, and two columns on keelson.apps | proposed | 2026-11-15 |  |
-| [0376](./0376-a-deployment-restates-app-properties-by-a-sql-override-over-keelson-apps.md) | A deployment restates app properties by a SQL override over keelson.apps | proposed | 2026-11-17 |  |
-| [0377](./0377-query-endpoints-a-process-serves-to-its-own-apps-are-listed-by-name.md) | Query endpoints a process serves to its own apps are listed by name | proposed | 2026-11-17 |  |
+| [0375](./0375-an-app-states-its-maturity-a-grade-on-the-manifest-and-two-columns-on-keelson-apps.md) | An app states its maturity — a grade on the manifest, and two columns on keelson.apps | accepted | 2026-11-15 |  |
+| [0376](./0376-a-deployment-restates-app-properties-by-a-sql-override-over-keelson-apps.md) | A deployment restates app properties by a SQL override over keelson.apps | accepted | 2026-11-17 |  |
+| [0377](./0377-query-endpoints-a-process-serves-to-its-own-apps-are-listed-by-name.md) | Query endpoints a process serves to its own apps are listed by name | accepted | 2026-11-17 |  |
 | [0378](./0378-dashboardlets-a-kind-for-a-dashboard-minted-from-a-committed-document.md) | Dashboardlets — a kind for a dashboard minted from a committed document | accepted | 2026-11-17 |  |
 | [0379](./0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md) | The chat window — one place for a decision, assertion ids unique per conversation, and what the person reads | accepted | 2026-11-17 |  |
-| [0380](./0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md) | Live notebooks — a notebook's records computed when it is read, and shown as a bound notebook | proposed | 2026-11-17 |  |
+| [0380](./0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md) | Live notebooks — a notebook's records computed when it is read, and shown as a bound notebook | accepted | 2026-11-17 |  |
 | [0381](./0381-what-one-approval-covers-endpoints-host-tables-launch-counts-and-standing-permissions.md) | What one approval covers — a window's endpoint, host tables by class, launch counts and standing permissions | proposed | 2026-11-18 |  |
 | [0382](./0382-embedding-is-by-role-a-pane-under-its-host-and-no-host-mediated-embed.md) | Embedding is by role — a pane under its host, and no host-mediated embed of a registered app | accepted | 2026-11-18 |  |
 | [0383](./0383-speech-to-text-as-an-llm-verb-a-transcription-route-of-its-own-the-openai-and-vllm-shape-one-transcript.md) | Speech to text as an `llm` verb — a transcription route of its own, the OpenAI and vLLM shape, one transcript | accepted | 2026-11-19 |  |
-| [0384](./0384-offline-go-mod-tidy-against-a-vendored-workspace.md) | Offline `go mod tidy` against a vendored Go workspace | proposed | 2026-11-19 |  |
+| [0384](./0384-offline-go-mod-tidy-against-a-vendored-workspace.md) | Offline `go mod tidy` against a vendored Go workspace | accepted | 2026-11-19 |  |
 | [0385](./0385-images-the-person-adds-to-the-chats-artefact-and-sends-with-a-message.md) | Images the person adds to the chat's artefact, and sends with a message | accepted | 2026-11-20 |  |
-| [0386](./0386-panic-boundaries-at-runtime-owned-entry-points-and-what-the-in-process-bus-promises-a-requester.md) | Panic boundaries at runtime-owned entry points, and what the in-process bus promises a requester | proposed | 2026-11-20 |  |
+| [0386](./0386-panic-boundaries-at-runtime-owned-entry-points-and-what-the-in-process-bus-promises-a-requester.md) | Panic boundaries at runtime-owned entry points, and what the in-process bus promises a requester | accepted | 2026-11-20 |  |
 | [0387](./0387-what-a-binary-does-when-a-stored-table-is-older-or-newer-than-its-schema.md) | What a binary does when a stored table is older or newer than its schema | accepted | 2026-11-20 |  |
-| [0388](./0388-contract-snapshots-what-is-compared-against-the-last-release.md) | Contract snapshots — what is compared against the last release | proposed | 2026-11-20 |  |
-| [0389](./0389-stability-tiers-per-package-and-what-a-version-number-promises.md) | Stability tiers per package, and what a version number promises | proposed | 2026-11-20 |  |
-| [0390](./0390-a-gate-that-tests-the-commit-and-a-ref-that-names-the-last-green-main.md) | A gate that tests the commit, and a ref that names the last green main | proposed | 2026-11-20 |  |
+| [0388](./0388-contract-snapshots-what-is-compared-against-the-last-release.md) | Contract snapshots — what is compared against the last release | accepted | 2026-11-20 |  |
+| [0389](./0389-stability-tiers-per-package-and-what-a-version-number-promises.md) | Stability tiers per package, and what a version number promises | accepted | 2026-11-20 |  |
+| [0390](./0390-a-gate-that-tests-the-commit-and-a-ref-that-names-the-last-green-main.md) | A gate that tests the commit, and a ref that names the last green main | accepted | 2026-11-20 |  |
 | [0391](./0391-what-a-tab-link-may-decide.md) | What a tab link may decide | accepted | 2026-11-20 |  |
-| [0394](./0394-library-packages-do-not-import-the-app-platform.md) | Library packages do not import the app platform; where generated code finds its runtime | proposed | 2026-11-20 |  |
+| [0394](./0394-library-packages-do-not-import-the-app-platform.md) | Library packages do not import the app platform; where generated code finds its runtime | accepted | 2026-11-20 |  |
 | [0395](./0395-io-takes-a-context.md) | I/O takes a context: the store, persist, bus-request and trail interfaces | accepted | 2026-11-20 |  |
-| [0396](./0396-the-app-contract-a-host-promises.md) | The app contract a host promises: identity, registration, context capabilities, subjects | proposed | 2026-11-21 |  |
+| [0396](./0396-the-app-contract-a-host-promises.md) | The app contract a host promises: identity, registration, context capabilities, subjects | accepted | 2026-11-21 |  |
 | [0397](./0397-the-facts-tables-partition-key-row-id-and-engine-clause.md) | The facts table's partition key, row id and engine clause | accepted | 2026-11-20 |  |
-| [0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) | Images beyond a colour model — more sample kinds, declared invalid samples, stacks with axes, a placement, and a seam for readers | proposed | 2026-11-21 |  |
-| [0399](./0399-regions-shapes-in-a-stated-frame-one-inclusion-rule-statistics-and-profiles-from-the-samples.md) | Regions — shapes in a stated frame, one inclusion rule, statistics and profiles from the samples | proposed | 2026-11-21 |  |
-| [0400](./0400-image-operations-declared-operators-that-stream-a-new-image-into-a-tiled-store-and-record-what-they-did.md) | Image operations — declared operators that stream a new image into a tiled store and record what they did | proposed | 2026-11-21 |  |
-| [0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md) | Showing bands together — a recipe per band, an additive composite, and limits by zscale | proposed | 2026-11-21 |  |
+| [0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) | Images beyond a colour model — more sample kinds, declared invalid samples, stacks with axes, a placement, and a seam for readers | accepted | 2026-11-21 |  |
+| [0399](./0399-regions-shapes-in-a-stated-frame-one-inclusion-rule-statistics-and-profiles-from-the-samples.md) | Regions — shapes in a stated frame, one inclusion rule, statistics and profiles from the samples | accepted | 2026-11-21 |  |
+| [0400](./0400-image-operations-declared-operators-that-stream-a-new-image-into-a-tiled-store-and-record-what-they-did.md) | Image operations — declared operators that stream a new image into a tiled store and record what they did | accepted | 2026-11-21 |  |
+| [0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md) | Showing bands together — a recipe per band, an additive composite, and limits by zscale | accepted | 2026-11-21 |  |
 | [0402](./0402-facts-stored-in-a-deployments-own-table-a-write-transform-at-the-insert-seam-and-one-read-table-setting.md) | Facts stored in a deployment's own table — a write transform at the insert seam, and one read-table setting | accepted | 2026-11-21 |  |
 | [0403](./0403-a-statement-a-task-wrote-leaves-only-as-a-read.md) | A statement a task wrote leaves only as a read — the task rides to the fairlead | accepted | 2026-11-22 |  |
 | [0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md) | What a person reads in a window — a stated reader, one way to draw a decision, and the chat window as the first case | accepted | 2026-11-22 |  |
@@ -424,28 +424,35 @@ withdrawn, deferred — is described in the
 | [0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) | Two model lanes, near and far — each a whole route, chosen per call by a pin or a registered rule, never past a wall | accepted | 2026-11-28 |  |
 | [0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) | Notifications — an app a task holds tells the harness something unasked, as labelled data under the grant | accepted | 2026-11-28 |  |
 | [0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) | Sub-runs — a fresh-context run the harness starts for the model, inside the conversation's window, under a narrowed grant | accepted | 2026-11-28 |  |
-| [0413](./0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md) | App problems — a window publishes its current problems as records, the runtime lists them, and one widget draws them | proposed | 2026-11-28 |  |
+| [0413](./0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md) | App problems — a window publishes its current problems as records, the runtime lists them, and one widget draws them | accepted | 2026-11-28 |  |
 | [0414](./0414-services-start-and-stop-while-the-host-runs.md) | Services start and stop while the host runs — claims, a linger before an idle stop, a deny predicate, and the lifecycle as operations | accepted | 2026-12-02 |  |
-| [0415](./0415-minted-documents-one-book-registry-one-reference-one-window-grammar.md) | Minted documents — one book registry, one document reference and one window grammar for the families that mint a launcher entry from a document | proposed | 2026-12-04 |  |
-| [0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md) | A window's menu bar is the host's — the app's menus join it, and capture and pause are items of its Window menu | proposed | 2026-12-09 |  |
-| [0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md) | A notebook exported as one HTML file — prose as HTML, each cell as the SVG its renderer draws, replayed off the window from a preview | proposed | 2026-12-10 |  |
-| [0418](./0418-a-tabs-files-a-tree-in-the-worker-kept-in-the-browsers-storage-behind-the-file-broker.md) | A tab's files — a tree in the worker, kept in the browser's storage, behind the file broker the desktop uses | proposed | 2026-12-13 |  |
-| [0419](./0419-text-measured-on-the-go-side-shaped-with-the-hosts-font-files-in-the-canvas-vocabulary.md) | Text measured on the Go side — shaped with the host's font files, in the canvas's vocabulary, with an estimate that says it is one | proposed | 2026-12-13 |  |
+| [0415](./0415-minted-documents-one-book-registry-one-reference-one-window-grammar.md) | Minted documents — one book registry, one document reference and one window grammar for the families that mint a launcher entry from a document | accepted | 2026-12-04 |  |
+| [0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md) | A window's menu bar is the host's — the app's menus join it, and capture and pause are items of its Window menu | accepted | 2026-12-09 |  |
+| [0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md) | A notebook exported as one HTML file — prose as HTML, each cell as the SVG its renderer draws, replayed off the window from a preview | accepted | 2026-12-10 |  |
+| [0418](./0418-a-tabs-files-a-tree-in-the-worker-kept-in-the-browsers-storage-behind-the-file-broker.md) | A tab's files — a tree in the worker, kept in the browser's storage, behind the file broker the desktop uses | accepted | 2026-12-13 |  |
+| [0419](./0419-text-measured-on-the-go-side-shaped-with-the-hosts-font-files-in-the-canvas-vocabulary.md) | Text measured on the Go side — shaped with the host's font files, in the canvas's vocabulary, with an estimate that says it is one | accepted | 2026-12-13 |  |
 | [0420](./0420-lane-states-and-session-names.md) | A lane holds calls and states — a name says whose state a call continues, and the server decides | accepted | 2026-12-13 |  |
 | [0421](./0421-engine-log-ingestion.md) | An inference server's logs become facts on the server's own machine — one reader, three kinds on the trail, and nothing that crosses machines | accepted | 2026-12-13 |  |
 | [0422](./0422-texts-beside-the-chat-artefact.md) | Markdown texts the person adds beside the chat's artefact, which the model reads and lints | accepted | 2026-12-13 |  |
 | [0423](./0423-axis-ticks-from-one-package.md) | Axis ticks come from one package, with one search for a fixed axis and one for a moving axis | accepted | 2026-12-13 |  |
 | [0424](./0424-notebook-creator-app.md) | A notebook creator: a window whose draft an agent writes through operations and a person reviews by revision | superseded | 2026-12-14 | ADR-0433 |
-| [0425](./0425-notebook-records-sent-as-play-sends.md) | A notebook record is sent as a play window sends it, and the frontmatter keeps the hash of what was sent | proposed | 2026-12-14 |  |
+| [0425](./0425-notebook-records-sent-as-play-sends.md) | A notebook record is sent as a play window sends it, and the frontmatter keeps the hash of what was sent | accepted | 2026-12-14 |  |
 | [0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md) | A reply's reasoning is kept in the journal and sent back with its message | accepted | 2026-12-14 |  |
 | [0427](./0427-a-replys-calls-run-in-order-and-share-their-journal-appends.md) | A reply's calls run in order and share their journal appends | accepted | 2026-12-14 |  |
 | [0428](./0428-migrating-a-conversation-between-lanes.md) | Migrating a conversation between lanes is an act the person sees | accepted | 2026-12-16 |  |
-| [0429](./0429-direct-tools-app-declared-top-level-tools.md) | Direct tools — app-declared top-level tools that acquire access and open a window on first call | proposed | 2026-12-17 |  |
-| [0430](./0430-a-question-another-app-hands-to-the-chat.md) | A question another app hands to the chat | proposed | 2026-12-18 |  |
+| [0429](./0429-direct-tools-app-declared-top-level-tools.md) | Direct tools — app-declared top-level tools that acquire access and open a window on first call | accepted | 2026-12-17 |  |
+| [0430](./0430-a-question-another-app-hands-to-the-chat.md) | A question another app hands to the chat | accepted | 2026-12-18 |  |
 | [0431](./0431-one-card-at-a-time-by-presence.md) | The queue holds every question, the host decides what opens by presence, and one card is shown at a time | accepted | 2026-12-21 |  |
-| [0432](./0432-sql-completion-opens-at-the-caret-matches-loosely-and-ranks.md) | SQL completion opens at the caret, matches loosely and ranks | proposed | 2026-12-21 |  |
+| [0432](./0432-sql-completion-opens-at-the-caret-matches-loosely-and-ranks.md) | SQL completion opens at the caret, matches loosely and ranks | accepted | 2026-12-21 |  |
 | [0433](./0433-one-notebook-window.md) | One notebook window: a person and an agent change the same cells where they stand | accepted | 2026-12-21 |  |
-| [0434](./0434-app-declared-attention-kinds-and-untrusted-notices.md) | App-declared attention kinds on the attention scale and untrusted notices | proposed | 2026-12-22 |  |
+| [0434](./0434-app-declared-attention-kinds-and-untrusted-notices.md) | App-declared attention kinds on the attention scale and untrusted notices | accepted | 2026-12-22 |  |
 | [0435](./0435-system-menu-and-warnings.md) | The desktop keeps warnings in sight and puts the runtime's readings in a System menu | accepted | 2026-12-23 |  |
 | [0436](./0436-panes-declare-the-format-they-draw.md) | play's panes declare the format they draw, and every surface teaches from it | accepted | 2026-12-22 |  |
-| [0437](./0437-mdedit-tables-in-place-menus-and-one-row.md) | mdedit edits a table in place, and its commands are menus and one row | proposed | 2026-12-23 |  |
+| [0437](./0437-mdedit-tables-in-place-menus-and-one-row.md) | mdedit edits a table in place, and its commands are menus and one row | accepted | 2026-12-23 |  |
+| [0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md) | Capability system unification — algebraic bus filters, monotonic authority lattice, and dual-lattice exits | accepted | 2026-12-24 |  |
+| [0439](./0439-public-analytics-orthogonality-and-semantic-hardening.md) | `public/analytics` orthogonality, concurrency boundaries, and semantic hardening | accepted | 2026-12-18 |  |
+| [0440](./0440-recordtable-activation-selection-footer-and-inline-cells.md) | recordtable activation, multi-row selection, sticky footer, and inline cell faces | proposed | 2026-12-26 |  |
+| [0441](./0441-notebook-drafts.md) | A closed notebook window leaves its unsaved notebooks as drafts | proposed | 2026-12-27 |  |
+| [0442](./0442-notebook-values-to-set.md) | A notebook's parameters are a query of constants, drawn as fields | proposed | 2026-12-27 |  |
+| [0443](./0443-agile-hash-constructions-cshake256-for-long-lived-evidence.md) | Agile hash constructions with cSHAKE256 for long-lived evidence | proposed | 2026-12-27 |  |
+| [0444](./0444-who-uses-an-app.md) | Who uses an app — the person's use beside the agents', who opens it, and what it is used with | accepted | 2026-12-27 |  |

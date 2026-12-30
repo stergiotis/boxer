@@ -114,6 +114,8 @@ func (inst *App) syncProblems() {
 	switch {
 	case inst.flow.err != "":
 		inst.problems.Set(srcAnalytics, problems.Problem{Code: "flow_error", Severity: problems.SeverityWarning, Message: "Flow view: " + inst.flow.err})
+	case inst.ctxView.err != "":
+		inst.problems.Set(srcAnalytics, problems.Problem{Code: "context_error", Severity: problems.SeverityWarning, Message: "Context view: " + inst.ctxView.err})
 	case inst.surface.err != "":
 		inst.problems.Set(srcAnalytics, problems.Problem{Code: "surface_error", Severity: problems.SeverityWarning, Message: "Agent surface view: " + inst.surface.err})
 	default:

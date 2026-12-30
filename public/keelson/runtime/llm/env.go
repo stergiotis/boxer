@@ -63,6 +63,15 @@ var (
 		Category:    env.CategoryLLM,
 	}, []string{ReasoningReplayAll, ReasoningReplayNone})
 
+	// SummaryReasoning is the near lane's reasoning allowance for a
+	// summary (ADR-0316, its update of 2026-12-28).
+	SummaryReasoning = env.NewInt(env.Spec{
+		Name:        "BOXER_LLM_SUMMARY_REASONING_TOKENS",
+		Default:     "0",
+		Description: "for a near-lane model that reasons before it answers: how many tokens it may reason when a chat asks it to summarise a conversation, added to the summary's own output ceiling and sent as the request member reasoning_budget_tokens, at which the server ends the reasoning and has the model answer; a chat takes at most an eighth of the lane's context, and less where a summary's request leaves less room; the longer call must still end within the lane's timeout; 0 adds nothing and sends no member, for a model that does not reason or a server that rejects the member",
+		Category:    env.CategoryLLM,
+	})
+
 	// Timeout bounds one completion on the service side. A client that
 	// names no wait of its own learns it from runtime.llm.describe and waits that
 	// long plus ReplyMargin, so this one value governs the apps too.
@@ -163,6 +172,12 @@ var (
 		Description: "whether an assistant message goes back to the far lane's model with the reasoning its reply came with, as the message member reasoning_content: all or none, as BOXER_LLM_REASONING_REPLAY",
 		Category:    env.CategoryLLM,
 	}, []string{ReasoningReplayAll, ReasoningReplayNone})
+	FarSummaryReasoning = env.NewInt(env.Spec{
+		Name:        "BOXER_LLM_FAR_SUMMARY_REASONING_TOKENS",
+		Default:     "0",
+		Description: "how many tokens the far lane's model may reason when a chat asks it to summarise a conversation, as BOXER_LLM_SUMMARY_REASONING_TOKENS; 0 adds nothing and sends no member",
+		Category:    env.CategoryLLM,
+	})
 	FarTimeout = env.NewDuration(env.Spec{
 		Name:        "BOXER_LLM_FAR_TIMEOUT",
 		Default:     "120s",

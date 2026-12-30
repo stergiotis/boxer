@@ -47,15 +47,35 @@ with the question begun for you; the others open what exists.
 - **Escape closes the cell** and keeps what you typed. Up and Down then move
   the selection.
 - **Add below**, beside a selected cell, puts a new one after it: text, a
-  query, a chart or a table. **Add a cell** at the end does the same there.
+  query, a table, a chart or another view. **Add a cell** at the end does the same there.
   An added cell left empty is dropped.
 - **Ctrl+Z** takes back your own last change, never an agent's. Inside an
   open cell it undoes typing.
+
+While you write a query, a list at the caret offers functions, tables and
+columns, and the queries above it with the columns of their results. Tab takes
+the first; Escape closes the list, and the next Escape the cell.
+
+An open **chart** has a form above its statement: the query it reads, what runs
+along x, which values are drawn, one line or bar for each value of a column,
+the titles and a caption. What you pick there, or with the buttons above the
+picture, is written into the statement, so the two never disagree and Ctrl+Z
+takes a pick back. A chart you add starts from the columns of the query above
+it. A statement the form cannot show in full keeps what it has; change that
+part by hand. A graph's own controls are the exception: what you pick with them
+lasts until the notebook is closed.
 
 A chart or a table only picks columns of one query's result and names them.
 A filter, an order or a sum belongs in a query. What each renderer reads is
 in play's help under **Notebook renderers**; how to write a figure is on the
 page **Writing a notebook**.
+
+**Values to set**, in the same menus, adds a query that is one row of named
+values, such as `SELECT 'emea' AS region, toDate('2026-11-01') AS since`. It is
+shown as a field for each. Change one and leave the field, and the query runs
+with the ones that read it, written as `WHERE region = (SELECT region FROM
+settings)`. **Run** takes a value you are still typing. Its name unfolds the
+statement, where a value is added or removed.
 
 The **Source** view holds the whole text as markdown. What you change there
 becomes the notebook's with **Apply**, and **Discard** drops it. The
@@ -73,15 +93,16 @@ this**, beside a query, computes that one. **Ctrl+Enter** does so from inside
 it.
 
 - A query is computed together with the queries it reads and those that read
-  one of these, so two results that belong together are of the same run.
-- Each result appears when it is there. One query that fails leaves the
-  others' new results standing; the failure is said beside it, in the
-  server's words.
+  one of these, so results that belong together are of the same run.
+- Each result appears when it is there. A query that fails keeps the result it
+  had, and what reads it does too; the failure is said beside it, in the
+  server's words. The others show their new results.
 - A result that is no longer of its query stays on screen, dimmed, until the
   query runs again. The query says why: not run, edited, or reading one that
   was edited.
-- Queries that read outside the server (`url(…)`, `file(…)`, `remote(…)`) or
-  change it are refused, and the row says what forced it.
+- A query that does not parse, reads outside the server (`url(…)`, `file(…)`,
+  `remote(…)`) or changes it **cannot run**. It says why beside it, and the
+  others run without it.
 - One result is bounded at 1,048,576 rows and 256 MiB. A query over either
   fails; it is not cut short.
 
@@ -139,8 +160,10 @@ never changed, nor is a file the notebook was opened from.
   notebook window. A file the notebook names that cannot be read is left out,
   and the notebook then reports it missing wherever it is opened.
 - **Export as HTML…** shows the **Page** view, the notebook as a browser will
-  show it to someone who has no notebook window: prose, pictures and tables,
-  without the queries. **Save…** takes a picture of each chart, for which the
+  show it to someone who has no notebook window. A number leads to the query
+  it was read from, which stands folded with the time it was computed;
+  switch **With the queries** off for a page that does not say which tables
+  were read. **Save…** takes a picture of each chart, for which the
   window shows them one at a time, and asks where to write. Controls in a
   picture do nothing, a table is cut at 1000 rows and says so, and the page
   cannot be opened as a notebook again.
@@ -160,9 +183,12 @@ greyed and says why.
   newest snapshot of each mount, at its root and one folder down.
 - **Open committed** lists the notebooks this build ships.
 - **Open edited** lists edited notebooks that another one took the place of,
-  as they were left, without the results of their runs. They are gone when
-  the window closes: store or export the ones to keep.
-- **Open sample** has `minimal`, `report` and `renderers`.
+  and the ones closed windows left, as they were, without the results of their
+  runs. The last thirty of closed windows are kept; store or export the ones
+  that matter.
+- **Open sample** has `minimal`, `report`, `renderers`, `decisions` (a
+  report over boxer's own decision records) and `wind` (forty-eight hours of
+  global 10 m wind from a NOAA GFS forecast).
 
 A window that is closed remembers its notebook and your edits, and the next
 one opens on it. It does not remember the results of your runs: store or

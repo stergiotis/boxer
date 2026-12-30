@@ -173,7 +173,7 @@ func timelineSelectedRow(sel timeline.SelectionInfo) (row int64, ok bool) {
 		}
 	case timeline.SelectionAnnotation:
 		if sel.Annotation != nil {
-			return int64(sel.Annotation.Number), true
+			return int64(sel.Annotation.Number) - 1, true
 		}
 	}
 	return

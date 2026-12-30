@@ -290,7 +290,7 @@ func TestScoreManifest_EmptyBatteryQualifiesNothing(t *testing.T) {
 // label.
 func TestTopicLabel_RendersWithoutChangingTheVocabulary(t *testing.T) {
 	for _, tp := range app.Topics() {
-		label := topicLabel(tp)
+		label := app.TopicLabel(tp)
 		assert.NotEmpty(t, label, "%s: every registered topic needs a label", tp)
 		assert.Equal(t, string(tp), tp.String(),
 			"%s: the token is the wire value and must not follow the label", tp)
@@ -298,7 +298,7 @@ func TestTopicLabel_RendersWithoutChangingTheVocabulary(t *testing.T) {
 	// An unregistered topic cannot reach a rendered row through a validated
 	// manifest; falling back to the token is what keeps it debuggable if one
 	// ever does.
-	assert.Equal(t, "not-a-topic", topicLabel(app.TopicT("not-a-topic")))
+	assert.Equal(t, "not-a-topic", app.TopicLabel(app.TopicT("not-a-topic")))
 }
 
 func TestSortManifestsByDisplay_DisplayThenId(t *testing.T) {
@@ -453,7 +453,7 @@ func TestKindFilter_DerivesFromToggleState(t *testing.T) {
 }
 
 func TestHiddenKindCount_FollowsToggles(t *testing.T) {
-	// The closed fold's title is the only sign the list is narrowed by kind,
+	// The closed fold's title is what names the axis that narrows the list,
 	// so the count it shows has to track the toggles.
 	inst := &Inst{}
 	inst.ensureKindShown()
@@ -464,7 +464,7 @@ func TestHiddenKindCount_FollowsToggles(t *testing.T) {
 }
 
 func TestFiltersTitle_NamesWhatIsNarrowed(t *testing.T) {
-	// The closed fold's title is the only sign the list is narrowed by kind,
+	// The closed fold's title is what names the axis that narrows the list: kind,
 	// grade or topic.
 	inst := &Inst{}
 	inst.ensureKindShown()

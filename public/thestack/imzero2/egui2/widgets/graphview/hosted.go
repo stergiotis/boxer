@@ -57,6 +57,8 @@ func (v *View) HostedInput(h HostCanvas) (claim HostClaim) {
 	v.hosted = true
 	v.style = v.Opts.Style.withDefaults()
 	v.cam = h.Camera
+	v.focused = false // the keyboard is the host's
+	v.markZ = 0       // the host's scale
 	v.lastW, v.lastH = h.W, h.H
 	if h.W <= 0 || h.H <= 0 {
 		return

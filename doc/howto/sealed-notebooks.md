@@ -23,12 +23,13 @@ an order or an aggregate belongs in a record.
 ## Start from a sample
 
 [`mdnotebook/samples`](../../public/semistructured/markdown/mdnotebook/samples)
-holds three notebooks with their blobs: `minimal.md`, a notebook in two
-records; `report.md`, a report that leads with its figures and ends with how
-they were collected; and `renderers.md`, one cell per renderer over the
-smallest record that satisfies it. Every record there makes its own rows, so
-a copy collects against any ClickHouse, and the widget gallery's **notebook
-samples** demo draws all three.
+holds notebooks with their blobs: `minimal.md`, of two records; `report.md`, a
+report that leads with its figures and ends with how they were computed;
+`renderers.md`, one cell per renderer over the smallest record that satisfies
+it; `decisions.md`, over a table of facts; and `wind.md`, over a 48-hour NOAA
+GFS 10 m wind forecast. The records of the first three make their own rows, so
+a copy collects against any ClickHouse. The widget gallery's **notebook
+samples** demo draws them.
 
 ## 1. Write the text
 
@@ -140,7 +141,7 @@ writes each result into `report.blobs/` under the hash of its bytes, lists
 the blobs in the notebook's frontmatter and rewrites every figure's label to
 its stored value. Beside a record's blob the frontmatter keeps `of`, the
 hash of the statement as written, which is what makes a record stale when
-its text changes, and `sent`, the hash of the statement as it was sent,
+its text changes, `at`, the time its result was computed, and `sent`, the hash of the statement as it was sent,
 where the two differ. It also writes `notebook: 1` at the top of the
 frontmatter: the format the text is in. A notebook without the key reads as
 format 1, and a build refuses a notebook in a format newer than it reads
@@ -150,9 +151,8 @@ notebook window instead, which publishes a new snapshot; its help says
 how. Collecting again after an edit replaces what changed, and once the
 notebook is written removes every blob in `report.blobs/` that the
 frontmatter no longer lists; other files there, such as recordings, are
-left. A record taken out of the text keeps its frontmatter entry, because
-collection cannot tell it from a relation stored by other means: delete
-the entry by hand, and the next collection removes its blob.
+left. The entry of a record taken out of the text goes too, and its blob
+with it. An entry without `of`, a relation stored by other means, stays.
 
 ## 5. Check
 
@@ -181,8 +181,7 @@ the text. The widget gallery's notebook demo draws a fixture, and
 ## 7. Read it live
 
 A notebook can also be read over the data as it stands, without storing
-anything ([ADR-0380](../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md),
-proposed). **Run** above the notebook computes its records on the server the
+anything ([ADR-0380](../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md)). **Run** above the notebook computes its records on the server the
 `CLICKHOUSE_*` variables name — the statements collection sends, read-only —
 and shows the notebook over the results. **Run this** beside a query computes
 that query with what it reads and what reads it, and leaves the other results
@@ -190,13 +189,13 @@ with their times ([ADR-0433](../adr/0433-one-notebook-window.md) §SD5). Each
 query says how many rows it has and when they were computed; a result whose
 query has changed since is dimmed.
 
-- Only a notebook whose records classify *read* runs live. One whose
-  records reach outside the server or change it is refused with what
-  forced it, and is collected instead.
+- A record runs when it only reads. One that reaches outside the server,
+  changes it or does not parse is not sent, and says so; what reads it is
+  not computed, and the others run.
 - A record's result is bounded (`notebook.LiveMaxRows`, `LiveMaxBytes`).
-  A record over the bound fails the run; it is not cut short.
+  A record over the bound fails; it is not cut short.
 - A record that fails keeps the result that was on screen and says why; the
-  other groups of the run show their new results.
+  others show their new results.
 - The records are separate requests, so two cells over a table that is
   being written to can disagree.
 
@@ -219,9 +218,12 @@ the next section shows.
 ## 8. Hand it to a reader without the tool
 
 The notebook window's **Export as HTML…** writes the stored reading as one
-HTML file ([ADR-0417](../adr/0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md),
-proposed): prose, each drawn cell as a picture, tables as tables, with the
-images, recordings and fonts inside. The same page is written with nobody
+HTML file ([ADR-0417](../adr/0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md)): prose, each drawn cell as a picture, tables as tables, with the
+images, recordings and fonts inside. Each query stands folded where the
+notebook has it, with its row count and the time it was computed, and every
+figure, picture and table links to its own. To give a page to someone who
+should not see what tables there are, switch off **With the queries** in the
+Page view, or pass `--noQueries`. The same page is written with nobody
 watching by the host binary, which draws on the GPU-less client
 (`rust/imzero2/build_rust_headless_mesh.sh`):
 
@@ -265,7 +267,10 @@ inst.view.Set(notebookview.PrepareFrom(nb, notebookview.Source{Records: records,
 - **A cell's height** is its own when its statement says so:
   `WITH cell_opts AS (SELECT 160 AS height) SELECT …`. A `table` cell's
   `cell_opts` may also name columns to tint by value: `'wind,blind' AS heat`,
-  with `heat_min` and `heat_max` to fix the scale.
+  with `heat_min` and `heat_max` to fix the scale. `caption` is a line under
+  the result, of any cell.
+- **A renderer's controls** are left out unless `Options.Controls` asks for
+  them for that cell, which a host does while a person is changing it.
 - **Three renderers are made for this**: `kv`, the view's own, draws a row
   as labelled values and a `gloss/url` column as a link the host may claim;
   `marks` and `points` are package `widgets/notebookcells`, which the host
@@ -278,8 +283,9 @@ The gallery's "notebook written by a programme" demo is this, end to end.
 ## A notebook written in the window
 
 The notebook window writes as well as reads
-([ADR-0433](../adr/0433-one-notebook-window.md)). A person edits a cell where
-it stands. An agent in the chat changes cells through the window's operations,
+([ADR-0433](../adr/0433-one-notebook-window.md)). The window calls a record a
+query, and collection storing the results. A person edits a cell where it
+stands. An agent in the chat changes cells through the window's operations,
 and each of its changes is marked on the cell until the person keeps or reverts
 it. Its help has a page for each: the overview, and *Writing a notebook*, the
 same rules as steps 1 and 2 above, which is what an agent is taught.
@@ -288,9 +294,14 @@ same rules as steps 1 and 2 above, which is what an agent is taught.
   publishes the results on screen as a new snapshot, without running anything
   again. It waits while a query has no current result. The frontmatter then
   keeps, beside each blob, `at`: the time that result was computed.
-- **The menu also exports** the notebook with its results as one file or one
-  HTML page, or its text alone.
-- **What a closed window keeps** is bounded at 48 KiB of text.
+- **The menu also exports** the notebook with its results, as one file that
+  any notebook window opens or as one HTML page.
+- **What a closed window keeps** is the text and changes of every edited
+  notebook it had, not the results. **Open edited** in the next window lists
+  them.
+- **A value the queries share** is set in one place: a query of constants, such
+  as `SELECT 'emea' AS region`, is shown as a field, and the others read it with
+  `(SELECT region FROM settings)`.
 
 ## What a cell refuses, and where it belongs
 

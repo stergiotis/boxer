@@ -344,8 +344,7 @@ func (inst *PlayLauncher) Manifest() (m app.Manifest) {
 }
 
 // defaultEndpointDestinations are the grant destinations of the endpoint
-// a plain open runs against — CLICKHOUSE_ENDPOINT, then CLICKHOUSE_URL,
-// then localhost — and of keeping session data sets on it (ADR-0406).
+// a plain open runs against — CLICKHOUSE_ENDPOINT, then localhost — and of keeping session data sets on it (ADR-0406).
 func defaultEndpointDestinations() (dests []string) {
 	if u := chclient.ConfigFromEnv().URL; u != "" {
 		host := endpointHost(u)
@@ -417,7 +416,7 @@ func (inst *PlayLauncher) Mount(ctx app.MountContextI) (err error) {
 		initSQL = "SELECT * FROM " + runsHistoryFactsTable()
 	}
 	// The endpoint and credentials resolve as everywhere else in boxer:
-	// CLICKHOUSE_ENDPOINT, then CLICKHOUSE_URL, then localhost.
+	// CLICKHOUSE_ENDPOINT, then localhost.
 	chEnv := chclient.ConfigFromEnv()
 	cfg := ClientConfig{
 		URL:          chEnv.URL,

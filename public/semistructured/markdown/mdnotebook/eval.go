@@ -60,9 +60,13 @@ func (inst *Result) Retained() (res *Result) {
 	if inst == nil {
 		return nil
 	}
-	inst.Main.Retain()
+	if inst.Main != nil {
+		inst.Main.Retain()
+	}
 	for _, m := range inst.Members {
-		m.Record.Retain()
+		if m.Record != nil {
+			m.Record.Retain()
+		}
 	}
 	return &Result{Main: inst.Main, Members: append([]Member(nil), inst.Members...), Reads: inst.Reads}
 }
@@ -77,7 +81,9 @@ func (inst *Result) Release() {
 		inst.Main = nil
 	}
 	for i := range inst.Members {
-		inst.Members[i].Record.Release()
+		if inst.Members[i].Record != nil {
+			inst.Members[i].Record.Release()
+		}
 	}
 	inst.Members = nil
 }

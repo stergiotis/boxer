@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -24,6 +25,29 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
+
+// Policy holds host-configured adjustments to the dispatcher's default
+// confirmation and unattended-approval rules. The zero value enforces the
+// strict defaults: taint disables standing consent and unattended
+// auto-approval, and test grants refuse consequential commands.
+type Policy struct {
+	// StandingConsentWhenTainted lists consent classes (for example,
+	// app.ConsentClassGit) whose standing grant destinations continue to
+	// waive per-call confirmation for consequential operations after the
+	// conversation reads untrusted content, provided the call itself does
+	// not pass an unread untrusted result reference. The destination must
+	// still have been granted explicitly and stay within the task's ceiling.
+	StandingConsentWhenTainted []string
+	// UnattendedWhenTainted allows unattended mode (when compiled and
+	// enabled) to continue deciding requests and widenings within the
+	// ceiling after the conversation has read untrusted content.
+	UnattendedWhenTainted bool
+	// TestGrantsAllowConsented lets headless test grants run consequential
+	// operations that are covered by a granted standing-consent
+	// destination rather than refusing every consequential call under
+	// TestGrants.
+	TestGrantsAllowConsented bool
+}
 
 // Config is the service's configuration.
 type Config struct {
@@ -47,6 +71,9 @@ type Config struct {
 	// consequential command still wait for the person. It takes effect only
 	// in a binary built with the boxer_unattended tag (Unattended).
 	Unattended bool
+	// Policy holds optional host-level overrides to the default taint and
+	// test-grant confirmation rules. The zero value enforces strict defaults.
+	Policy Policy
 	// ModelLocal reports whether the coordinators' model endpoint is local
 	// (ADR-0254 §SD3); confined content reaches only a local one. nil
 	// treats it as remote.
@@ -113,9 +140,9 @@ type Service struct {
 	// in arrival order.
 	requests     map[string]*request
 	requestOrder []string
-	// taints holds the conversations that read untrusted content, keyed
-	// by coordinator, window and conversation.
-	taints      map[string]bool
+	// convLabels holds the monotonically joined dual-lattice DIFC label per
+	// conversation, keyed by coordinator, window, and conversation.
+	convLabels  map[string]agentrun.Label
 	unsubClosed func()
 	// leftBy names, per window a task launched and then ended, the task
 	// that left it to the person.
@@ -160,8 +187,9 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	if cfg.Registry == nil {
 		cfg.Registry = app.DefaultRegistry
 	}
+	cfg.Policy.StandingConsentWhenTainted = slices.Clone(cfg.Policy.StandingConsentWhenTainted)
 	s = &Service{ctx: ctx, cfg: cfg, log: log.With().Str("app", string(ServiceAppId)).Logger(), tasks: make(map[string]*task),
-		requests: make(map[string]*request), taints: make(map[string]bool), leftBy: make(map[uint64]string),
+		requests: make(map[string]*request), convLabels: make(map[string]agentrun.Label), leftBy: make(map[uint64]string),
 		helpCache: make(map[app.AppIdT]help.BookI)}
 	if cfg.Host != nil {
 		s.captures = capture.NewService(capture.GrantPolicy{}, capture.NewRegistry(), cfg.Host)
@@ -344,12 +372,10 @@ func (inst *Service) describe(msg *app.Msg) (rep wireDescribeReply, req wireDesc
 		if m.Kind == app.KindWorkstatelet {
 			continue
 		}
-		// An applet, a chatlet, a dashboardlet or a notebooklet only when
-		// named or searched for: a build mints dozens of applets, each with
-		// play's operable subset, a chatlet carries the chat's catalog, a
-		// dashboardlet its viewer's, a notebooklet its pane's, and the
-		// whole list is the model's first call.
-		if (m.Kind == app.KindApplet || m.Kind == app.KindChatlet || m.Kind == app.KindDashboardlet || m.Kind == app.KindNotebooklet) && req.App == "" && search == "" {
+		// A demo, applet, chatlet, dashboardlet or notebooklet only when named
+		// or searched for: a build links demo harnesses and mints dozens of
+		// book entries, and the whole list is the model's first call.
+		if (m.Kind == app.KindDemo || m.Kind == app.KindApplet || m.Kind == app.KindChatlet || m.Kind == app.KindDashboardlet || m.Kind == app.KindNotebooklet) && req.App == "" && search == "" {
 			continue
 		}
 		appHit := search == "" || containsFold(string(m.Id), search) || containsFold(m.Display, search) || containsFold(m.Summary, search) || containsFold(m.WhenToUse, search) ||

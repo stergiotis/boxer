@@ -46,13 +46,6 @@ type CellInfo struct {
 	Preview   string `desc:"the start of the cell's first line, or of its statement"`
 }
 
-// Cells is list_cells' result.
-type Cells struct {
-	Revision  int32      `desc:"the revision the cells are of"`
-	Cells     []CellInfo `json:",omitzero" desc:"the cells in document order; they tile the text, and prose between two other cells is one cell"`
-	Truncated bool       `json:",omitzero" desc:"the draft has more cells than the 400 listed"`
-}
-
 // RevisionInfo is one revision of list_revisions.
 type RevisionInfo struct {
 	Revision   int32     `desc:"the revision's number"`
@@ -242,13 +235,6 @@ type RecordInfo struct {
 	Rows       int64          `desc:"how many rows it has"`
 	Columns    []RecordColumn `desc:"its columns, in order"`
 	ColumnsCut bool           `json:",omitzero" desc:"the record has more columns than are listed"`
-}
-
-// Records is describe_records' result.
-type Records struct {
-	ResultId uint64       `desc:"the run that computed them: what a cited claim rests on"`
-	Revision int32        `desc:"the revision whose records were computed"`
-	Records  []RecordInfo `desc:"the records of the live reading on screen, in document order"`
 }
 
 // SampleRecordArgs is sample_record's argument.

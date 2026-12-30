@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"sort"
 	"sync"
 	"sync/atomic"
 )
@@ -158,6 +159,22 @@ func RegisterBufferHint(kind string) *BufferHint {
 	bh := &BufferHint{kind: kind}
 	bufferHints = append(bufferHints, bh)
 	return bh
+}
+
+// BufferHintsSnapshot returns the current per-kind wire-byte hints for
+// detached capture buffers in kind-name order, mirroring [ScopeHintsSnapshot].
+func BufferHintsSnapshot() []ScopeHintSnapshot {
+	bufferHintsMu.RLock()
+	out := make([]ScopeHintSnapshot, 0, len(bufferHints))
+	for _, bh := range bufferHints {
+		out = append(out, ScopeHintSnapshot{
+			Kind:  bh.kind,
+			Bytes: bh.hint.Load(),
+		})
+	}
+	bufferHintsMu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Kind < out[j].Kind })
+	return out
 }
 
 // Acquire returns an empty buffer for this kind. A pooled buffer keeps the

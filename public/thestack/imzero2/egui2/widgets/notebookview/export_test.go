@@ -1,6 +1,7 @@
 package notebookview_test
 
 import (
+	"html"
 	"io/fs"
 	"strings"
 	"testing"
@@ -115,13 +116,43 @@ func TestExportTakesAPicturePerDrawnCell(t *testing.T) {
 
 	// The page is put together from it.
 	st := v.ExportStatus()
-	assert.Equal(t, "sealed", st.Label)
+	assert.Equal(t, "results match their queries", st.Label)
 	assert.Equal(t, nbhtml.ToneSuccess, st.Tone)
 	page, err := nbhtml.Render(ex.Page(svgs, fixture.Name, fixture.FS(), nil))
 	require.NoError(t, err)
 	assert.Contains(t, string(page), "<svg")
 	assert.Contains(t, string(page), "<table>")
 	assert.Contains(t, string(page), `<audio controls`)
+
+	// Every record cell is in the page with its statement, and every cell
+	// that was answered says from what; a page without the queries has none.
+	asText := html.EscapeString(strings.TrimRight(firstRecord(t, nb).Body, "\n"))
+	assert.Contains(t, string(page), asText)
+	for i := range cells {
+		switch {
+		case nb.Cells[i].Kind == mdnotebook.CellKindRecord:
+			require.NotNil(t, cells[i].Query)
+			assert.GreaterOrEqual(t, cells[i].Query.Rows, int64(0), nb.Cells[i].Name)
+		case drawn[i]:
+			assert.NotEmpty(t, cells[i].Sources)
+		}
+	}
+	bare := v.NewExport(notebookview.ExportOptions{NoQueries: true})
+	take(t, bare)
+	page, err = nbhtml.Render(bare.Page(svgs, fixture.Name, fixture.FS(), nil))
+	require.NoError(t, err)
+	assert.NotContains(t, string(page), asText)
+}
+
+func firstRecord(t *testing.T, nb *mdnotebook.Notebook) *mdnotebook.Cell {
+	t.Helper()
+	for i := range nb.Cells {
+		if nb.Cells[i].Kind == mdnotebook.CellKindRecord {
+			return &nb.Cells[i]
+		}
+	}
+	require.Fail(t, "the notebook holds no record")
+	return nil
 }
 
 // A view that holds no notebook has nothing to take.
@@ -133,4 +164,39 @@ func TestExportOfNoNotebook(t *testing.T) {
 	assert.Equal(t, 1, take(t, ex))
 	assert.Empty(t, ex.Pictures())
 	assert.Empty(t, ex.Cells(nil))
+}
+
+func TestExportUnrunStatusAndFallbackNote(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	src := "# Unrun\n\n```sql unknown_renderer\nSELECT 1 AS a\n```\n\n```sql\nSELECT 1 AS a\n```\n\n^r\n"
+	nb, err := mdnotebook.Read([]byte(src))
+	require.NoError(t, err)
+
+	v := notebookview.New(c.NewWidgetIdStack(), "unrun", notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true})
+	defer v.Close()
+	v.Set(notebookview.PrepareFrom(nb, notebookview.Source{Unrun: true}))
+
+	st := v.ExportStatus()
+	assert.Equal(t, "not run", st.Label)
+	assert.Zero(t, st.Tone)
+
+	ex := v.NewExport(notebookview.ExportOptions{})
+	cells := ex.Cells(nil)
+	require.Len(t, cells, len(nb.Cells))
+	require.NotEmpty(t, cells[1].Notes)
+	assert.Zero(t, cells[1].Notes[0].Tone, "unrun refusal note should be neutral, not error")
+
+	// Unknown renderer folded before export still keeps its noRenderer note.
+	src2 := "# Fallback\n\n```sql nosuch_viz\nSELECT 1 AS a\n```\n"
+	nb2, err := mdnotebook.Read([]byte(src2))
+	require.NoError(t, err)
+	v2 := notebookview.New(c.NewWidgetIdStack(), "fallback", notebookview.Options{})
+	defer v2.Close()
+	v2.Set(notebookview.PrepareFrom(nb2, notebookview.Source{}))
+	v2.FoldAll(true)
+	ex2 := v2.NewExport(notebookview.ExportOptions{})
+	cells2 := ex2.Cells(nil)
+	require.Len(t, cells2, len(nb2.Cells))
+	require.NotEmpty(t, cells2[1].Notes)
+	assert.Contains(t, cells2[1].Notes[0].Text, "nosuch_viz")
 }

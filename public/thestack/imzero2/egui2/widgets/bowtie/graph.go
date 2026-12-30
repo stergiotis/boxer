@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/layeredgraph"
 )
 
@@ -34,12 +35,12 @@ type Element struct {
 // noElement is the zero Element with the -1 sentinels set.
 var noElement = Element{Path: -1, Barrier: -1}
 
-// wrapWidth is the line length, in characters, a path or top-event label is
-// wrapped at. A barrier's name is not wrapped: a row node holds one line.
+// wrapWidth is the line length, in characters, every label is wrapped at. The
+// drawing is wide and low, so the widest names decide how small it is drawn.
 const wrapWidth = 24
 
-// statusRowID is the row of a barrier node that carries its status.
-const statusRowID = "status"
+// openPathText is the last line of an Open path's label.
+const openPathText = icons.PhXCircle + " No effective barrier"
 
 // diagramGraph is the model as a layered graph: one node per element, pinned
 // to the layer the bow-tie puts it on, and the element each node stands for.
@@ -95,7 +96,11 @@ func buildGraph(m *Model) (g diagramGraph) {
 			if s == SideMitigation {
 				pathRank = topRank + nMit + 1
 			}
-			nodes = append(nodes, layeredgraph.Node{ID: pathID, Label: wrap(p.Name, wrapWidth), Rank: pathRank})
+			label := wrap(p.Name, wrapWidth)
+			if p.Open() {
+				label += "\n" + openPathText
+			}
+			nodes = append(nodes, layeredgraph.Node{ID: pathID, Label: label, Rank: pathRank})
 			g.elementOf[pathID] = Element{Kind: ElementPath, Side: s, Path: pi, Barrier: -1}
 
 			// The chain in drawing order, left to right.
@@ -112,8 +117,8 @@ func buildGraph(m *Model) (g diagramGraph) {
 					rank = topRank + bi + 1 // consequence-side: from the top event outward
 				}
 				nodes = append(nodes, layeredgraph.Node{
-					ID: id, Label: b.Name, Rank: rank,
-					Rows: []layeredgraph.Row{{ID: statusRowID, Text: b.Status.Icon() + " " + b.Status.Label()}},
+					ID: id, Label: b.Status.Icon() + " " + b.Status.Label(), Rank: rank,
+					Rows: nameRows(b.Name),
 				})
 				g.elementOf[id] = Element{Kind: ElementBarrier, Side: s, Path: pi, Barrier: bi}
 				chain = append(chain, id)
@@ -133,9 +138,19 @@ func buildGraph(m *Model) (g diagramGraph) {
 	return
 }
 
+// nameRows is a barrier's name as the rows of its node, one per wrapped line:
+// a row node's lines hold no line break, so the status is its title and the
+// name the rows under it.
+func nameRows(name string) (rows []layeredgraph.Row) {
+	for i, line := range strings.Split(wrap(name, wrapWidth), "\n") {
+		rows = append(rows, layeredgraph.Row{ID: "name" + strconv.Itoa(i), Text: line})
+	}
+	return
+}
+
 // graphKey fingerprints everything the layout depends on: ids, labels, rows
-// and ranks, and the edges. A status change alters a barrier's status row, so
-// it re-lays-out — the row's text, and therefore the box, changes with it.
+// and ranks, and the edges. A status change alters a barrier's title, so it
+// re-lays-out — the text, and therefore the box, changes with it.
 func graphKey(m layeredgraph.GraphModel) string {
 	h := fnv.New64a()
 	for _, n := range m.Nodes {

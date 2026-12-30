@@ -787,6 +787,10 @@ type Event struct {
 	Wakes     bool
 }
 
+type busAppIdI interface {
+	AppId() app.AppIdT
+}
+
 // SubscribeEvents delivers a task's events to fn, on the publisher's
 // goroutine; fn must not block. A coordinator that misses events reads
 // again.
@@ -795,7 +799,17 @@ func (inst *Client) SubscribeEvents(task string, fn func(ev Event)) (unsubscribe
 		err = eh.Errorf("agent: client without a bus")
 		return
 	}
-	unsubscribe, err = inst.bus.Subscribe(EventSubject(task), func(msg *app.Msg) {
+	idBus, ok := inst.bus.(busAppIdI)
+	if !ok || idBus.AppId() == "" {
+		err = eh.Errorf("agent: bus client carries no coordinator identity for task events")
+		return
+	}
+	subj := EventSubjectFor(idBus.AppId(), task)
+	if subj == "" {
+		err = eh.Errorf("agent: invalid coordinator identity or task for event subscription")
+		return
+	}
+	unsubscribe, err = inst.bus.Subscribe(subj, func(msg *app.Msg) {
 		ev, derr := decode[wireEvent](msg.Payload)
 		if derr != nil {
 			return

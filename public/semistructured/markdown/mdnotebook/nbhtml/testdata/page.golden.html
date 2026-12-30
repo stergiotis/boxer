@@ -42,23 +42,41 @@ th { color: #8c8c8c; font-weight: normal; }
 .nb-kv-item { padding: 10px 12px; border: 1px solid #3c3c3c; border-radius: 4px; background: #262626; }
 .nb-kv-item dt { margin: 0 0 4px; color: #8c8c8c; font-size: 0.84em; line-height: 1.3; }
 .nb-kv-item dd { margin: 0; font-size: 1.3em; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.25; }
+a.nb-val { color: inherit; text-decoration: underline dotted #8c8c8c; text-underline-offset: 3px; }
+a.nb-val:hover { color: #6cb6ff; }
+.nb-source { margin: 4px 0; color: #8c8c8c; font-size: 0.85em; }
+.nb-source a { color: inherit; }
+.nb-query { border-left: 3px solid #3c3c3c; padding: 2px 0 2px 12px; scroll-margin-top: 16px; }
+.nb-query summary { cursor: pointer; }
+.nb-query:target { border-left-color: #6cb6ff; }
+.nb-caption { margin: 0.4em 0 0; }
+.nb-query:target summary { list-style-type: disclosure-open; }
+.nb-query:target::details-content { content-visibility: visible; block-size: auto; }
+.nb-origin { margin-top: 48px; padding-top: 8px; border-top: 1px solid #3c3c3c; color: #8c8c8c; font-size: 0.85em; overflow-wrap: anywhere; }
+@media print { .nb-query::details-content { content-visibility: visible; block-size: auto; } }
 @media print { main { max-width: none; padding: 0; } .nb-cell, pre, tr { break-inside: avoid; } .nb-wide { overflow-x: visible; } .nb-wide svg { max-width: 100%; } }
 </style>
 </head>
 <body>
 <main>
-<p class="nb-status"><span class="nb-badge nb-err">not sealed</span> <span class="nb-weak">data 3f9a…</span></p>
+<p class="nb-status"><span class="nb-badge nb-err">not sealed</span> <span class="nb-weak">computed 26 Dec 2026 22:38 UTC</span></p>
 <h1>A page of everything</h1>
-<p>The mean was <span class="nb-val" title="totals.mean_ms">302.2 ms</span>, see <a href="https://example.org/source" rel="noopener noreferrer">the source</a>,
+<p>The mean was <a class="nb-val" href="#query:totals" title="mean_ms of the query totals, computed 26 Dec 2026 22:38 UTC">302.2 ms</a>, see <a href="https://example.org/source" rel="noopener noreferrer">the source</a>,
 a neighbour, Another note, a trap and &lt;b onclick=&#34;x()&#34;&gt;bold&lt;/b&gt;.</p>
 <pre class="nb-raw">&lt;script&gt;alert(1)&lt;/script&gt;</pre>
 <p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" alt="a dot"> <span class="nb-missing">gone</span> <span class="nb-missing">far</span></p>
-
+<div class="nb-cell">
+<details class="nb-query" id="query:totals">
+<summary>Query <code>totals</code> <span class="nb-weak">1 row · computed 26 Dec 2026 22:38 UTC</span></summary>
+<p class="nb-note nb-plain">Reads <code>base</code>.</p>
+<pre><code>SELECT 1 AS hours</code></pre>
+</details>
+</div>
 <h2>By hour</h2>
 <figure class="nb-cell">
 <figcaption>By hour</figcaption>
 <p class="nb-note nb-warn">reads totals, which was edited since collection</p>
-<div class="nb-picture">
+<div class="nb-picture" role="group" aria-label="Lag by hour &amp; region">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 40" width="900" height="40">
   <defs>
     <clipPath id="n3-c0"><rect x="0" y="0" width="10" height="10"/></clipPath>
@@ -66,6 +84,8 @@ a neighbour, Another note, a trap and &lt;b onclick=&#34;x()&#34;&gt;bold&lt;/b&
   <g clip-path="url(#n3-c0)"><a href="https://example.org/a"><text>kept</text></a><a href="#"><text>cut</text></a></g>
 </svg>
 </div>
+<p class="nb-caption">Lag by hour &amp; region</p>
+<p class="nb-source">From <a href="#query:totals" title="1 row · computed 26 Dec 2026 22:38 UTC"><code>totals</code></a></p>
 </figure>
 <figure class="nb-cell">
 <div class="nb-table"><table>
@@ -83,6 +103,7 @@ a neighbour, Another note, a trap and &lt;b onclick=&#34;x()&#34;&gt;bold&lt;/b&
 </figure>
 <hr>
 <p class="nb-note nb-err">cell 3: the record &lt;totals&gt; is not stored</p>
+<footer class="nb-origin">Written from the notebook page.md. Its stored results are identified by 3f9a….</footer>
 </main>
 </body>
 </html>

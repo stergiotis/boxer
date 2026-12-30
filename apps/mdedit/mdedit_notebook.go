@@ -24,22 +24,43 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
+// preparedBox transfers ownership of a Prepared from the background lane to
+// notebookview.View. Clearing p on hand-off ensures the lane's disposer frees
+// superseded or unclaimed results without double-releasing one owned by the
+// view.
+type preparedBox struct {
+	p *notebookview.Prepared
+}
+
 // notebookState is the reading mode's notebook, if the document is one.
 type notebookState struct {
-	view *notebookview.View
-	// job prepares the notebook for a key: the snapshot document and its
-	// text. It sets no disposer — a prepared notebook holds memory, nothing
-	// to close — so the view owns the one it is handed.
-	job bgjob.Keyed[*notebookview.Prepared]
+	view     *notebookview.View
+	job      bgjob.Keyed[*preparedBox]
+	disposed bool
 
 	// src is the buffer the fields below were decided for.
-	src   string
-	srcOk bool
+	src     string
+	srcOk   bool
+	srcHash string
 	// nb is the buffer read as a notebook, nil when it is not one.
-	nb  *mdnotebook.Notebook
-	key string
-	// given is what the view was last handed.
-	given *notebookview.Prepared
+	nb *mdnotebook.Notebook
+	// given is what the view was last handed; givenBox marks the lane box
+	// already transferred to view.
+	given    *notebookview.Prepared
+	givenBox *preparedBox
+}
+
+func (n *notebookState) ensureDispose() {
+	if n.disposed {
+		return
+	}
+	n.disposed = true
+	n.job.SetDispose(func(b *preparedBox) {
+		if b != nil && b.p != nil {
+			b.p.Release()
+			b.p = nil
+		}
+	})
 }
 
 // isNotebook reports a document that holds a record: one its frontmatter
@@ -50,15 +71,21 @@ type notebookState struct {
 // says which of the two a document is; without a record a presentation cell
 // has nothing to read, and the document is drawn as the markdown it also is.
 func isNotebook(nb *mdnotebook.Notebook) bool {
-	if len(nb.Records) > 0 {
-		return true
-	}
-	for i := range nb.Cells {
-		if nb.Cells[i].Kind == mdnotebook.CellKindRecord {
-			return true
+	return nb != nil && (len(nb.Records) > 0 || nb.HoldsRecord())
+}
+
+// parsedNotebook parses inst.src once per text and returns it when it holds a
+// record, or nil otherwise. Shared by reading mode and the notebook hand-over.
+func (inst *App) parsedNotebook() *mdnotebook.Notebook {
+	n := &inst.notebook
+	if !n.srcOk || n.src != inst.src {
+		n.src, n.srcOk, n.nb, n.srcHash = inst.src, true, nil, ""
+		if nb, err := mdnotebook.Read([]byte(inst.src)); err == nil && isNotebook(nb) {
+			n.nb = nb
+			n.srcHash = mdnotebook.BlobHash([]byte(inst.src))
 		}
 	}
-	return false
+	return n.nb
 }
 
 // resetNotebook drops the notebook with the document it belonged to.
@@ -68,7 +95,7 @@ func (inst *App) resetNotebook() {
 	if n.view != nil {
 		n.view.Set(nil)
 	}
-	n.src, n.srcOk, n.nb, n.key, n.given = "", false, nil, "", nil
+	n.src, n.srcOk, n.srcHash, n.nb, n.given, n.givenBox = "", false, "", nil, nil, nil
 }
 
 // renderNotebook draws the document as a notebook and reports that it did.
@@ -80,24 +107,19 @@ func (inst *App) renderNotebook() (drawn bool) {
 	if inst.viewMode != viewRead || s == nil {
 		return false
 	}
-	n := &inst.notebook
-	if !n.srcOk || n.src != inst.src {
-		n.src, n.srcOk, n.nb, n.key = inst.src, true, nil, ""
-		if nb, err := mdnotebook.Read([]byte(inst.src)); err == nil && isNotebook(nb) {
-			n.nb = nb
-			n.key = s.key + "\x00" + mdnotebook.BlobHash([]byte(inst.src))
-		}
-	}
-	if n.nb == nil {
+	nb := inst.parsedNotebook()
+	if nb == nil {
 		return false
 	}
-	nb := n.nb
-	prepared, done, err, busy := n.job.Demand(n.key, func(context.Context) (*notebookview.Prepared, error) {
+	n := &inst.notebook
+	n.ensureDispose()
+	key := s.key + "\x00" + n.srcHash
+	box, done, err, busy := n.job.Demand(key, func(context.Context) (*preparedBox, error) {
 		dir, sErr := fs.Sub(s.fsys, s.dir)
 		if sErr != nil {
 			return nil, sErr
 		}
-		return notebookview.Prepare(nb, dir), nil
+		return &preparedBox{p: notebookview.Prepare(nb, dir)}, nil
 	})
 	reading := busy || !done
 	switch {
@@ -111,7 +133,7 @@ func (inst *App) renderNotebook() (drawn bool) {
 		// ticked. What was read last stays on screen until the lane has
 		// read the new text: a frame of one line in its place would cost
 		// the reader their place in the scroll area.
-	case err != nil || prepared == nil:
+	case err != nil || box == nil:
 		// The snapshot could not be opened at the document's directory:
 		// the text is still the document.
 		return false
@@ -123,9 +145,15 @@ func (inst *App) renderNotebook() (drawn bool) {
 				LinkHover:  inst.linkHover,
 			})
 		}
-		if n.given != prepared {
-			n.view.Set(prepared)
-			n.given = prepared
+		if n.givenBox != box {
+			if box.p == nil {
+				return false
+			}
+			p := box.p
+			box.p = nil
+			n.view.Set(p)
+			n.given = p
+			n.givenBox = box
 		}
 	}
 	if slug, changed := inst.takeScrollTarget(); changed {
@@ -149,7 +177,7 @@ func (inst *App) renderNotebook() (drawn bool) {
 		}
 	}
 	for _, v := range ev.Vals {
-		inst.setStatus("the figure " + v.Label + " is " + v.Column + " of the record " + v.Record)
+		inst.setStatus("the figure " + v.Label + " is " + v.Column + " of the query " + v.Record)
 	}
 	return true
 }

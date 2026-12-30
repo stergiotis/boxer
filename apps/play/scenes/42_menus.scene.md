@@ -27,7 +27,7 @@ SELECT database, count() AS tables FROM system.tables GROUP BY database ORDER BY
 
 ```jsonl trace
 {"do":"wait","name":"Run","comment":"the app has mounted"}
-{"do":"wait","contains":"Chart fits","role":"button","timeoutMs":20000,"settleMs":1000}
+{"do":"wait","contains":"Chart, fits","role":"button","timeoutMs":20000,"settleMs":1000}
 {"do":"capture","text":"42_first_screen","sidecars":["tree"]}
 {"do":"click","name":"Query","role":"button","settleMs":400}
 {"do":"wait","contains":"Run subquery","role":"button"}

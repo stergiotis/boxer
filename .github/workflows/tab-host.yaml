@@ -73,6 +73,9 @@ jobs:
         with:
           go-version-file: 'go.mod'
           cache-dependency-path: 'go.sum'
+      - name: Build the headless mesh renderer for HTML export
+        if: inputs.demo == true
+        run: rust/imzero2/build_rust_headless_mesh.sh
       - name: Build the demo
         if: inputs.demo == true
         run: |
@@ -88,8 +91,40 @@ jobs:
           cp rust/imzero2/assets/fonts/phosphor/Phosphor.ttf demo-fonts/phosphor.ttf
           go run ./public/thestack/cmd/imzero2tabdemo bundle --out demo --host "$HOST" --fonts demo-fonts --withAssets
           cp rust/imzero2/assets/fonts/phosphor/LICENSE demo/fonts/phosphor-LICENSE.txt
-          mkdir -p demo/applets
+          mkdir -p demo/applets demo/notebooks
           cp "$RUNNER_TEMP/repo-complexity.md" demo/applets/
+          # Liberation TTFs (SIL OFL 1.1) keep the self-contained HTML pages
+          # small (~2 MB) with deterministic metrics across runners (ADR-0417).
+          if [ ! -f /usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-liberation
+          fi
+          go build -tags="$(cat ./tags)" -o "$RUNNER_TEMP/imzero2" ./public/thestack/cmd/imzero2
+          # Publish the NOAA GFS wind report and the boxer decisions report as
+          # both offline .lading.arrow files (for the WASM notebook window) and
+          # standalone script-free HTML pages in dark and light themes (ADR-0417).
+          for sample in wind decisions; do
+            mkdir -p "$RUNNER_TEMP/notebook-$sample"
+            cp -r "public/semistructured/markdown/mdnotebook/samples/$sample.md" \
+              "public/semistructured/markdown/mdnotebook/samples/$sample.blobs" \
+              "$RUNNER_TEMP/notebook-$sample/"
+            ./boxer.sh fs dump --out "demo/notebooks/$sample.lading.arrow" "$RUNNER_TEMP/notebook-$sample"
+            "$RUNNER_TEMP/imzero2" imzero2 notebookhtml \
+              --mainFontTTF /usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf \
+              --boldFontTTF /usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf \
+              --monoFontTTF /usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf \
+              --phosphorFontTTF rust/imzero2/assets/fonts/phosphor/Phosphor.ttf \
+              --out "demo/notebooks/$sample.html" \
+              "public/semistructured/markdown/mdnotebook/samples/$sample.md"
+            IMZERO2_THEME=fresh "$RUNNER_TEMP/imzero2" imzero2 notebookhtml \
+              --mainFontTTF /usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf \
+              --boldFontTTF /usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf \
+              --monoFontTTF /usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf \
+              --phosphorFontTTF rust/imzero2/assets/fonts/phosphor/Phosphor.ttf \
+              --out "demo/notebooks/$sample-fresh.html" \
+              "public/semistructured/markdown/mdnotebook/samples/$sample.md"
+          done
+          chmod 0644 demo/notebooks/*.lading.arrow demo/notebooks/*.html
       - name: Assemble the site
         id: site
         run: |

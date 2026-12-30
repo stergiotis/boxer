@@ -651,7 +651,7 @@ func (inst *App) renderFindRow() {
 	if f.query != "" {
 		cleared := false
 		for range c.HoverText(tipFindClear).KeepIter() {
-			cleared = c.Button(inst.ids.PrepareStr("find-clear"), atomsFindClear).
+			cleared = c.Button(inst.ids.PrepareStr("find-clear"), atomsFindClear).AccessibleName("Clear the search").
 				Frame(false).Small().SendResp().HasPrimaryClicked()
 		}
 		if cleared {
@@ -661,11 +661,11 @@ func (inst *App) renderFindRow() {
 	}
 	prev, next := false, false
 	for range c.HoverText(tipFindPrev).KeepIter() {
-		prev = c.Button(inst.ids.PrepareStr("find-prev"), atomsFindPrev).
+		prev = c.Button(inst.ids.PrepareStr("find-prev"), atomsFindPrev).AccessibleName("Previous match").
 			SendResp().HasPrimaryClicked()
 	}
 	for range c.HoverText(tipFindNext).KeepIter() {
-		next = c.Button(inst.ids.PrepareStr("find-next"), atomsFindNext).
+		next = c.Button(inst.ids.PrepareStr("find-next"), atomsFindNext).AccessibleName("Next match").
 			SendResp().HasPrimaryClicked()
 	}
 	if prev || next {
@@ -691,7 +691,7 @@ func (inst *App) renderFindRow() {
 		tip = why
 	}
 	for range c.EnabledUi(why == "").KeepIter() {
-		if c.Button(inst.ids.PrepareStr("find-replace-toggle"), atomsReplaceToggle).
+		if c.Button(inst.ids.PrepareStr("find-replace-toggle"), atomsReplaceToggle).AccessibleName("Show replace").
 			Selected(f.showReplace && why == "").HoverText(tip).SendResp().HasPrimaryClicked() && why == "" {
 			f.showReplace = !f.showReplace
 		}

@@ -14,6 +14,7 @@ package codectest
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -153,6 +154,46 @@ func CheckRegistry(c envelope.CodecI) (err error) {
 	return
 }
 
+// CheckTimestampPrecisionAndZone verifies that sub-second timestamp precision
+// round-trips intact and that two representations of the same instant in
+// different timezones produce byte-identical output.
+func CheckTimestampPrecisionAndZone(c envelope.CodecI) (err error) {
+	envUTC := CanonicalEnvelope()
+	envUTC.Timestamp = time.Date(2026, 6, 12, 12, 34, 56, 123456789, time.UTC)
+	envOffset := envUTC
+	envOffset.Timestamp = envUTC.Timestamp.In(time.FixedZone("UTC+2", 2*3600))
+
+	b1, err := c.Encode(envUTC)
+	if err != nil {
+		return eh.Errorf("encode UTC timestamp: %w", err)
+	}
+	b2, err := c.Encode(envOffset)
+	if err != nil {
+		return eh.Errorf("encode offset timestamp: %w", err)
+	}
+	if !bytes.Equal(b1, b2) {
+		return eh.Errorf("same instant in different zones encoded to different bytes")
+	}
+	got, err := c.Decode(b1)
+	if err != nil {
+		return eh.Errorf("decode timestamp: %w", err)
+	}
+	if !got.Timestamp.Equal(envUTC.Timestamp) || got.Timestamp.Nanosecond() != envUTC.Timestamp.Nanosecond() {
+		return eh.Errorf("timestamp lost precision: got %s want %s", got.Timestamp.Format(time.RFC3339Nano), envUTC.Timestamp.Format(time.RFC3339Nano))
+	}
+	return
+}
+
+// CheckNilPatch verifies that encoding an envelope with a nil Patch fails
+// with envelope.ErrMissingPatch.
+func CheckNilPatch(c envelope.CodecI) (err error) {
+	_, eerr := c.Encode(envelope.EnvelopeV1{Producer: "alice"})
+	if !errors.Is(eerr, envelope.ErrMissingPatch) {
+		return eh.Errorf("Encode(nil patch) = %v, want ErrMissingPatch", eerr)
+	}
+	return
+}
+
 // Run executes the full conformance suite as subtests.
 func Run(tt *testing.T, c envelope.CodecI) {
 	tt.Helper()
@@ -163,6 +204,8 @@ func Run(tt *testing.T, c envelope.CodecI) {
 		{"RoundTrip", CheckRoundTrip},
 		{"Determinism", CheckDeterminism},
 		{"Registry", CheckRegistry},
+		{"TimestampPrecisionAndZone", CheckTimestampPrecisionAndZone},
+		{"NilPatch", CheckNilPatch},
 	}
 	for _, c2 := range checks {
 		tt.Run(c2.name, func(tt *testing.T) {

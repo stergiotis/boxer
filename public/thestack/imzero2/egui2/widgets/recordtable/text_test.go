@@ -23,6 +23,8 @@ func TestFitRunes(t *testing.T) {
 func TestStringLike(t *testing.T) {
 	dictStr := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int8, ValueType: arrow.BinaryTypes.String}
 	dictLarge := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int8, ValueType: arrow.BinaryTypes.LargeString}
+	dictView := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int16, ValueType: arrow.BinaryTypes.StringView}
+	nestedDictStr := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int8, ValueType: dictStr}
 	dictInt := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int8, ValueType: arrow.PrimitiveTypes.Int64}
 	cases := []struct {
 		name string
@@ -31,12 +33,16 @@ func TestStringLike(t *testing.T) {
 	}{
 		{"string", arrow.BinaryTypes.String, true},
 		{"large_string", arrow.BinaryTypes.LargeString, true},
+		{"string_view", arrow.BinaryTypes.StringView, true},
 		{"dict_string", dictStr, true}, // ClickHouse LowCardinality(String)
 		{"dict_large_string", dictLarge, true},
+		{"dict_string_view", dictView, true},
+		{"nested_dict_string", nestedDictStr, true},
 		{"dict_int", dictInt, false},
 		{"int64", arrow.PrimitiveTypes.Int64, false},
 		{"float64", arrow.PrimitiveTypes.Float64, false},
 		{"binary", arrow.BinaryTypes.Binary, false}, // rendered as hex, reads like a number
+		{"binary_view", arrow.BinaryTypes.BinaryView, false},
 		// A List column shows a packed "[len=N]" marker in a per-row grid,
 		// not the strings themselves, so it is not left-aligned there.
 		{"list_string", arrow.ListOf(arrow.BinaryTypes.String), false},
@@ -44,6 +50,20 @@ func TestStringLike(t *testing.T) {
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, StringLike(tc.dt), tc.name)
 	}
+}
+
+func TestNumberLike(t *testing.T) {
+	dec := &arrow.Decimal128Type{Precision: 18, Scale: 2}
+	dictInt := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int16, ValueType: arrow.PrimitiveTypes.Int64}
+	dictDec := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int16, ValueType: dec}
+	dictStr := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int8, ValueType: arrow.BinaryTypes.String}
+	assert.True(t, numberLike(arrow.PrimitiveTypes.Int64))
+	assert.True(t, numberLike(arrow.FixedWidthTypes.Float16))
+	assert.True(t, numberLike(dec))
+	assert.True(t, numberLike(dictInt), "LowCardinality integer columns align right like plain integers")
+	assert.True(t, numberLike(dictDec), "dictionary-encoded decimals align right too")
+	assert.False(t, numberLike(dictStr))
+	assert.False(t, numberLike(nil))
 }
 
 // StringRecord pads a short row and keeps the rows in order.

@@ -1,28 +1,33 @@
 package store
 
-import "errors"
+import (
+	"errors"
 
-// Sentinel errors for programmatic matching via errors.Is. Instances are
-// wrapped with eh.Errorf("...: %w", Err...) so call sites carry detail
-// (node ids, deleter sets) while callers branch on the sentinel. The
-// sentinel texts double as the stable message tail.
+	t "github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/types"
+)
+
+// Core graph store sentinels are defined canonically in pushoutgraph/types
+// and re-exported here as aliases for caller compatibility.
 var (
-	// ErrNodeExists: AddNode target already present (live or tombstoned).
-	ErrNodeExists = errors.New("node already exists")
-	// ErrNodeMissing: a referenced node (target, context, endpoint) is
-	// neither live nor tombstoned.
-	ErrNodeMissing = errors.New("node does not exist")
-	// ErrRootImmutable: the sentinel root node cannot be deleted.
-	ErrRootImmutable = errors.New("cannot delete root node")
-	// ErrNotDeleted: UndeleteNode on a node that is not tombstoned.
-	ErrNotDeleted = errors.New("node is not deleted")
-	// ErrWrongUndeleter: the undeleting patch is not among the node's
-	// recorded deleters.
-	ErrWrongUndeleter = errors.New("patch did not delete this node")
-	// ErrContentPurged: the operation would need content destroyed by
-	// SweepTombstones; past the retention horizon the deleting patch is
-	// effectively permanent.
-	ErrContentPurged = errors.New("content purged past retention horizon")
+	// ErrNodeExists: AddNode called with a NodeID already present (live or deleted).
+	ErrNodeExists = t.ErrNodeExists
+
+	// ErrNodeMissing: an operation referenced a NodeID not present in the graph.
+	ErrNodeMissing = t.ErrNodeMissing
+
+	// ErrRootImmutable: an operation attempted to delete RootNodeID.
+	ErrRootImmutable = t.ErrRootImmutable
+
+	// ErrNotDeleted: UndeleteNode called on a node that is not tombstoned.
+	ErrNotDeleted = t.ErrNotDeleted
+
+	// ErrWrongUndeleter: UndeleteNode called with a patch hash not in the node's deleter set.
+	ErrWrongUndeleter = t.ErrWrongUndeleter
+
+	// ErrContentPurged: UndeleteNode attempted to resurrect a tombstone whose content
+	// was permanently purged by a retention sweep.
+	ErrContentPurged = t.ErrContentPurged
+
 	// ErrBadSnapshot: snapshot bytes are malformed or carry an
 	// unsupported version.
 	ErrBadSnapshot = errors.New("malformed pushoutgraph snapshot")

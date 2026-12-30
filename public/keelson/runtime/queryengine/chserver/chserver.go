@@ -73,6 +73,10 @@ type Config struct {
 	// User and Password authenticate every request.
 	User     string
 	Password string
+	// BearerToken, when non-empty, is sent as Authorization: Bearer <token>
+	// on every request (used by co-resident apps reaching the process's
+	// loopback introspection /query endpoint for sealed datasets).
+	BearerToken string
 	// HTTPClient is the client ordinary requests use; nil means a stock
 	// one. A request asking for live progress swaps in its own transport
 	// (see progress.go) and this client is not consulted for it.
@@ -96,6 +100,7 @@ type Engine struct {
 	endpoint       string
 	user           string
 	password       string
+	bearerToken    string
 	http           *http.Client
 	servesConfined bool
 }
@@ -119,6 +124,7 @@ func New(cfg Config) (inst *Engine, err error) {
 		endpoint:       cfg.Endpoint,
 		user:           cfg.User,
 		password:       cfg.Password,
+		bearerToken:    cfg.BearerToken,
 		http:           httpClient,
 		servesConfined: cfg.ServesConfined,
 	}
@@ -345,6 +351,9 @@ func (inst *Engine) authenticate(req *http.Request) {
 	}
 	if inst.password != "" {
 		req.Header.Set("X-ClickHouse-Key", inst.password)
+	}
+	if inst.bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+inst.bearerToken)
 	}
 }
 

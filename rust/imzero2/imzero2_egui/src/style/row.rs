@@ -17,10 +17,12 @@
 //!
 //! In a row that wraps, egui moves a button or a label that does not fit to the
 //! next line. A slider or a combo box is a row of its own to egui, takes what is
-//! left of the line and runs over its end: [`keep_whole`] moves it.
+//! left of the line and runs over its end: [`keep_whole`] moves it. A scope or
+//! a badge gets the rest of the line as a ui of its own, and what is in it folds
+//! there, down to a letter a line: [`keep_scope_whole`] moves that.
 
 use egui::emath::GuiRounding as _;
-use egui::{Align, Frame, Id, InnerResponse, Rect, Ui, UiBuilder, pos2};
+use egui::{Align, Frame, Id, InnerResponse, Rect, TextWrapMode, Ui, UiBuilder, Vec2, pos2, vec2};
 
 /// The height of a button: one line of its text and the padding around it.
 /// Never more than `ui` itself is high, so that a row in a box made for a
@@ -68,8 +70,25 @@ pub fn with_own_height<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// Where the frame goes follows from its height, which is known after it is
 /// drawn: the last one is kept under `id`, and the first is taken to be a line
 /// of small text. The content starts with no height given, so it is not for
-/// content that fills or that holds a row of controls.
+/// content that fills or that holds a row of controls. In a wrapping row the
+/// frame moves to the next line as one ([`keep_scope_whole`]).
 pub fn show_on_line<R>(
+    ui: &mut Ui,
+    id: Id,
+    frame: Frame,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
+    keep_scope_whole(ui, id, |ui, wrap| {
+        show_centred(ui, id, frame, |ui| {
+            if wrap.is_some() {
+                ui.style_mut().wrap_mode = wrap;
+            }
+            add(ui)
+        })
+    })
+}
+
+fn show_centred<R>(
     ui: &mut Ui,
     id: Id,
     frame: Frame,
@@ -114,7 +133,7 @@ pub fn keep_whole<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> (R, f32))
     let starts_line = left > ui.max_rect().width() - 1.0;
     let moved = last.is_some_and(|w| w > left) && !starts_line;
     if moved {
-        ui.end_row();
+        next_line(ui);
     }
     let (r, now) = add(ui);
     if last.is_none_or(|w| (w - now).abs() > 0.5) {
@@ -124,6 +143,106 @@ pub fn keep_whole<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> (R, f32))
         }
     }
     r
+}
+
+/// Goes to the next line of a wrapping row. egui starts it with no height and
+/// outside the ui's own extent, so what stands first on it would keep to its
+/// top edge and not to the middle of what follows.
+fn next_line(ui: &mut Ui) {
+    ui.end_row();
+    let height = ui.spacing().interact_size.y;
+    ui.set_row_height(height);
+    let start = ui.cursor().left_top();
+    ui.expand_to_include_rect(Rect::from_min_size(start, vec2(0.0, height)));
+}
+
+/// What [`keep_scope_whole`] keeps of a scope between passes.
+#[derive(Clone, Copy, PartialEq)]
+struct ScopeSize {
+    /// Its width with no text folded.
+    whole: f32,
+    /// Its size with its text folded, while it is wider than a whole line.
+    folded: Option<Vec2>,
+}
+
+/// Draws a scope, a ui of its own around a few widgets, on the next line of a
+/// wrapping row when what is left of this one is too short for it, as egui
+/// does with a widget that is not in a scope.
+///
+/// `add` draws it; the wrap mode it is given is for the text in the scope. That
+/// is [`TextWrapMode::Extend`] where the scope has room on a line, so that its
+/// text does not fold into the rest of this one before it can move. A scope
+/// wider than a whole line gets none and folds its text as anywhere else.
+///
+/// The width is known after the scope is drawn, so the last one is kept under
+/// `id`. The text of one too wide is laid out unfolded again once it takes less
+/// room than it did.
+pub fn keep_scope_whole<R>(
+    ui: &mut Ui,
+    id: Id,
+    add: impl FnOnce(&mut Ui, Option<TextWrapMode>) -> InnerResponse<R>,
+) -> InnerResponse<R> {
+    let layout = *ui.layout();
+    if !layout.is_horizontal() || !layout.main_wrap() {
+        return add(ui, None);
+    }
+    let key = id.with("imzero2_scope_in_row");
+    let line = ui.max_rect().width();
+    let left = ui.available_size_before_wrap().x;
+    let starts_line = left > line - 1.0;
+    let last: Option<ScopeSize> = ui.data(|d| d.get_temp(key));
+    let fits_line = last.is_none_or(|l| l.whole <= line + 0.5);
+    let too_long = |width: f32| width > left + 0.5 && !starts_line;
+    let moved = fits_line && last.is_some_and(|l| too_long(l.whole));
+    if moved {
+        next_line(ui);
+    }
+    let shown = add(ui, fits_line.then_some(TextWrapMode::Extend));
+    let size = shown.response.rect.size();
+    let (now, settled) = if fits_line {
+        let fits = size.x <= line + 0.5;
+        (
+            Some(ScopeSize {
+                whole: size.x,
+                folded: None,
+            }),
+            fits && too_long(size.x) == moved,
+        )
+    } else {
+        let shrunk = last
+            .and_then(|l| l.folded)
+            .is_some_and(|f| size.y < f.y - 0.5 || (size.y <= f.y + 0.5 && size.x < f.x - 0.5));
+        let kept = last.map(|l| ScopeSize {
+            folded: Some(size),
+            ..l
+        });
+        (kept.filter(|_| !shrunk), !shrunk)
+    };
+    if now != last {
+        ui.data_mut(|d| match now {
+            Some(now) => {
+                d.insert_temp(key, now);
+            }
+            None => d.remove::<ScopeSize>(key),
+        });
+    }
+    if !settled {
+        ui.ctx().request_repaint();
+    }
+    shown
+}
+
+/// [`Ui::scope`] through [`keep_scope_whole`].
+pub fn scope<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    let id = ui.next_auto_id();
+    keep_scope_whole(ui, id, |ui, wrap| {
+        ui.scope(|ui| {
+            if wrap.is_some() {
+                ui.style_mut().wrap_mode = wrap;
+            }
+            add(ui)
+        })
+    })
 }
 
 fn with_height<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -138,7 +257,7 @@ mod tests {
     use super::*;
     use crate::style::apply_style_only;
     use crate::style::tokens::Density;
-    use egui::{ComboBox, Context, Pos2, RawInput, Rect, Slider, TextEdit, UiBuilder, vec2};
+    use egui::{ComboBox, Context, Pos2, RawInput, Slider, TextEdit};
 
     /// Lays `add` out in a 1200×600 screen, twice, so sizes egui remembers
     /// have settled.
@@ -240,6 +359,151 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A wrapping row 300 points wide: a button, then what `add` draws. The
+    /// button's rect, the other's, and the row's right edge, once settled.
+    fn after_a_button(width: f32, add: impl Fn(&mut Ui) -> Rect) -> (Rect, Rect, f32) {
+        let mut out = (Rect::NOTHING, Rect::NOTHING, 0.0);
+        let ctx = Context::default();
+        apply_style_only(&ctx, Density::Standard);
+        for _ in 0..5 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 600.0))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                ui.set_max_width(width);
+                let edge = ui.max_rect().max.x;
+                with_control_height(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let first = ui.button("a button that takes most of it").rect;
+                        out = (first, add(ui), edge);
+                    });
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        out
+    }
+
+    #[test]
+    fn a_scope_and_a_badge_move_to_the_next_line_whole() {
+        let label = "Leave out generated files";
+        let mut one_line = 0.0;
+        pass(Density::Standard, |ui| {
+            one_line = ui.button(label).rect.height()
+        });
+        let scoped = |ui: &mut Ui| scope(ui, |ui| ui.button(label).rect).inner;
+        let greyed = |ui: &mut Ui| {
+            scope(ui, |ui| {
+                ui.add_enabled_ui(false, |ui| ui.button(label).rect).inner
+            })
+            .inner
+        };
+        let badge = |ui: &mut Ui| {
+            show_on_line(ui, Id::new("badge"), Frame::new().inner_margin(4.0), |ui| {
+                ui.label("a badge of some length")
+            })
+            .response
+            .rect
+        };
+        let hinted = |ui: &mut Ui| scope(ui, badge).inner;
+        let cases: [(&str, &dyn Fn(&mut Ui) -> Rect); 4] = [
+            ("scope", &scoped),
+            ("greyed", &greyed),
+            ("badge", &badge),
+            ("hinted badge", &hinted),
+        ];
+        for (name, add) in cases {
+            let (first, rect, edge) = after_a_button(300.0, |ui| add(ui));
+            assert!(
+                rect.min.y > first.max.y - 0.5,
+                "{name}: {rect:?} is beside {first:?}"
+            );
+            assert!(rect.max.x <= edge + 0.5, "{name}: {rect:?} past {edge}");
+            assert!(rect.height() < 1.5 * one_line, "{name}: folded, {rect:?}");
+            // With the room, it stays where it is.
+            let (first, rect, _) = after_a_button(900.0, |ui| add(ui));
+            assert!(
+                rect.min.x > first.max.x && rect.min.y < first.max.y,
+                "{name}: moved for nothing"
+            );
+        }
+    }
+
+    /// What moved down shares the middle of its new line with what follows.
+    #[test]
+    fn the_first_on_the_next_line_is_on_its_line() {
+        let small = |ui: &mut Ui| ui.small("a few small words of text").rect;
+        let badge = |ui: &mut Ui| {
+            show_on_line(ui, Id::new("badge"), Frame::new().inner_margin(1.0), small).response.rect
+        };
+        let scoped = |ui: &mut Ui| scope(ui, small).inner;
+        let cases: [(&str, &dyn Fn(&mut Ui) -> Rect); 2] = [("badge", &badge), ("scope", &scoped)];
+        for (name, add) in cases {
+            let last = std::cell::Cell::new(Rect::NOTHING);
+            let (first, rect, _) = after_a_button(300.0, |ui| {
+                let rect = add(ui);
+                last.set(ui.button("Go").rect);
+                rect
+            });
+            assert!(rect.min.y > first.max.y - 0.5, "{name} did not move");
+            let d = drift(&[rect, last.get()]);
+            assert!(d <= 1.0, "{name}: {d} apart, {rect:?} {:?}", last.get());
+        }
+    }
+
+    /// The case `scope` exists for. If this starts failing, egui moves a scope
+    /// by itself and the helper can go.
+    #[test]
+    fn a_scope_of_egui_alone_stays_beside_the_button() {
+        let (first, rect, edge) = after_a_button(300.0, |ui| {
+            ui.scope(|ui| ui.button("Leave out generated files").rect).inner
+        });
+        assert!(
+            rect.min.y <= first.max.y - 0.5 || rect.max.x > edge + 0.5 || rect.height() > 30.0,
+            "{rect:?} beside {first:?}"
+        );
+    }
+
+    #[test]
+    fn a_scope_wider_than_the_row_folds_its_text() {
+        let long = "words ".repeat(40);
+        let (_, rect, edge) = after_a_button(300.0, |ui| {
+            scope(ui, |ui| ui.label(long.as_str()).rect).inner
+        });
+        assert!(rect.max.x <= edge + 0.5, "{rect:?} past {edge}");
+        assert!(rect.height() > 40.0, "{rect:?} is one line");
+    }
+
+    #[test]
+    fn a_scope_that_was_too_wide_is_whole_again_when_its_text_is_short() {
+        let ctx = Context::default();
+        apply_style_only(&ctx, Density::Standard);
+        let mut rect = Rect::NOTHING;
+        for i in 0..8 {
+            let text = if i < 4 {
+                "words ".repeat(40)
+            } else {
+                "three short words here".into()
+            };
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 600.0))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                ui.set_max_width(300.0);
+                ui.horizontal_wrapped(|ui| {
+                    let _ = ui.button("a button that takes most of it");
+                    rect = scope(ui, |ui| ui.label(text.as_str()).rect).inner;
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(rect.height() < 30.0, "still folded: {rect:?}");
     }
 
     #[test]

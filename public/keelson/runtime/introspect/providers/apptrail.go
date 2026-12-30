@@ -48,14 +48,17 @@ const (
 	appTrailTimeout = 15 * time.Second
 )
 
-// RegisterAppTrail registers the three tables into r. The reader is
-// asserted off facts (the ADR-0382 §SD4 optional-capability pattern), so an
+// RegisterAppTrail registers the three tables, and the four on who uses each
+// app (appuse.go), into r. The readers are asserted off facts (the ADR-0382 §SD4 optional-capability pattern), so an
 // in-memory store or a nil one answers with empty tables rather than absent
 // ones, as keelson('runtime_events') does.
 func RegisterAppTrail(r *introspect.Registry, facts factsstore.FactsStoreI) (err error) {
 	reader, _ := facts.(factsstore.AppTrailReaderI)
+	use, _ := facts.(factsstore.AppUseReaderI)
 	for _, p := range []introspect.Provider{
 		appRunsProvider{reader: reader}, appLogsProvider{reader: reader}, appAuditProvider{reader: reader},
+		appUseProvider{reader: use}, appCommandsProvider{reader: use},
+		appLaunchesProvider{reader: use}, appPairsProvider{reader: use},
 	} {
 		if err = r.Register(p); err != nil {
 			return

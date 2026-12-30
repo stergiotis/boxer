@@ -127,9 +127,13 @@ func (inst Gate) check(addr string) (exposure ExposureE, err error) {
 }
 
 // checkPeerTLS refuses a PeerTLS configuration that does not authenticate
-// every peer or cannot serve.
+// every peer, downgrades TLS below 1.2, or cannot serve.
 func (inst Gate) checkPeerTLS(addr string) (err error) {
 	c := inst.PeerTLS
+	if c.MinVersion != 0 && c.MinVersion < tls.VersionTLS12 {
+		err = eb.Build().Str("listener", inst.Name).Str("addr", addr).Uint16("minVersion", c.MinVersion).Errorf("the peer TLS configuration sets MinVersion below TLS 1.2")
+		return
+	}
 	verified := (c.ClientAuth == tls.RequireAndVerifyClientCert && c.ClientCAs != nil) ||
 		(c.ClientAuth >= tls.RequireAnyClientCert && c.VerifyPeerCertificate != nil)
 	if !verified {

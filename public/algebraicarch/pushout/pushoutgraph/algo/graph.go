@@ -4,6 +4,7 @@ package algo
 
 import (
 	"cmp"
+	"container/heap"
 	"slices"
 
 	t "github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/types"
@@ -98,16 +99,31 @@ func Tarjan(g t.GraphReaderI) [][]t.NodeID {
 	return sccs
 }
 
+// nodeIDHeap is a min-heap of NodeIDs ordered by CompareNodeID.
+type nodeIDHeap []t.NodeID
+
+func (h nodeIDHeap) Len() int           { return len(h) }
+func (h nodeIDHeap) Less(i, j int) bool { return t.CompareNodeID(h[i], h[j]) < 0 }
+func (h nodeIDHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *nodeIDHeap) Push(x any)        { *h = append(*h, x.(t.NodeID)) }
+func (h *nodeIDHeap) Pop() any {
+	old := *h
+	n := len(old)
+	v := old[n-1]
+	*h = old[:n-1]
+	return v
+}
+
 // TopoSort returns a topological ordering of the live subgraph.
 // Returns nil if the graph contains cycles.
 //
-// The result is deterministic: the initial zero-in-degree queue is
-// seeded in CompareNodeID order — map iteration order would otherwise
-// leak into the output whenever the topological order is not unique.
+// The result is canonical and replica-independent: every ready vertex is
+// drawn from a min-heap ordered by CompareNodeID, so adjacency-list apply
+// order never leaks into the output when the order is not unique.
 //
 // Precondition: ResolvePseudoEdges must have been called.
 func TopoSort(g t.GraphReaderI) []t.NodeID {
-	// Kahn's algorithm.
+	// Lexicographically smallest Kahn's algorithm.
 	inDegree := make(map[t.NodeID]int)
 	for v := range g.AllLiveNodes() {
 		if _, ok := inDegree[v]; !ok {
@@ -120,18 +136,17 @@ func TopoSort(g t.GraphReaderI) []t.NodeID {
 		}
 	}
 
-	var queue []t.NodeID
+	ready := make(nodeIDHeap, 0, len(inDegree))
 	for v, deg := range inDegree {
 		if deg == 0 {
-			queue = append(queue, v)
+			ready = append(ready, v)
 		}
 	}
-	slices.SortFunc(queue, t.CompareNodeID)
+	heap.Init(&ready)
 
-	var order []t.NodeID
-	for len(queue) > 0 {
-		v := queue[0]
-		queue = queue[1:]
+	order := make([]t.NodeID, 0, len(inDegree))
+	for len(ready) > 0 {
+		v := heap.Pop(&ready).(t.NodeID)
 		order = append(order, v)
 		for w := range g.LiveChildren(v) {
 			if !g.IsLive(w) {
@@ -139,7 +154,7 @@ func TopoSort(g t.GraphReaderI) []t.NodeID {
 			}
 			inDegree[w]--
 			if inDegree[w] == 0 {
-				queue = append(queue, w)
+				heap.Push(&ready, w)
 			}
 		}
 	}
@@ -235,14 +250,16 @@ func DetectConflicts(g t.GraphReaderI) []ConflictInfo {
 	}
 
 	// Order conflicts: nodes with multiple live children that have
-	// no ordering between them (forks in the DAG). Children are sorted so
-	// the emitted pairs — and thus Nodes[1:] — are replica-independent.
+	// no ordering between them (forks in the DAG). Children are sorted and
+	// deduplicated so parallel edges do not emit duplicate conflict entries
+	// and emitted pairs are replica-independent.
 	for v := range g.AllLiveNodes() {
 		children := slices.Collect(g.LiveChildren(v))
 		if len(children) <= 1 {
 			continue
 		}
 		slices.SortFunc(children, t.CompareNodeID)
+		children = slices.Compact(children)
 		for i := range len(children) {
 			for j := i + 1; j < len(children); j++ {
 				if !hasPath(g, children[i], children[j]) && !hasPath(g, children[j], children[i]) {

@@ -218,6 +218,7 @@ func TestIndexAgainstLinearScan(t *testing.T) {
 	}
 	idx, err := NewIndex(lines, 50)
 	require.NoError(t, err)
+	sq := NewSnapQuery(idx)
 	for range 300 {
 		qx, qy := rng.Float64()*1100-50, rng.Float64()*1100-50
 		radius := 30 + rng.Float64()*100
@@ -229,7 +230,7 @@ func TestIndexAgainstLinearScan(t *testing.T) {
 				bestD, bestI = m.Dist, i
 			}
 		}
-		s, ok := idx.Nearest(qx, qy, radius)
+		s, ok := sq.Nearest(qx, qy, radius)
 		if bestD > radius {
 			require.False(t, ok)
 			continue
@@ -245,7 +246,7 @@ func TestIndexAgainstLinearScan(t *testing.T) {
 	one := Polylines{First: []int32{0, 2}, X: []float32{0, 10}, Y: []float32{0, 0}}
 	idx, err = NewIndex(one, 5)
 	require.NoError(t, err)
-	s, ok := idx.Nearest(2.5, 3, 10)
+	s, ok := NewSnapQuery(idx).Nearest(2.5, 3, 10)
 	require.True(t, ok)
 	require.InDelta(t, 2.5, s.X, 1e-12)
 	require.InDelta(t, 0, s.Y, 1e-12)
@@ -256,7 +257,7 @@ func TestIndexAgainstLinearScan(t *testing.T) {
 	two := Polylines{First: []int32{0, 2, 4}, X: []float32{0, 10, 0, 10}, Y: []float32{0, 0, 5, 5}}
 	idx, err = NewIndex(two, 5)
 	require.NoError(t, err)
-	s, ok = idx.NearestWhere(5, 1, 10, func(i int32) bool { return i == 1 })
+	s, ok = NewSnapQuery(idx).NearestWhere(5, 1, 10, func(i int32) bool { return i == 1 })
 	require.True(t, ok)
 	require.EqualValues(t, 1, s.Polyline)
 	require.InDelta(t, 4, s.Dist, 1e-6)

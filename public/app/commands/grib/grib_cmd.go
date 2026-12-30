@@ -24,8 +24,9 @@ import (
 // NewCliCommand is the `grib` command group: `ls` inventories the fields of
 // one or more files without decoding them, `dump` decodes one file's fields
 // and prints their statistics, `index` writes the fields of a file as JSON
-// lines for range-driven readers, and `tables` regenerates the embedded WMO
-// tables. All run with no server and no external program.
+// lines for range-driven readers, `vectorfield` writes paired u/v wind grids
+// as tab-separated rows, and `tables` regenerates the embedded WMO tables. All
+// run with no server and no external program.
 func NewCliCommand() (cmd *cli.Command) {
 	cmd = &cli.Command{
 		Name:  "grib",
@@ -34,6 +35,7 @@ func NewCliCommand() (cmd *cli.Command) {
 			newLsCommand(),
 			newDumpCommand(),
 			newIndexCommand(),
+			newVectorFieldCommand(),
 			newTablesCommand(),
 		},
 	}

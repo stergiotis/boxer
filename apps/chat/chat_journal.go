@@ -148,9 +148,12 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 		err = eb.Build().Str("conversation", inst.conversation).Errorf("the conversation has no journal store")
 		return
 	}
-	p := profileNow()
+	p, err := inst.resolveProfile()
+	if err != nil {
+		return nil, err
+	}
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, BoundLane: boundLane, Subruns: subrunsOn, Texts: texts, FarDown: farDown.Recorded(),
+		Rounds: clampRoundsFor(rounds, p), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, BoundLane: boundLane, Subruns: subrunsOn, Texts: texts, FarDown: farDown.Recorded(),
 		ProseDigest: p.ProseDigest()})
 	fingerprint := runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest())
 	if texts {
@@ -610,6 +613,30 @@ func (inst *coordinator) operationEffect(ctx context.Context, window uint64, op 
 	return agentrun.EffectConsequential
 }
 
+// operationClass is an operation's declared class ("query", "command",
+// "external_read") from the window's app catalog, cached per app; empty when
+// unknown.
+func (inst *coordinator) operationClass(ctx context.Context, window uint64, op string) (class string) {
+	inst.mu.Lock()
+	appId, known := inst.windowApps[window]
+	classes, described := inst.opClasses[appId]
+	class, declared := classes[op]
+	inst.mu.Unlock()
+	if !known {
+		return ""
+	}
+	if !described {
+		inst.operationsOf(ctx, appId)
+		inst.mu.Lock()
+		class, declared = inst.opClasses[appId][op]
+		inst.mu.Unlock()
+	}
+	if declared {
+		return class
+	}
+	return ""
+}
+
 // noteWindowApp records which app a window runs, from a listing or an
 // opening, for the effect class of a call into it.
 func (inst *coordinator) noteWindowApp(window uint64, appId string) {
@@ -741,16 +768,22 @@ func (inst *coordinator) awaitClosed(ctx context.Context) (closed bool) {
 // copyEntry journals a copy of labelled text before it is made (ADR-0317
 // §SD1, ADR-0308 §SD2): a copy the journal refuses is not made. Without an
 // open run there is nothing to journal it in, and nothing the copy could
-// carry from a conversation.
-func (inst *coordinator) copyEntry(ctx context.Context, rec clipboardbroker.CopyRecord) (err error) {
+// carry from a conversation. A closed or stranded run, which a read-only
+// conversation shows, takes no entry: closedRun then names it, for the
+// broker to record the copy on the audit trail (ADR-0317, update of
+// 2026-12-27). A deleted run's copy is refused by the append.
+func (inst *coordinator) copyEntry(ctx context.Context, rec clipboardbroker.CopyRecord) (closedRun uint64, err error) {
 	w := inst.journalNow()
 	if w == nil {
 		return
 	}
+	if run := w.Run(); run.State == agentrun.StateClosed || run.State == agentrun.StateStranded {
+		return run.Id, nil
+	}
 	cr := &agentrun.CopyRecord{Digest: rec.Digest, Level: rec.Level, Tier: rec.Tier, Source: rec.Source, Handle: rec.Handle, Plaintext: rec.Plaintext,
 		Recorded: rec.Recorded, Approval: rec.Approval, Raw: rec.Raw, Refused: rec.Refused, Reason: rec.Reason, Bytes: uint32(max(rec.Bytes, 0))}
 	if _, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindCopy, Key: rec.Handle, Name: rec.Source, Copy: cr, Label: rec.Label}); err != nil {
-		return eb.Build().Errorf("the copy was not journaled: %w", err)
+		return 0, eb.Build().Errorf("the copy was not journaled: %w", err)
 	}
 	return
 }

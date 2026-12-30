@@ -47,7 +47,7 @@ var updatePreserved = flag.Bool("update-preserved", false, "rewrite testdata/pre
 
 const preservedDir = "testdata/preserve"
 
-// preservedClickHouseURL is the CLICKHOUSE_URL the recordings were made
+// preservedClickHouseURL is the CLICKHOUSE_ENDPOINT the recordings were made
 // under, with CLICKHOUSE_ENDPOINT empty. The coordinator names the host's
 // ClickHouse server to the model (serverDestination), so the bytes depend on
 // those variables; the harness pins them, and a run under another address —
@@ -397,10 +397,7 @@ func TestThePreservationRecordingIsDeterministic(t *testing.T) {
 
 func runPreserveScenario(t *testing.T, sc preserveScenario) (recording string) {
 	t.Helper()
-	envtest.Set(t, clickhouseenv.URL, preservedClickHouseURL)
-	// The endpoint variable wins over the URL when set, so a run under a
-	// server of its own pins it empty.
-	envtest.Set(t, clickhouseenv.Endpoint, "")
+	envtest.Set(t, clickhouseenv.Endpoint, preservedClickHouseURL)
 	bus := inprocbus.NewInst(zerolog.Nop())
 	model := &scriptedModel{}
 	host, coord, cli, _, ctx := coordRig(t, bus, model, sc.opTools)

@@ -139,19 +139,19 @@ func TestMethodBuilder_AsColor_AfterPlainArg(t *testing.T) {
 		Arg(naming.StylableName("colour"), mustParseType("u32")).AsColor().
 		EndMethod().
 		BuildOne()
-	if mth.Spec.PlainArguments.ColorArgKinds[0] != ir.ColorArgKindScalar {
-		t.Errorf("AsColor: got %d want Scalar", mth.Spec.PlainArguments.ColorArgKinds[0])
+	if mth.Spec.PlainArguments.Annotations[0] != ir.ArgAnnotation("color") {
+		t.Errorf("AsColor: got %q want color", mth.Spec.PlainArguments.Annotations[0])
 	}
 }
 
 func TestMethodBuilder_AsColors_AfterPlainArg(t *testing.T) {
 	mth := NewMethodBuilder().
 		BeginMethod(naming.StylableName("paint")).
-		Arg(naming.StylableName("colours"), mustParseType("u32")).AsColors().
+		Arg(naming.StylableName("colours"), mustParseType("u32h")).AsColors().
 		EndMethod().
 		BuildOne()
-	if mth.Spec.PlainArguments.ColorArgKinds[0] != ir.ColorArgKindSlice {
-		t.Errorf("AsColors: got %d want Slice", mth.Spec.PlainArguments.ColorArgKinds[0])
+	if mth.Spec.PlainArguments.Annotations[0] != ir.ArgAnnotation("colors") {
+		t.Errorf("AsColors: got %q want colors", mth.Spec.PlainArguments.Annotations[0])
 	}
 }
 
@@ -186,7 +186,7 @@ func TestMethodBuilder_DoubleColorAnnotation_Panics(t *testing.T) {
 	if expectPanic(func() {
 		NewMethodBuilder().
 			BeginMethod(naming.StylableName("m")).
-			Arg(naming.StylableName("c"), mustParseType("u32")).AsColor().AsColor()
+			Arg(naming.StylableName("col"), mustParseType("u32")).AsColor().AsColor()
 	}) == nil {
 		t.Error("double AsColor on the same arg should panic")
 	}
@@ -237,7 +237,7 @@ func TestMethodBuilder_Merge_RoundTripsArgsAndColors(t *testing.T) {
 	src := NewMethodBuilder().
 		BeginMethod(naming.StylableName("paint")).
 		Arg(naming.StylableName("col"), mustParseType("u32")).AsColor().
-		Arg(naming.StylableName("colors"), mustParseType("u32")).AsColors().
+		Arg(naming.StylableName("colors"), mustParseType("u32h")).AsColors().
 		Arg(naming.StylableName("count"), mustParseType("u64")).
 		EvaluatedArg(naming.StylableName("fill"), typ).AsColor().
 		EvaluatedArg(naming.StylableName("widget"), typ).
@@ -251,19 +251,19 @@ func TestMethodBuilder_Merge_RoundTripsArgsAndColors(t *testing.T) {
 	if merged.Spec.Name != src.Spec.Name {
 		t.Errorf("merged name: got %q want %q", merged.Spec.Name, src.Spec.Name)
 	}
-	if got, want := merged.Spec.PlainArguments.ColorArgKinds, src.Spec.PlainArguments.ColorArgKinds; len(got) != len(want) {
-		t.Fatalf("plain color-kind lens differ: got %v want %v", got, want)
+	if got, want := merged.Spec.PlainArguments.Annotations, src.Spec.PlainArguments.Annotations; len(got) != len(want) {
+		t.Fatalf("plain annotations lens differ: got %v want %v", got, want)
 	}
-	for i := range src.Spec.PlainArguments.ColorArgKinds {
-		if merged.Spec.PlainArguments.ColorArgKinds[i] != src.Spec.PlainArguments.ColorArgKinds[i] {
-			t.Errorf("plain color-kind[%d] differs: got %d want %d",
-				i, merged.Spec.PlainArguments.ColorArgKinds[i], src.Spec.PlainArguments.ColorArgKinds[i])
+	for i := range src.Spec.PlainArguments.Annotations {
+		if merged.Spec.PlainArguments.Annotations[i] != src.Spec.PlainArguments.Annotations[i] {
+			t.Errorf("plain annotation[%d] differs: got %q want %q",
+				i, merged.Spec.PlainArguments.Annotations[i], src.Spec.PlainArguments.Annotations[i])
 		}
 	}
-	for i := range src.Spec.EvaluatedArguments.ColorArgKinds {
-		if merged.Spec.EvaluatedArguments.ColorArgKinds[i] != src.Spec.EvaluatedArguments.ColorArgKinds[i] {
-			t.Errorf("evaluated color-kind[%d] differs: got %d want %d",
-				i, merged.Spec.EvaluatedArguments.ColorArgKinds[i], src.Spec.EvaluatedArguments.ColorArgKinds[i])
+	for i := range src.Spec.EvaluatedArguments.Annotations {
+		if merged.Spec.EvaluatedArguments.Annotations[i] != src.Spec.EvaluatedArguments.Annotations[i] {
+			t.Errorf("evaluated annotation[%d] differs: got %q want %q",
+				i, merged.Spec.EvaluatedArguments.Annotations[i], src.Spec.EvaluatedArguments.Annotations[i])
 		}
 	}
 	if got := merged.CodeHolder.CodeClientRust.GetVerbatimCode(); got != "rust" {

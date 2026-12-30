@@ -37,7 +37,9 @@ func init() {
 			"(default os.DirFS; swap the backend for sandboxed/remote sources). " +
 			"Click one of the four triggers to drive the picker — double-click " +
 			"enters a directory or opens a file; in multi-select, ctrl-click " +
-			"adds and shift-click extends.",
+			"adds and shift-click extends. A dialog opens with the keyboard in " +
+			"its filter, a save with it in the file name: type, Enter goes on to " +
+			"the matches or saves, Escape cancels.",
 		Init: func(ids *c.WidgetIdStack) (state any) {
 			state = &filepickerDemoState{
 				open: filepicker.New(ids, "demo-open", filepicker.Options{

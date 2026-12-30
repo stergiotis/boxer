@@ -15,7 +15,7 @@
 # from `imzero2tab serve`, which embeds them.
 #
 # `imzero2tab serve` proxies /ch/ to a ClickHouse HTTP endpoint (--chURL,
-# default http://127.0.0.1:8123/); the worker hands the module CLICKHOUSE_URL
+# default http://127.0.0.1:8123/); the worker hands the module CLICKHOUSE_ENDPOINT
 # for it.
 # Fonts are the ones fontconfig finds plus boxer's icon font (MAIN_FONT,
 # MONO_FONT, PHOSPHOR_FONT, FALLBACK_FONT override); a slot with no file is

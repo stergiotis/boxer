@@ -5,7 +5,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/stergiotis/boxer/apps/play"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
+	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -72,6 +72,10 @@ func NewEmbedded(ctx context.Context, def *AppletDef, cfg EmbedConfig) (inner *p
 	client.SetStampIdentity(cfg.RunId, cfg.StampAppId, cfg.InstanceKey)
 
 	inner = play.NewLivePlayApp(client, def.SQL, appletMaxHistory, cfg.Rules)
+	// An applet's buffer is fixed at mount with no editor typing to debounce:
+	// prime parameter slots and signal types immediately so get_state,
+	// set_param and set_signal see the document's inputs from the first frame.
+	inner.PrimeBuffer()
 	// AutoRun only for the read class (ADR-0132 §SD3/§SD5): a mutating or
 	// egress-reaching applet always waits for an explicit Run. Ad-hoc data
 	// flows into the engine and widens no egress, so a dataset applet stays
@@ -127,11 +131,8 @@ func resolveClientConfig(def *AppletDef, endpointURL string) (cfg play.ClientCon
 			return
 		}
 	default:
-		cfg = play.ClientConfig{
-			URL:      clickhouseenv.URL.Get(),
-			User:     clickhouseenv.User.Get(),
-			Password: clickhouseenv.Password.Get(),
-		}
+		c := chclient.ConfigFromEnv()
+		cfg = play.ClientConfig{URL: c.URL, User: c.User, Password: c.Password}
 	}
 	return
 }

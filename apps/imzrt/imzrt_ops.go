@@ -282,7 +282,7 @@ func profileKindOf(kind string) (spec profileKindSpec, err error) {
 }
 
 func intervalReason() (reason string) {
-	return "interval_ms is between 100 and 60000; the − and + buttons move it by 500 ms within the same clamp"
+	return "interval_ms is between 100 and 60000"
 }
 
 func smoothingReason() (reason string) {
@@ -385,7 +385,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetInterval, Version: 1,
 		Summary: "set the sampling interval in milliseconds, 100 to 60000; every imzrt window follows",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true,
-		Gesture: "the − and + buttons beside the interval", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Measure every … items of the Time menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetIntervalArgs) (out appops.None, err error) {
 			if in.IntervalMs < minIntervalMs || in.IntervalMs > maxIntervalMs {
 				err = app.RefuseOperation(intervalReason())
@@ -404,7 +404,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetSmoothing, Version: 1,
 		Summary: "turn the trend-smoothing overlay on or off, and set its half-width; this window only",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true,
-		Gesture: "the smooth check box and its ± stepper", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "Smooth the plots, Smooth more and Smooth less in the View menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetSmoothingArgs) (out appops.None, err error) {
 			if in.HalfWidth != 0 && (in.HalfWidth < smoothMinHalfWidth || in.HalfWidth > trendsmooth.MaxHalfWidth) {
 				err = app.RefuseOperation(smoothingReason())
@@ -555,15 +555,13 @@ func (inst *App) freezeGesture(s *Sampler, frozen bool) {
 	gestureOr(inst, opSetFrozen, SetFrozenArgs{Frozen: frozen}, func() { s.Pause(frozen); inst.latchView() })
 }
 
-// intervalGesture moves the interval by one step, clamped as the sampler
-// clamps it, so the command never refuses the person's click at the edge.
-func (inst *App) intervalGesture(s *Sampler, step time.Duration) {
-	target := min(max(s.Interval()+step, minIntervalMs*time.Millisecond), maxIntervalMs*time.Millisecond)
-	gestureOr(inst, opSetInterval, SetIntervalArgs{IntervalMs: target.Milliseconds()}, func() { s.SetInterval(target); inst.latchView() })
+// intervalGesture sets the interval as the person's act.
+func (inst *App) intervalGesture(s *Sampler, d time.Duration) {
+	gestureOr(inst, opSetInterval, SetIntervalArgs{IntervalMs: d.Milliseconds()}, func() { s.SetInterval(d); inst.latchView() })
 }
 
-// smoothingGesture records the smoothing row's change as the person's:
-// the shared widget has applied it, so the command sets the value already
+// smoothingGesture records the View menu's change as the person's:
+// the menu has applied it, so the command sets the value already
 // set and the log carries the writer.
 func (inst *App) smoothingGesture() {
 	gestureOr(inst, opSetSmoothing, SetSmoothingArgs{On: inst.smooth.On, HalfWidth: inst.smooth.HalfWidth()}, inst.latchView)

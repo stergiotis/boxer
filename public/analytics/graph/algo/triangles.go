@@ -2,9 +2,11 @@ package algo
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 )
 
 // TriangleOptions tunes [Triangles].
@@ -19,7 +21,7 @@ type TriangleResult struct {
 	Total uint64
 	// PerVertex is nil unless requested.
 	PerVertex []uint32
-	Truncation
+	limit.Truncation
 }
 
 // triangleChunk is the fixed job size of the parallel total; the fold is
@@ -31,8 +33,11 @@ const triangleChunk = 1024
 // triangle is counted once at its lowest vertex by intersecting oriented
 // rows.
 func Triangles(ctx context.Context, e *engine.Engine, g *csr.Graph, opts TriangleOptions) (r TriangleResult) {
+	return trianglesWithView(ctx, e, g, newUndirectedView(g), opts)
+}
+
+func trianglesWithView(ctx context.Context, e *engine.Engine, g *csr.Graph, u undirectedView, opts TriangleOptions) (r TriangleResult) {
 	e = engineOrDefault(e)
-	u := newUndirectedView(g)
 	n := g.NumVertices()
 	less := func(a, b int32) bool {
 		da, db := u.degree(a), u.degree(b)
@@ -55,7 +60,7 @@ func Triangles(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Triangl
 		buf := make([]int32, 0, 64)
 		for v := range n {
 			if v&0xFFF == 0 && engine.ContextDone(ctx) {
-				r.Truncation = truncatedBy(LimitContext)
+				r.Truncation = truncatedBy(limit.LimitContext)
 				return
 			}
 			rv := orow(int32(v))
@@ -73,9 +78,18 @@ func Triangles(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Triangl
 	}
 	chunks := (n + triangleChunk - 1) / triangleChunk
 	partial := make([]uint64, chunks)
+	var cancelled atomic.Bool
 	e.ChunkedJobs(n, triangleChunk, func(c, lo, hi int) {
+		if engine.ContextDone(ctx) {
+			cancelled.Store(true)
+			return
+		}
 		var t uint64
 		for v := lo; v < hi; v++ {
+			if (v-lo)&0xFF == 0 && engine.ContextDone(ctx) {
+				cancelled.Store(true)
+				return
+			}
 			rv := orow(int32(v))
 			for _, w := range rv {
 				t += uint64(intersectCount(rv, orow(w)))
@@ -86,8 +100,8 @@ func Triangles(ctx context.Context, e *engine.Engine, g *csr.Graph, opts Triangl
 	for _, p := range partial {
 		r.Total += p
 	}
-	if engine.ContextDone(ctx) {
-		r.Truncation = truncatedBy(LimitContext)
+	if cancelled.Load() {
+		r.Truncation = truncatedBy(limit.LimitContext)
 	}
 	return
 }

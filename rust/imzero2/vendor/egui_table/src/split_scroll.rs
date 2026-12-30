@@ -38,6 +38,10 @@ pub struct SplitScroll {
 
     /// If true, the vertical scrollbar will stick to the bottom as the content grows.
     pub stick_to_bottom: bool,
+
+    /// boxer delta: height of the optional bottom strip pinned below the
+    /// vertically scrolling body and horizontally synced with the columns.
+    pub footer_height: f32,
 }
 
 /// The contents of a [`SplitScroll`].
@@ -56,6 +60,12 @@ pub trait SplitScrollDelegate {
     /// First to be called.
     fn right_bottom_ui(&mut self, ui: &mut Ui);
 
+    /// boxer delta: fixed bottom-left corner (sticky columns in the footer).
+    fn left_footer_ui(&mut self, _ui: &mut Ui) {}
+
+    /// boxer delta: horizontally scrollable bottom-right footer region.
+    fn right_footer_ui(&mut self, _ui: &mut Ui) {}
+
     /// Called last.
     fn finish(&mut self, _ui: &mut Ui) {}
 }
@@ -68,12 +78,17 @@ impl SplitScroll {
             scroll_outer_size,
             scroll_content_size,
             stick_to_bottom,
+            footer_height,
         } = self;
 
         ui.scope(|ui| {
+            // boxer delta: reserve footer_height below the scrollable body rect.
+            let footer_height = footer_height.max(0.0);
             let mut rect = ui.cursor();
             rect.max = rect.min + fixed_size + scroll_outer_size;
-            ui.shrink_clip_rect(rect);
+            let mut full_rect = rect;
+            full_rect.max.y += footer_height;
+            ui.shrink_clip_rect(full_rect);
             let rect = rect;
 
             let bottom_right_rect = Rect::from_min_max(rect.min + fixed_size, rect.max);
@@ -151,8 +166,46 @@ impl SplitScroll {
                 delegate.left_bottom_ui(&mut left_bottom_ui);
             }
 
+            // boxer delta: pinned bottom footer synced horizontally with body columns.
+            if footer_height > 0.0 {
+                let footer_rect =
+                    Rect::from_min_max(pos2(full_rect.min.x, rect.max.y), full_rect.max);
+                ui.painter()
+                    .rect_filled(footer_rect, 0.0, ui.visuals().faint_bg_color);
+                ui.painter().hline(
+                    footer_rect.x_range(),
+                    footer_rect.top(),
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                );
+
+                {
+                    let left_footer_rect =
+                        footer_rect.with_max_x(footer_rect.left() + fixed_size.x);
+                    let mut left_footer_ui =
+                        ui.new_child(UiBuilder::new().max_rect(left_footer_rect));
+                    left_footer_ui.shrink_clip_rect(left_footer_rect);
+                    delegate.left_footer_ui(&mut left_footer_ui);
+                }
+
+                {
+                    let right_footer_outer_rect =
+                        footer_rect.with_min_x(footer_rect.left() + fixed_size.x);
+                    let right_footer_content_rect = Rect::from_min_size(
+                        pos2(
+                            right_footer_outer_rect.min.x - scroll_offset.x,
+                            footer_rect.min.y,
+                        ),
+                        vec2(scroll_content_size.x, footer_height),
+                    );
+                    let mut right_footer_ui =
+                        ui.new_child(UiBuilder::new().max_rect(right_footer_content_rect));
+                    right_footer_ui.shrink_clip_rect(right_footer_outer_rect);
+                    delegate.right_footer_ui(&mut right_footer_ui);
+                }
+            }
+
             delegate.finish(ui);
-            ui.advance_cursor_after_rect(rect);
+            ui.advance_cursor_after_rect(full_rect);
         });
     }
 }

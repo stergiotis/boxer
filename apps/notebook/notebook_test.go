@@ -120,7 +120,7 @@ func TestASampleIsReadCheckedAndItsRecordsSet(t *testing.T) {
 	ck, err = query[CheckReport](t, h, opCheckNotebook)
 	require.NoError(t, err)
 	assert.False(t, ck.Ready)
-	assert.Equal(t, []string{"readings: edited", "totals: reads readings, which was edited since"}, ck.NeedsRun)
+	assert.Equal(t, []string{"readings: edited", "totals: reads readings, which changed since"}, ck.NeedsRun)
 
 	// A buffer no notebook holds, and one that drops a record.
 	require.ErrorContains(t, command(t, h, opSetRecords, SetRecordsArgs{Sql: "SELECT {x:Int64} AS a"}), "parameter")

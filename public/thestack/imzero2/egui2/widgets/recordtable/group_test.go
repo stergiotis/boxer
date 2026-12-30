@@ -1,12 +1,14 @@
 package recordtable
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/float16"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -578,4 +580,72 @@ func TestGroupPathLeafOrdersByValue(t *testing.T) {
 	lay, err := st.LayoutFor(rec, nil, rec.NumRows(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "1 vb .0 2", draw(lay))
+}
+
+// Non-null IEEE-754 NaNs (Float64, Float16, Dictionary(Float64)) and rows
+// referencing a null dictionary entry all join the null group, while non-null
+// dictionary values order by their unwrapped numeric type.
+func TestGroupIEEE754NaNAndDictionaryKeys(t *testing.T) {
+	mem := memory.NewGoAllocator()
+
+	fb := array.NewFloat64Builder(mem)
+	defer fb.Release()
+	fb.Append(math.NaN())
+	fb.Append(3.0)
+	fb.Append(math.NaN())
+	fb.Append(1.0)
+	f64Arr := fb.NewArray()
+	defer f64Arr.Release()
+
+	f16b := array.NewFloat16Builder(mem)
+	defer f16b.Release()
+	f16b.Append(float16.NaN())
+	f16b.Append(float16.New(2.0))
+	f16b.Append(float16.NaN())
+	f16b.Append(float16.New(0.5))
+	f16Arr := f16b.NewArray()
+	defer f16Arr.Release()
+
+	dvb := array.NewFloat64Builder(mem)
+	defer dvb.Release()
+	dvb.Append(10.0)
+	dvb.Append(math.NaN())
+	dvb.AppendNull()
+	dvb.Append(2.0)
+	dictVals := dvb.NewArray()
+	defer dictVals.Release()
+	dib := array.NewInt32Builder(mem)
+	defer dib.Release()
+	dib.AppendValues([]int32{0, 1, 2, 3}, nil)
+	dictIdx := dib.NewArray()
+	defer dictIdx.Release()
+	dt := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int32, ValueType: arrow.PrimitiveTypes.Float64}
+	dictArr := array.NewDictionaryArray(dt, dictIdx, dictVals)
+	defer dictArr.Release()
+
+	rec := array.NewRecordBatch(
+		arrow.NewSchema([]arrow.Field{
+			{Name: "f64", Type: arrow.PrimitiveTypes.Float64, Nullable: true},
+			{Name: "f16", Type: arrow.FixedWidthTypes.Float16, Nullable: true},
+			{Name: "dict", Type: dt, Nullable: true},
+		}, nil),
+		[]arrow.Array{f64Arr, f16Arr, dictArr}, 4,
+	)
+	defer rec.Release()
+
+	var st GroupState
+	st.SetLevels([]GroupLevel{{Arrow: 0}})
+	lay, err := st.LayoutFor(rec, nil, 4, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "v1 .3 v3 .1 v~ .0 .2", draw(lay), "Float64 NaNs coalesce into null group")
+
+	st.SetLevels([]GroupLevel{{Arrow: 1}})
+	lay, err = st.LayoutFor(rec, nil, 4, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "v0.5 .3 v2 .1 v~ .0 .2", draw(lay), "Float16 NaNs coalesce into null group")
+
+	st.SetLevels([]GroupLevel{{Arrow: 2}})
+	lay, err = st.LayoutFor(rec, nil, 4, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "v2 .3 v10 .0 v~ .1 .2", draw(lay), "Dictionary(Float64): numeric 2 < 10, NaN and null-entry in ~")
 }

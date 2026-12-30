@@ -60,7 +60,7 @@ body layout, the primary-button label, the listing filter, and what
 | `ModeOpen`       | dirs + files          | yes       | no           | "Open"              | `[picked file]`                |
 | `ModeOpen` (multi) | dirs + files        | yes       | no           | "Open"              | picked files, in pick order    |
 | `ModeSave`       | dirs + files          | no        | yes          | "Save"              | `[cwd/filename]`               |
-| `ModePickFolder` | dirs only             | no        | no           | "Pick This Folder"  | `[selected dir]`, else `[cwd]` |
+| `ModePickFolder` | dirs only             | no        | no           | "Pick this folder"  | `[selected dir]`, else `[cwd]` |
 
 In every mode a single click selects a row and a double click or Enter
 *activates* it: a directory is entered; a file commits in open mode
@@ -68,7 +68,32 @@ and gives its name to the filename row in save mode (a single click
 does that too). Pick-folder commits the one selected directory when
 there is one, because a click now selects rather than enters —
 committing the cwd alone would return the parent of the folder the
-user just clicked. The footer names the folder a commit would return.
+user just clicked.
+
+### The footer's sentence
+
+Beside the buttons the footer says what the primary button does if it is
+pressed now, or what it waits for while it is disabled (`footerStatus`):
+the file it opens, the folder it picks, the path it saves to. Its path is
+cut in the middle to the room there is, with the whole of it in the hover.
+Two cases need the sentence most:
+
+- **Open with a folder selected** goes into the folder and commits
+  nothing. A disabled button beside a selected row gave no reason.
+- **Save** reads Replace, in the danger colour, over a file that exists,
+  and the sentence gives that file's size and date. It is disabled, with
+  the reason, for a name that is a folder's or that lies in a folder which
+  is not there. The target is asked for once per name (`checkTarget`).
+
+### Keys
+
+`Show` puts the keyboard where the work starts: the quick filter, or in
+save mode the file name with the part before its extension selected. In
+the filter Enter goes on to the first match, and Enter there opens it.
+Escape empties a filter that has text and otherwise cancels. In the name
+field Enter saves; over an existing file the first Enter only says so and
+the second replaces it, because a name and Enter typed in one go leave no
+time to read the button.
 
 `WithMultiSelect(true)` is meaningful only for `ModeOpen`; it is what
 turns the browser's `SingleSelect` off, so ctrl-click toggles and
@@ -119,7 +144,7 @@ Three restrictions decide what is a row, and a fourth is the user's:
 
 1. **Hidden-file toggle** — the browser's `ShowHidden`, fed from
    `inst.showHidden`. Default off; seeded by [`WithShowHiddenFiles`]
-   and flipped at runtime by the `Hidden` Checkbox in the footer.
+   and flipped at runtime by the `Show hidden` Checkbox in the footer.
 2. **Mode-driven filter** — `ModePickFolder` hides non-directory
    entries entirely so the listing only offers directories.
 3. **Host filter (single predicate slot)** — directories always
@@ -135,11 +160,12 @@ Three restrictions decide what is a row, and a fourth is the user's:
      `path.Match`'s `*` never crosses `/`. Malformed patterns are
      silently skipped (host typos can't crash the dialog).
    - `WithFilter(pred, "desc")` — arbitrary `func(fs.DirEntry) bool`
-     with a footer label. Use for path-aware filters by closing over
+     with a label. Use for path-aware filters by closing over
      the host's cwd context.
 
    Last-Option-wins: passing several `With*Filter*` options overwrites
-   the slot; the footer label always reflects the *last* one set.
+   the slot. What it keeps is said in words beside the quick filter
+   (`keepLabel`), and again by a listing that it leaves empty.
 4. **Quick filter** — the browser's regex box, over the paths of the
    subtree under the cwd. It narrows within what 1–3 admit. Its search
    is a background job with the standard progress row and Cancel in the
@@ -187,8 +213,10 @@ nothing persists.
 `selectedStatPath` as a cache key — if it equals `selected`, the cached
 `fs.FileInfo` is reused. Switching files invalidates once; staying on
 the same file is a free no-op. The pane stats rather than reading the
-listing's entry: the listing reports a symlink as the link, and the
-pane describes what Open would open. Sizes are IEC, as in the listing.
+listing's entry: without `FollowLinks` the listing reports a symlink as
+the link, and the pane describes what Open would open. The size is the
+listing's, with the count of bytes beside it. A link whose target is gone
+cannot be opened, and the pane says so.
 
 ## Invariants
 
@@ -215,16 +243,14 @@ pane describes what Open would open. Sizes are IEC, as in the listing.
   and **before** the central panel, so the stat pane spans only the
   middle band (between top breadcrumb and bottom footer) rather than
   the full window height. The right panel is `ModeOpen`-only;
-  `ModeSave` and `ModePickFolder` skip it.
+  `ModeSave` and `ModePickFolder` skip it, and so does a dialog too
+  narrow for the pane and the listing's columns (`showsStatPane`).
 - `inst.picked`, `inst.pickedDir` and `inst.selected` are derived
   from the browser's selection by `syncPicks` and by nothing else.
   Tests that need a selection set it on the browser `State` and call
   `syncPicks`, as the `selectRows` test helper does.
-- `inst.fileFilter` and `inst.filterDesc` always move together — each
-  `With*Filter*` option writes both or neither. The footer reads
-  `filterDesc` (not the predicate), so a custom predicate registered
-  with a blank desc disappears from the footer status but still
-  filters the listing.
+- A custom predicate given without a description filters the listing and
+  is not named beside the quick filter.
 
 ## Trade-offs
 
@@ -245,10 +271,11 @@ Go-side from a single render-loop goroutine.
   picker observes the user's click on frame N+1, not N. For
   user-initiated commits (button clicks), this is invisible; for
   programmatic round-trips, the host must wait an extra frame.
-- **A symlink to a directory is not a directory.** The listing
-  reports an entry's type as `fs.ReadDir` gives it, the link itself,
-  so such a link lists as a file: it cannot be entered, and
-  pick-folder does not show it.
+- **A symlink to a directory is one only under `FollowLinks`.** That is
+  on over the default file system, the whole one. Over an FS the host
+  gives it is off until asked for, and such a link then lists as a file:
+  `os.DirFS` follows a link out of the directory it is rooted at, and a
+  host may have meant the root as a boundary.
 - **The WASM props follow the browser's.** The dialog imports
   `fsbrowser`, `tree` and `regexedit`, which are declared blocked
   under TinyGo, so the dialog's declaration is blocked by entailment.
@@ -289,12 +316,8 @@ rewrite, but none are blocking the v1 use case.
   with its own glyph; showing the target inline in the stat pane
   needs `os.Readlink` (or an `fs.ReadLinkFS`), so it's
   backend-coupled.
-- **Following a symlink to a directory** — see Trade-offs.
-- **Keys beyond the browser's** — arrows, Home / End, Page Up / Down,
-  Enter and Backspace work once the listing has focus. Esc to cancel
-  and focus on open are the dialog's to add.
 - **Persisted sort and hidden-files toggle** — the column widths
-  persist; the sort order and the `Hidden` toggle still start from
+  persist; the sort order and the `Show hidden` toggle still start from
   their defaults in each dialog.
 - **Tunable Window size / theme** — currently hardcoded
   `820×500` (open) / `640×480` (save). Options like

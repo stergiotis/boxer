@@ -556,6 +556,29 @@ host-side container that places a body from last frame's width was the
 alternative kept for a widget that wants right-aligned bubbles with host
 bodies.
 
+### 2026-12-24 — the quote is a line, names are readable, the header says where the view is
+
+Five changes to what the transcript shows, from a review of its captures
+against the keelson-ux rules.
+
+- **The quote strip becomes one line.** It was a filled, bordered box, often
+  larger than the reply under it. It is now a button without a frame, cut at
+  the bubble's limit, behind a bar in the quoted sender's colour, and it has
+  an accessible name. It stays outside the bubble, because a click-sensed
+  frame takes the pointer from what is drawn inside it.
+- **A participant's colour is adjusted for text.** The qualitative cycle is
+  picked to be told apart, and on the light theme several of its slots fall
+  short of the body-text contrast. A name and the avatar's disc move the
+  colour towards the primary text until they hold it; the quote's bar keeps
+  the declared colour.
+- **The header says that the view follows the newest message**, which is why
+  *Newest* is disabled then, and *Newest* counts the messages that arrived
+  while the reader was further up. "8 of 8 messages" is now "8 messages".
+- **A tooltip gives an instant in words** rather than in RFC 3339, and a
+  deleted message shows its time only.
+- **In play a bubble hugs a gloss body.** The block face's scroll area took
+  the full width in every pane; in the transcript it shrinks to its content.
+
 ## References
 
 - [ADR-0186](./0186-play-gloss-catalog.md) — the gloss catalog, faces and the

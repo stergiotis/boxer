@@ -17,7 +17,7 @@ import (
 // with math.Floor/Ceil rather than an integer truncation plus two
 // comparisons — so the package's version is checked against an independent
 // one rather than against itself.
-func refQuant(sample float32) (lo int8, hi int8) {
+func refQuant(sample float32) (lo int16, hi int16) {
 	v := float64(sample)
 	if math.IsNaN(v) {
 		v = 0
@@ -27,15 +27,15 @@ func refQuant(sample float32) (lo int8, hi int8) {
 	} else if v < -1 {
 		v = -1
 	}
-	v *= 127
-	return int8(math.Floor(v)), int8(math.Ceil(v))
+	v *= 32767
+	return int16(math.Floor(v)), int16(math.Ceil(v))
 }
 
 // refPyramid is the brute-force pyramid: level 0 straight from the samples,
 // every higher level from the pair of children below it.
 type refPyramid struct {
-	mins [][][]int8 // [level][channel][bin]
-	maxs [][][]int8
+	mins [][][]int16 // [level][channel][bin]
+	maxs [][][]int16
 }
 
 func buildRefPyramid(format pcm.Format, samples []float32, baseBin int32) (ref refPyramid) {
@@ -43,14 +43,14 @@ func buildRefPyramid(format pcm.Format, samples []float32, baseBin int32) (ref r
 	frames := len(samples) / channels
 	base := int(baseBin)
 	bins := (frames + base - 1) / base
-	mins := make([][]int8, channels)
-	maxs := make([][]int8, channels)
+	mins := make([][]int16, channels)
+	maxs := make([][]int16, channels)
 	for c := range channels {
-		mins[c] = make([]int8, bins)
-		maxs[c] = make([]int8, bins)
+		mins[c] = make([]int16, bins)
+		maxs[c] = make([]int16, bins)
 		for b := range bins {
-			lo := int8(127)
-			hi := int8(-127)
+			lo := int16(32767)
+			hi := int16(-32767)
 			for f := b * base; f < min((b+1)*base, frames); f++ {
 				l, h := refQuant(samples[f*channels+c])
 				if l < lo {
@@ -70,11 +70,11 @@ func buildRefPyramid(format pcm.Format, samples []float32, baseBin int32) (ref r
 		childMin := ref.mins[len(ref.mins)-1]
 		childMax := ref.maxs[len(ref.maxs)-1]
 		n := (len(childMin[0]) + 1) / 2
-		mins = make([][]int8, channels)
-		maxs = make([][]int8, channels)
+		mins = make([][]int16, channels)
+		maxs = make([][]int16, channels)
 		for c := range channels {
-			mins[c] = make([]int8, n)
-			maxs[c] = make([]int8, n)
+			mins[c] = make([]int16, n)
+			maxs[c] = make([]int16, n)
 			for b := range n {
 				lo := childMin[c][2*b]
 				hi := childMax[c][2*b]
@@ -96,11 +96,11 @@ func buildRefPyramid(format pcm.Format, samples []float32, baseBin int32) (ref r
 	return ref
 }
 
-func (inst refPyramid) peak() (peak int8) {
+func (inst refPyramid) peak() (peak int16) {
 	top := len(inst.mins) - 1
 	for c := range inst.mins[top] {
 		for b := range inst.mins[top][c] {
-			for _, v := range []int8{inst.mins[top][c][b], inst.maxs[top][c][b]} {
+			for _, v := range []int16{inst.mins[top][c][b], inst.maxs[top][c][b]} {
 				if v < 0 {
 					v = -v
 				}
@@ -114,10 +114,10 @@ func (inst refPyramid) peak() (peak int8) {
 }
 
 // dumpLevel reads a whole level of one channel out of a complete pyramid.
-func dumpLevel(t require.TestingT, p *peaks.Pyramid, level int32, ch int) (mins []int8, maxs []int8) {
+func dumpLevel(t require.TestingT, p *peaks.Pyramid, level int32, ch int) (mins []int16, maxs []int16) {
 	n := p.Bins(level)
-	mins = make([]int8, n)
-	maxs = make([]int8, n)
+	mins = make([]int16, n)
+	maxs = make([]int16, n)
 	got := p.Query(level, 0, ch, mins, maxs)
 	require.Equal(t, int(n), got)
 	return mins, maxs
@@ -192,7 +192,7 @@ func TestPyramidShape(t *testing.T) {
 	require.Equal(t, int32(3), p.Levels())
 	require.Equal(t, []int64{4, 2, 1}, []int64{p.Bins(0), p.Bins(1), p.Bins(2)})
 	require.Equal(t, []int64{256, 512, 1024}, []int64{p.FramesPerBin(0), p.FramesPerBin(1), p.FramesPerBin(2)})
-	require.Equal(t, int64((4+2+1)*2*2), p.MemoryBytes())
+	require.Equal(t, int64((4+2+1)*2*2*2), p.MemoryBytes())
 	require.Equal(t, int64(0), p.Built())
 	require.False(t, p.IsComplete())
 
@@ -204,7 +204,7 @@ func TestPyramidShape(t *testing.T) {
 	require.Equal(t, int64(0), empty.MemoryBytes())
 	empty.Finish()
 	require.True(t, empty.IsComplete())
-	require.Equal(t, int8(0), empty.GlobalPeak())
+	require.Equal(t, int16(0), empty.GlobalPeak())
 }
 
 func TestNewPyramidRejects(t *testing.T) {
@@ -236,7 +236,7 @@ func TestNewPyramidRejects(t *testing.T) {
 //
 //	binMin <= floor(q(s)) <= ceil(q(s)) <= binMax
 //
-// with q(s) = clamp(s, -1, 1)*127. The stronger claim — that the bin is the
+// with q(s) = clamp(s, -1, 1)*32767. The stronger claim — that the bin is the
 // tightest such pair — is asserted too, since the reference computes it.
 func TestLevel0Containment(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
@@ -414,16 +414,33 @@ func TestQuantiseSpecials(t *testing.T) {
 	}
 	p := foldWhole(t, format, samples, 16)
 	mins, maxs := dumpLevel(t, p, 0, 0)
-	require.Equal(t, []int8{-127}, mins)
-	require.Equal(t, []int8{127}, maxs)
-	require.Equal(t, int8(127), p.GlobalPeak())
+	require.Equal(t, []int16{-32767}, mins)
+	require.Equal(t, []int16{32767}, maxs)
+	require.Equal(t, int16(32767), p.GlobalPeak())
 
-	// 0.5 quantises to 63.5, so the bin must reach 63 downward and 64
+	// 0.5 quantises to 16383.5, so the bin must reach 16383 downward and 16384
 	// upward: outward rounding, not nearest.
 	half := foldWhole(t, format, []float32{0.5}, 16)
 	mins, maxs = dumpLevel(t, half, 0, 0)
-	require.Equal(t, []int8{63}, mins)
-	require.Equal(t, []int8{64}, maxs)
+	require.Equal(t, []int16{16383}, mins)
+	require.Equal(t, []int16{16384}, maxs)
+}
+
+// TestQuietRecordingKeepsItsShape holds what [Pyramid.GlobalPeak] is for: a
+// recording at a fiftieth of full scale has an outline fine enough to be drawn
+// at full height. One byte a value left it three steps.
+func TestQuietRecordingKeepsItsShape(t *testing.T) {
+	format := pcm.Format{SampleRate: 48000, Channels: 1}
+	const bins, bin, loudest = 200, 16, 0.02
+	samples := make([]float32, bins*bin)
+	for i := range samples {
+		samples[i] = loudest * float32(i/bin+1) / bins
+	}
+	p := foldWhole(t, format, samples, bin)
+	_, maxs := dumpLevel(t, p, 0, 0)
+	for b, v := range maxs {
+		require.InDelta(t, float64(b+1)/bins, float64(v)/float64(p.GlobalPeak()), 0.002, "bin %d", b)
+	}
 }
 
 func TestPickLevel(t *testing.T) {
@@ -472,16 +489,16 @@ func TestColumnsAreExactWhenBinAligned(t *testing.T) {
 		fromFrame := firstBin * fpb
 		toFrame := fromFrame + int64(columns)*binsPerColumn*fpb
 
-		dstMin := make([]int8, columns)
-		dstMax := make([]int8, columns)
+		dstMin := make([]int16, columns)
+		dstMax := make([]int16, columns)
 		ch := rapid.IntRange(0, channels-1).Draw(t, "channel")
 		got := p.Columns(fromFrame, toFrame, ch, dstMin, dstMax)
 		require.Equal(t, columns, got)
 		for c := range columns {
 			colFrom := fromFrame + int64(c)*binsPerColumn*fpb
 			colTo := min(colFrom+binsPerColumn*fpb, int64(frames))
-			lo := int8(127)
-			hi := int8(-127)
+			lo := int16(32767)
+			hi := int16(-32767)
 			for f := colFrom; f < colTo; f++ {
 				l, h := refQuant(samples[f*int64(channels)+int64(ch)])
 				lo = min(lo, l)
@@ -511,8 +528,8 @@ func TestColumnsContainAnyRange(t *testing.T) {
 		columns := rapid.IntRange(1, 200).Draw(t, "columns")
 		ch := rapid.IntRange(0, channels-1).Draw(t, "channel")
 
-		dstMin := make([]int8, columns)
-		dstMax := make([]int8, columns)
+		dstMin := make([]int16, columns)
+		dstMax := make([]int16, columns)
 		got := p.Columns(fromFrame, toFrame, ch, dstMin, dstMax)
 		require.LessOrEqual(t, got, columns)
 		span := toFrame - fromFrame
@@ -534,8 +551,8 @@ func TestColumnsAndQueryEdgeCases(t *testing.T) {
 	format := pcm.Format{SampleRate: 48000, Channels: 2}
 	samples := genSamples(11, 2*1000)
 	p := foldWhole(t, format, samples, 16)
-	dstMin := make([]int8, 8)
-	dstMax := make([]int8, 8)
+	dstMin := make([]int16, 8)
+	dstMax := make([]int16, 8)
 
 	require.Equal(t, 0, p.Columns(0, 0, 0, dstMin, dstMax), "empty range")
 	require.Equal(t, 0, p.Columns(10, 5, 0, dstMin, dstMax), "reversed range")
@@ -579,14 +596,14 @@ func TestFinishEarlyPublishesWhatWasFolded(t *testing.T) {
 	require.Equal(t, int64(1000), p.Frames())
 	require.Equal(t, int64(100), p.Built())
 
-	dstMin := make([]int8, p.Bins(0))
-	dstMax := make([]int8, p.Bins(0))
+	dstMin := make([]int16, p.Bins(0))
+	dstMax := make([]int16, p.Bins(0))
 	require.Equal(t, 7, p.Query(0, 0, 0, dstMin, dstMax), "ceil(100/16) bins folded")
 
 	ref := buildRefPyramid(format, samples[:100], 16)
 	for level := range int32(len(ref.mins)) {
-		mins := make([]int8, len(ref.mins[level][0]))
-		maxs := make([]int8, len(mins))
+		mins := make([]int16, len(ref.mins[level][0]))
+		maxs := make([]int16, len(mins))
 		require.Equal(t, len(mins), p.Query(level, 0, 0, mins, maxs))
 		require.Equal(t, ref.mins[level][0], mins)
 		require.Equal(t, ref.maxs[level][0], maxs)

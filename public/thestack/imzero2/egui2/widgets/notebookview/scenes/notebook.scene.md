@@ -54,9 +54,11 @@ the state; the two cells that filter and compute say what was refused.
 {"do":"capture","text":"notebook-report","sidecars":["tree"],"settleMs":800}
 
 {"do":"note","text":"--- two cells of one renderer keep their own state: the second chart alone is switched to bars ---"}
+{"do":"click","name":"renderer controls","role":"check_box","settleMs":400,"comment":"a page shows the pictures alone; a host asks for the controls of a cell that is being changed"}
 {"do":"click","name":"Bar","nth":1}
 {"do":"capture","text":"notebook-second-chart-bars","settleMs":800}
 {"do":"click","name":"Line","nth":1}
+{"do":"click","name":"renderer controls","role":"check_box","settleMs":400}
 
 {"do":"note","text":"--- a cell folded to its header: the whole cell, and nothing under it is built ---"}
 {"do":"click","contains":"chart","role":"button","nth":0,"settleMs":400,"comment":"the first chart's header"}

@@ -91,7 +91,7 @@ func (inst *Player) minimapFrame(w, h float32) {
 			band = 0
 		}
 		top := float32(band) * bandH
-		inst.emitPyramid(0, frames, ch, cols, 1, 1, top+bandH/2, bandH/2, 1, top, top+bandH, pos, w)
+		inst.emitPyramid(0, frames, ch, cols, 1, 1, top+bandH/2, bandH/2, inst.gain(), top, top+bandH, pos, w)
 	}
 	inst.view = saved
 

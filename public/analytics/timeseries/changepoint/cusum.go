@@ -91,7 +91,7 @@ type Cusum struct {
 	sigma float64
 
 	// warm-up accumulators (Welford).
-	warmN    int32
+	warmN    int64
 	warmMean float64
 	warmM2   float64
 	warming  bool
@@ -172,11 +172,14 @@ func (inst *Cusum) Push(v float64) (reading CusumReading, err error) {
 		reading.WarmUp = true
 		// A warm-up that saw no variation cannot scale anything, so it runs
 		// on until it has.
-		if inst.warmN >= inst.cfg.Warmup && inst.warmM2 > 0 {
-			inst.mean = inst.warmMean
-			inst.sigma = math.Sqrt(inst.warmM2 / float64(inst.warmN-1))
-			inst.warming = false
-			inst.upperOnset, inst.lowerOnset = pos+1, pos+1
+		if inst.warmN >= int64(inst.cfg.Warmup) && inst.warmM2 > 0 {
+			sigma := math.Sqrt(inst.warmM2 / float64(inst.warmN-1))
+			if !math.IsInf(sigma, 0) && !math.IsNaN(sigma) && sigma > 0 {
+				inst.mean = inst.warmMean
+				inst.sigma = sigma
+				inst.warming = false
+				inst.upperOnset, inst.lowerOnset = pos+1, pos+1
+			}
 		}
 		return
 	}

@@ -35,7 +35,9 @@ func (inst *Fffi2[U]) SendIntermediate(buf []byte) (err error) {
 		// capture buffer. Wire format matches what Rust's begin_consume_message
 		// expects: [u32 msg_len][payload].
 		top := &inst.captureStack[n-1]
-		_ = binary.Write(top.buf, top.end, uint32(len(buf)))
+		var lenBuf [4]byte
+		top.end.PutUint32(lenBuf[:], uint32(len(buf)))
+		_, _ = top.buf.Write(lenBuf[:])
 		_, _ = top.buf.Write(buf)
 		return
 	}
@@ -139,18 +141,4 @@ func (inst *Fffi2[U]) AppendRawToCapture(raw []byte) {
 func (inst *Fffi2[U]) ReceiveMsg() iter.Seq[U] {
 	inst.checkOwner()
 	return inst.channel.ReceiveMsg()
-}
-
-func (inst *Fffi2[U]) CallFunctionMayThrow() (err error) {
-	inst.checkOwner()
-	inst.channel.FlushMessages()
-	//err = inst.readError()
-	return
-}
-func (inst *Fffi2[U]) CallFunctionNoThrow() {
-	// no-op
-}
-
-func (inst *Fffi2[U]) PipelineProcedureNoThrow() {
-	// no-op
 }

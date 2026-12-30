@@ -47,6 +47,20 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 	if err != nil {
 		return false, eh.Errorf("notebook: decode launch config: %w", err)
 	}
+	if l.Draft != 0 && inst.drafts.storage != nil {
+		// Another window may have it: this one then shows a copy.
+		if l.Text != "" {
+			inst.drafts.hold(l.Draft)
+		} else {
+			kept, found, gErr := inst.drafts.storage.Get(inst.ioCtx, draftKey(l.Draft))
+			if gErr == nil && found {
+				return true, inst.takeDraft(l.Draft, kept)
+			}
+			inst.fail(sourceHandOver, problems.Problem{Code: codeDraftUnreadable, Cause: gErr,
+				Message: "The edited notebook " + l.Name + " could not be read from the store, so it was not opened. Open edited, in the Notebook menu, lists the ones that are kept."})
+			return false, nil
+		}
+	}
 	name := l.Name
 	if name == "" && l.Path != "" {
 		name = path.Base(l.Path)
@@ -71,7 +85,7 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 			doc.history = l.History
 			inst.setDocument(doc)
 		case l.Text != "":
-			inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}, handed: true})
+			inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}, handed: true, history: l.History})
 			inst.fail(sourceHandOver, problems.Problem{Code: codeBookUnreadable, Cause: rErr,
 				Message: "The notebook's book could not be read here, so the text is shown without its stored results."})
 		default:
@@ -114,9 +128,17 @@ func (inst *App) editInMdedit() {
 	if inst.doc == nil || inst.bus == nil {
 		return
 	}
+	if err := inst.settleTyping(); err != nil {
+		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: err,
+			Message: "The cell being edited could not be written into the notebook before opening mdedit."})
+		return
+	}
 	l := mdlaunch.MdeditLaunch{Text: string(inst.doc.text), Name: inst.doc.name}
 	if r := inst.doc.ref; r != nil {
 		l.Mount, l.SnapNanos, l.Path = r.mount.Value(), r.snap.UnixNano(), r.path
+	}
+	if b := inst.doc.book; b != nil {
+		l.Book, l.Path = b.Book, b.Path
 	}
 	cfg, err := buscodec.Encode(l)
 	if err != nil {
@@ -126,6 +148,14 @@ func (inst *App) editInMdedit() {
 	}
 	inst.openWindow(mdlaunch.AppId, mdlaunch.Kind, cfg, "Opening mdedit…", "Opened in mdedit. Open in notebook there brings the text back.",
 		"mdedit was not opened: the window host did not answer the request.")
+}
+
+// isHandBusy reports whether a window hand-over request is currently in flight.
+func (inst *App) isHandBusy() bool {
+	inst.mu.Lock()
+	busy := inst.handBusy
+	inst.mu.Unlock()
+	return busy
 }
 
 // openWindow asks the window host for a window of another app, off the
@@ -158,6 +188,15 @@ func (inst *App) openWindow(target app.AppIdT, kind string, cfg []byte, opening 
 	}
 }
 
+// workingsetMaxBytes is the window host's launch-config ceiling (64 KiB).
+const workingsetMaxBytes = 64 << 10
+
+// workingsetHistoryRoom is what the changes may take beside l's text. The
+// envelope around the fields is a few hundred bytes.
+func workingsetHistoryRoom(l *launchcfg.NotebookLaunch) int {
+	return nbdraft.KeptMaxBytes - len(l.Text) - len(l.Name) - 512
+}
+
 // ComposeWorkingset is the host's closing-edge hook (ADR-0148 §SD4): the
 // launch config that opens this window's notebook again, written only when
 // the person did something in the window. A notebook of a snapshot is
@@ -165,34 +204,46 @@ func (inst *App) openWindow(target app.AppIdT, kind string, cfg []byte, opening 
 // that is of no snapshot travels whole, unless it is a committed notebook,
 // which is named by its book. A sample that was not edited is not kept: an
 // empty window offers it.
+//
+// The work nothing else holds is written as drafts first (ADR-0441), and a
+// text too long for a launch config is named by its draft alone. The host
+// also calls it for a layout that is saved while the window stays open.
 func (inst *App) ComposeWorkingset() (cfg []byte, dirty bool, err error) {
 	if tErr := inst.settleTyping(); tErr != nil {
 		inst.log.Warn().Err(tErr).Msg("notebook: what was typed last is not kept")
 	}
-	doc := inst.doc
-	if !inst.touched || doc == nil || (doc.sample != "" && !doc.edited) || (len(doc.text) == 0 && !doc.edited) {
+	if !inst.touched {
 		return nil, false, nil
 	}
-	l := launchcfg.NotebookLaunch{Name: doc.name}
-	switch {
-	case doc.ref != nil:
-		l.Mount, l.SnapNanos, l.Path = doc.ref.mount.Value(), doc.ref.snap.UnixNano(), doc.ref.path
-	case doc.book != nil:
-		l.Book, l.Path = doc.book.Book, doc.book.Path
+	kept, dErr := inst.keepDrafts()
+	if dErr != nil {
+		inst.log.Warn().Err(dErr).Msg("notebook: the edited notebooks are not kept as drafts")
 	}
-	if (doc.ref == nil && doc.book == nil) || doc.edited {
-		l.Text = string(doc.text)
-		// The envelope around the fields is a few hundred bytes. A history
-		// past the room is kept from its newest change back.
-		if l.History, err = inst.cells.draft.History(nbdraft.KeptMaxBytes - len(l.Text) - len(l.Name) - 512); err != nil {
-			return nil, false, err
+	doc := inst.doc
+	if doc == nil || (doc.sample != "" && !doc.edited) || (len(doc.text) == 0 && !doc.edited) {
+		return nil, false, nil
+	}
+	l, err := launchOf(doc, inst.cells.draft.History, workingsetHistoryRoom)
+	if err != nil {
+		return nil, false, err
+	}
+	l.Draft = kept
+	for {
+		if cfg, err = buscodec.Encode(l); err != nil {
+			return nil, false, eh.Errorf("notebook: encode workingset: %w", err)
+		}
+		switch {
+		case len(cfg) <= workingsetMaxBytes:
+			return cfg, true, nil
+		case l.History != "":
+			l.History = ""
+		case l.Draft != 0 && l.Text != "":
+			l.Text = ""
+		default:
+			inst.log.Warn().Int("bytes", len(cfg)).Int("limit", workingsetMaxBytes).Msg("notebook: workingset exceeds launch config ceiling; skipping")
+			return nil, false, nil
 		}
 	}
-	cfg, err = buscodec.Encode(l)
-	if err != nil {
-		return nil, false, eh.Errorf("notebook: encode workingset: %w", err)
-	}
-	return cfg, true, nil
 }
 
 // landHandOver takes the outcome of a hand-over into the status row.

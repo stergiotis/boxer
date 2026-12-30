@@ -6,6 +6,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
@@ -102,5 +103,67 @@ func TestWriteWithoutCapDenied(t *testing.T) {
 func TestNilBusRejected(t *testing.T) {
 	if _, err := clipboardbroker.NewService(nil, zerolog.Nop()); err == nil {
 		t.Fatal("NewService(nil) should error")
+	}
+}
+
+// TestHandleExpiresOnOwningInstanceClose verifies that closing a window
+// instance expires only the clipboard handles minted by that window, leaving
+// other windows' handles resolvable.
+func TestHandleExpiresOnOwningInstanceClose(t *testing.T) {
+	bus := inprocbus.NewInst(zerolog.Nop())
+	svc, err := clipboardbroker.NewServiceWithPolicy(bus, zerolog.Nop(), clipboardbroker.Policy{
+		FreeTier: agentrun.TierGreen,
+		Mode:     clipboardbroker.PolicyModeEnforce,
+	})
+	if err != nil {
+		t.Fatalf("NewServiceWithPolicy: %v", err)
+	}
+	t.Cleanup(svc.Close)
+
+	caps := []app.SubjectFilter{
+		{Pattern: clipboardbroker.SubjectWrite, Direction: app.CapDirectionPub},
+		{Pattern: clipboardbroker.SubjectResolve, Direction: app.CapDirectionPub},
+	}
+	winA := bus.NewClient("test.win", caps)
+	winA.SetInstanceKey(11)
+	winB := bus.NewClient("test.win", caps)
+	winB.SetInstanceKey(12)
+
+	recA, err := clipboardbroker.Write(t.Context(), winA, clipboardbroker.Payload{Text: "from-A", Label: agentrun.Label{Tier: agentrun.TierAmber}, Source: "winA"})
+	if err != nil {
+		t.Fatalf("Write A: %v", err)
+	}
+	idA, ok := clipboardbroker.IsHandle(recA.Handle)
+	if !ok {
+		t.Fatalf("expected handle for A under enforce, got %#v", recA)
+	}
+	recB, err := clipboardbroker.Write(t.Context(), winB, clipboardbroker.Payload{Text: "from-B", Label: agentrun.Label{Tier: agentrun.TierAmber}, Source: "winB"})
+	if err != nil {
+		t.Fatalf("Write B: %v", err)
+	}
+	idB, ok := clipboardbroker.IsHandle(recB.Handle)
+	if !ok {
+		t.Fatalf("expected handle for B under enforce, got %#v", recB)
+	}
+
+	if _, ok := svc.Resolve(idA); !ok {
+		t.Fatal("handle A should resolve while winA is open")
+	}
+	if err := winA.Close(); err != nil {
+		t.Fatalf("Close winA: %v", err)
+	}
+	if _, ok := svc.Resolve(idA); ok {
+		t.Fatal("handle A must expire when winA closes")
+	}
+	if got, ok := svc.Resolve(idB); !ok || got.Text != "from-B" {
+		t.Fatalf("handle B must survive winA close, got (%#v, %v)", got, ok)
+	}
+	// Resolve over bus for expired handle returns empty reply.
+	raw, err := winB.Request(t.Context(), clipboardbroker.SubjectResolve, []byte(idA))
+	if err != nil {
+		t.Fatalf("Request resolve expired: %v", err)
+	}
+	if len(raw) != 0 {
+		t.Fatalf("expected empty reply for expired handle, got %d bytes", len(raw))
 	}
 }

@@ -9,7 +9,10 @@ package play
 
 import (
 	"slices"
+	"strings"
+	"time"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 )
 
@@ -99,6 +102,22 @@ func OperableResources() (resources []app.ResourceSpec) {
 	return
 }
 
+// SetSignalSpec returns play's catalog specification for set_signal, so an
+// embedder that exposes filtered signal writes (such as SQL applets,
+// ADR-0274 Q2) shares play's version, argument schema, effect and resource
+// metadata without duplicating them.
+func SetSignalSpec() (spec app.OperationSpec) {
+	spec, _ = playOps.Catalog().Lookup(opSetSignal)
+	return
+}
+
+// PaneOutputRefusal returns set_signal's refusal reason when name is a
+// pane-owned output signal (such as tl_from, vp_min_x or gv_selection), or
+// empty when another writer may set it.
+func PaneOutputRefusal(name string) (reason string) {
+	return paneOutputRefusal(SignalID(name))
+}
+
 // ServedOperations serves play's catalog over this instance, for a receiver
 // that offers it to agents through its own catalog (ADR-0288
 // §SD8). The handler is made once and kept: its resources' values are read
@@ -109,6 +128,32 @@ func (inst *PlayApp) ServedOperations() (h app.OperationsHandlerI) {
 		inst.served = playOps.Bind(&PlayLauncher{inner: inst})
 	}
 	return inst.served
+}
+
+// PrimeBuffer parses the initial buffer's parameter slots and signal types
+// immediately without waiting for the editor's typing debounce. An embedder
+// whose SQL is fixed at mount (such as an SQL applet) calls it once after
+// construction so get_state, set_param and set_signal see the document's
+// inputs from the first frame.
+func (inst *PlayApp) PrimeBuffer() {
+	raw := inst.sql
+	if strings.TrimSpace(raw) == "" {
+		return
+	}
+	pr, err := nanopass.Parse(raw)
+	if err != nil {
+		return
+	}
+	slots := collectParamSlots(pr)
+	if vals, verr := collectParamValues(pr); verr == nil {
+		inst.refreshParamSlotsFromParse(slots, vals)
+	}
+	inst.sigTypes = collectSlotTypes(pr)
+	inst.sigTypesFor = raw
+	// Leave formattedFor unset so the first Frame still runs updatePreview's
+	// canonical preview and diagnostics, with the debounce already elapsed.
+	inst.lastSeenSql = raw
+	inst.lastEditAt = time.Now().Add(-previewDebounce)
 }
 
 // FrameServed is Frame for an instance whose operations a receiver serves:

@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -126,12 +127,12 @@ func runNotebookBuffer(ctx context.Context, cmd *cli.Command) (err error) {
 	return
 }
 
-func runNotebookCollect(_ context.Context, cmd *cli.Command) (err error) {
+func runNotebookCollect(parent context.Context, cmd *cli.Command) (err error) {
 	file, nb, err := readNotebook(cmd)
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cmd.Duration("timeout"))
+	ctx, cancel := context.WithTimeout(parent, cmd.Duration("timeout"))
 	defer cancel()
 	client := chclient.New(chclient.ConfigFromEnv(), nil)
 	run := func(ctx context.Context, statement string) (stream []byte, rErr error) {
@@ -144,7 +145,7 @@ func runNotebookCollect(_ context.Context, cmd *cli.Command) (err error) {
 	}
 	dir := filepath.Dir(file)
 	blobDir := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)) + ".blobs"
-	out, err := mdnotebook.Collect(ctx, nb, blobDir, run, stageOver(client))
+	out, err := mdnotebook.CollectWith(ctx, nb, blobDir, run, mdnotebook.CollectOptions{Rewrite: stageOver(client), Now: time.Now})
 	if err != nil {
 		return
 	}
@@ -156,7 +157,11 @@ func runNotebookCollect(_ context.Context, cmd *cli.Command) (err error) {
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		if err = writeFileAtomic(filepath.Join(dir, filepath.FromSlash(p)), out.Blobs[p]); err != nil {
+		dest := filepath.Join(dir, filepath.FromSlash(p))
+		if existing, rErr := os.ReadFile(dest); rErr == nil && bytes.Equal(existing, out.Blobs[p]) {
+			continue
+		}
+		if err = writeFileAtomic(dest, out.Blobs[p]); err != nil {
 			return
 		}
 	}
@@ -214,18 +219,34 @@ func removeUnlistedBlobs(dir string, file string, blobDir string, listed []mdnot
 	return removed, nil
 }
 
+// maxSharingNotebookBytes bounds sibling files inspected by sharingNotebooks
+// so a large non-notebook file with a matching stem is never read into RAM.
+const maxSharingNotebookBytes = 4 << 20
+
 // sharingNotebooks are the entries of the other notebooks in dir whose blobs
-// folder is blobDir: files of file's stem and another extension that read
-// as notebooks.
+// folder is blobDir: regular files of file's exact stem and another single
+// extension that read as notebooks.
 func sharingNotebooks(dir string, file string, blobDir string) (listed []mdnotebook.RecordRef) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
-	prefix := strings.TrimSuffix(blobDir, ".blobs") + "."
+	stem := strings.TrimSuffix(blobDir, ".blobs")
+	base := filepath.Base(file)
 	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
 		name := e.Name()
-		if !strings.HasPrefix(name, prefix) || name == blobDir || name == filepath.Base(file) {
+		if name == blobDir || name == base {
+			continue
+		}
+		ext := filepath.Ext(name)
+		if ext == "" || strings.TrimSuffix(name, ext) != stem {
+			continue
+		}
+		info, iErr := e.Info()
+		if iErr != nil || info.Size() > maxSharingNotebookBytes {
 			continue
 		}
 		src, rErr := os.ReadFile(filepath.Join(dir, name))
@@ -321,7 +342,14 @@ func runNotebookCheck(_ context.Context, cmd *cli.Command) (err error) {
 			line("cell %d\tsql %s: %s\n", i, c.Renderer, eErr.Error())
 			continue
 		}
-		line("cell %d\tsql %s: %d rows × %d columns\n", i, c.Renderer, res.Main.NumRows(), res.Main.NumCols())
+		staleNote := ""
+		for _, recName := range res.Reads {
+			if edited, stale := ld.StaleSource(recName); stale {
+				staleNote = " (stale: reads " + edited + ")"
+				break
+			}
+		}
+		line("cell %d\tsql %s: %d rows × %d columns%s\n", i, c.Renderer, res.Main.NumRows(), res.Main.NumCols(), staleNote)
 		res.Release()
 	}
 	status := "sealed"

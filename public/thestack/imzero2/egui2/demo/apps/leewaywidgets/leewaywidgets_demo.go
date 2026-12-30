@@ -8,6 +8,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/leewaywidgets"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 )
 
 // viewKeyE identifies which renderer the central panel is showing. The tree
@@ -145,7 +146,7 @@ func (inst *App) renderGallery() {
 // with selectable leaves. Selecting a leaf flips inst.selectedView; the
 // central pane reads that on the next frame.
 //
-// CollapsingHeader + SelectableLabel rather than widgets/tree: this list is
+// CollapsingHeader + listrow rather than widgets/tree: this list is
 // tiny (3 groups, 4 leaves) and the outline's etable brings a scroll of its
 // own, where this nav is wrapped in no ScrollArea so it survives a
 // width-pinned gallery column — there a ScrollArea collapses to its first
@@ -165,7 +166,7 @@ func (inst *App) renderViewTree() {
 // renderViewLeaf renders one selectable picker row; a primary click flips the
 // active view the central pane reads on the next frame.
 func (inst *App) renderViewLeaf(key viewKeyE, idStr string, label string) {
-	if c.SelectableLabel(inst.ids.PrepareStr(idStr), inst.selectedView == key, label).SendResp().HasPrimaryClicked() {
+	if listrow.New(inst.ids.PrepareStr(idStr), label, inst.selectedView == key).SendResp().HasPrimaryClicked() {
 		inst.selectedView = key
 	}
 }

@@ -315,9 +315,6 @@ func TestClippedSharesAreACountOverTheSamples(t *testing.T) {
 	assert.True(t, share.Exact)
 	assert.InDelta(t, float64(below)/float64(n), share.Below, 1e-12)
 	assert.InDelta(t, float64(above)/float64(n), share.Above, 1e-12)
-	assert.Equal(t, "clipped 10.0 % below, 10.0 % above", ClippedText(share))
-	assert.Equal(t, "clipped about 0.03 % below, about 0 % above", ClippedText(display.ClippedShare{Below: 0.0003}))
-	assert.Equal(t, "0.0004 %", formatShare(0.000004))
-	assert.Equal(t, "99.99 %", formatShare(0.9999))
-	assert.Equal(t, "100 %", formatShare(1))
+	assert.Equal(t, "clipped 10% below, 10% above", ClippedText(share))
+	assert.Equal(t, "clipped about 0.03% below, about 0% above", ClippedText(display.ClippedShare{Below: 0.0003}))
 }

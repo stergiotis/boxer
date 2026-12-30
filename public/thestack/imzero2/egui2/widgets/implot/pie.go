@@ -39,6 +39,7 @@ func (p *Plot) Pie(labels []string, values []float64, x float64, y float64, radi
 	}
 	for i := range n {
 		p.series = append(p.series, seriesFrame{kind: kindPieSlice, label: labels[i],
+			xAxis: p.activeXAxis(), yAxis: p.activeYAxis(),
 			slot: p.assignSlot(labels[i]),
 			pie:  &pieFrame{cx: x, cy: y, r: radius, a0: spans[i][0], a1: spans[i][1], value: values[i], labelFmt: labelFmt}})
 	}

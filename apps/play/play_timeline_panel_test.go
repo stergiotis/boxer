@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,18 +28,18 @@ func TestTimelinePanelAcceptClaimsRenderableSchema(t *testing.T) {
 
 	claim, reason := p.AcceptForChannel(chEvents, schemaWith(tsField(timelineSlotTime)), sigNone())
 	require.Empty(t, reason)
-	ct, ok := claim.(timelineContract)
+	ct, ok := claim.(timelineClaim)
 	require.True(t, ok)
 	require.Equal(t, timelineModePoints, ct.Mode)
 
 	claim, reason = p.AcceptForChannel(chEvents, schemaWith(tsField(timelineSlotTime), tsField(timelineSlotTimeEnd)), sigNone())
 	require.Empty(t, reason)
-	ct, _ = claim.(timelineContract)
+	ct, _ = claim.(timelineClaim)
 	require.Equal(t, timelineModeIntervals, ct.Mode)
 
 	claim, reason = p.AcceptForChannel(chEvents, schemaWith(tsField(timelineSlotTime), strField(timelineSlotLabel)), sigNone())
 	require.Empty(t, reason)
-	ct, _ = claim.(timelineContract)
+	ct, _ = claim.(timelineClaim)
 	require.Equal(t, timelineModeAnnotations, ct.Mode)
 }
 
@@ -119,4 +121,41 @@ func TestFreshStoreEnvIsEmpty(t *testing.T) {
 	_, ok := sig.Get("anything")
 	require.False(t, ok)
 	require.Equal(t, uint64(0), sig.Revision())
+}
+
+// A row selected in another pane marks its event here once; what the person
+// then does on the timeline stays until the row changes.
+func TestTimelineFollowsTheSharedSelection(t *testing.T) {
+	d := NewTimelineDriver(c.NewWidgetIdStack(), nil, nil, nil)
+	a, b := &layout.IntervalEvent{ToMS: 10, KindID: 0}, &layout.IntervalEvent{ToMS: 20, KindID: 2}
+	d.ivs = []*layout.IntervalEvent{a, b}
+	d.seenContract.Mode = timelineModeIntervals
+	d.tl.SetIntervals(d.ivs)
+	d.followRow(2)
+	require.Same(t, b, d.tl.Selection().Interval)
+	d.tl.ClearSelection()
+	d.followRow(2)
+	require.Nil(t, d.tl.Selection().Interval)
+	d.followRow(1) // a row that was skipped
+	require.Nil(t, d.tl.Selection().Interval)
+	d.followRow(0)
+	require.Same(t, a, d.tl.Selection().Interval)
+	d.followRow(-1)
+	require.Same(t, a, d.tl.Selection().Interval)
+
+	d.seenContract.Mode = timelineModeAnnotations
+	d.tl.SetAnnotations([]*layout.Annotation{{Number: 1}, {Number: 2}})
+	d.followRow(1)
+	require.Equal(t, int32(2), d.tl.Selection().Annotation.Number)
+	row, ok := timelineSelectedRow(d.tl.Selection())
+	require.True(t, ok)
+	require.Equal(t, int64(1), row)
+}
+
+func TestTimelineToolbarStatus(t *testing.T) {
+	d := NewTimelineDriver(c.NewWidgetIdStack(), nil, nil, nil)
+	d.eventsN = 1
+	require.Equal(t, "1 event", d.toolbarStatus(0))
+	d.eventsN, d.eventsSkipped = 1204, 2
+	require.Equal(t, "1,204 events · 2 rows skipped (no time, or an end before the start)", d.toolbarStatus(0))
 }

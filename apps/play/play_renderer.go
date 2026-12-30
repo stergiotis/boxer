@@ -92,7 +92,7 @@ const (
 	// button padding and inset: what a re-fit cell may measure at most.
 	colMaxRunes      = 50
 	colSampleRows    = 64
-	historyLabelChar = 46 // one-line label fit target
+	historyLabelChar = 200 // of a run in the list, which cuts it to its pane and has the rest in the tooltip
 	// previewDebounce is the idle window the editor buffer must sit for before
 	// the nanopass formatting pipeline runs. Parsing is ~1–10 ms so debouncing
 	// keeps the UI from thrashing under continuous keystrokes.
@@ -1282,7 +1282,7 @@ func NewPlayApp(client *Client, graph *queryGraph, initialSQL string, rules *glo
 		cards:            cards,
 		projector:        NewProjector(projectorIds, cards),
 		editor:           sqleditor.New(editorIds, "sql-editor"),
-		completion:       completionState{list: sqleditor.NewCompletion(editorIds, "sql-completion")},
+		completion:       completionState{SqlAssist: SqlAssist{list: sqleditor.NewCompletion(editorIds, "sql-completion")}},
 		projFSM:          projFSM,
 		projFSMWidget: fsmview.New(projFSMIds, "projector-fsm", projFSM, fsmview.Options[projectorStatusE]{
 			Title:         "projector",
@@ -1472,6 +1472,7 @@ func (inst *PlayApp) Close() {
 		inst.seriesScoresLane.close()
 	}
 	inst.tsCollisions.close()
+	inst.sqlAssist().Close()
 	inst.vocab.close()
 	if inst.seriesSpansLane != nil {
 		inst.seriesSpansLane.close()

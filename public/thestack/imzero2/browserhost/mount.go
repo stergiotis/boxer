@@ -25,6 +25,7 @@ type Mounted struct {
 	inst        app.AppI
 	mount       *app.StaticMountContext
 	frame       *app.StaticFrameContext
+	busClient   *inprocbus.Client
 	stop        chan struct{}
 	unmountOnce sync.Once
 	unmountErr  error
@@ -51,11 +52,13 @@ func MountOn(bus *inprocbus.Inst, id app.AppIdT, ids *c.WidgetIdStack, logger ze
 		return nil, eb.Build().Str("app", string(id)).Errorf("browserhost: open: %w", err)
 	}
 	stop := make(chan struct{})
-	mc := app.NewStaticMountContext(manifest.Id, logger.With().Str("app", string(manifest.Id)).Logger(), nil, bus.NewClient(manifest.Id, manifest.Caps), stop)
+	busClient := bus.NewClient(manifest.Id, manifest.Caps)
+	mc := app.NewStaticMountContext(manifest.Id, logger.With().Str("app", string(manifest.Id)).Logger(), nil, busClient, stop)
 	mc.SetIds(ids)
-	m = &Mounted{inst: inst, mount: mc, frame: app.NewStaticFrameContext(mc), stop: stop}
+	m = &Mounted{inst: inst, mount: mc, frame: app.NewStaticFrameContext(mc), busClient: busClient, stop: stop}
 	if err = inst.Mount(mc); err != nil {
 		close(stop)
+		_ = busClient.Close()
 		return nil, eb.Build().Str("app", string(id)).Errorf("browserhost: mount: %w", err)
 	}
 	return
@@ -73,12 +76,15 @@ func (inst *Mounted) Frame(ids *c.WidgetIdStack) {
 	}
 }
 
-// Unmount closes the mount context's stop channel and unmounts the app.
-// Safe to call more than once.
+// Unmount closes the mount context's stop channel, unmounts the app, and
+// closes its bus client. Safe to call more than once.
 func (inst *Mounted) Unmount() (err error) {
 	inst.unmountOnce.Do(func() {
 		close(inst.stop)
 		inst.unmountErr = inst.inst.Unmount(inst.mount)
+		if inst.busClient != nil {
+			_ = inst.busClient.Close()
+		}
 	})
 	return inst.unmountErr
 }

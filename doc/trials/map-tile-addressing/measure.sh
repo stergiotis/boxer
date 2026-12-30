@@ -4,13 +4,13 @@
 # Writes runs/<slug>/: environment.md, and the TSVs the harness tests write
 # (counts, cost, querycache, querycache-entries, first-pixels, shape,
 # brightness). Everything runs against one ClickHouse server, the local one
-# unless CLICKHOUSE_URL says otherwise; never point it at a shared server.
+# unless CLICKHOUSE_ENDPOINT says otherwise; never point it at a shared server.
 #
 # Usage:
 #   doc/trials/map-tile-addressing/measure.sh <run-slug>
 #
 # Environment:
-#   CLICKHOUSE_URL   http://127.0.0.1:8123/   the server holding planes_mercator
+#   CLICKHOUSE_ENDPOINT   http://127.0.0.1:8123/   the server holding planes_mercator
 #                    and its _sample10/_sample100 companions
 #   MTA_REPS         cost 3, first-pixels 7   repetitions (one value for both)
 #   MTA_TESTS        every test                which harness tests to run (a go test -run pattern)
@@ -22,7 +22,7 @@ root=$(cd "$here/../../.." && pwd)
 slug=${1:?usage: measure.sh <run-slug>}
 out="$here/runs/$slug"
 mkdir -p "$out"
-ch=${CLICKHOUSE_URL:-http://127.0.0.1:8123/}
+ch=${CLICKHOUSE_ENDPOINT:-http://127.0.0.1:8123/}
 
 q() { curl -sS "$ch" --data-binary "$1"; }
 

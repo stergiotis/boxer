@@ -75,6 +75,31 @@ func (inst Lineage) Names() (names []string) {
 	return
 }
 
+// Schemes lists the schemes this lineage verifies, current first, then the
+// retired ones in no particular order.
+func (inst Lineage) Schemes() (schemes []Scheme) {
+	schemes = make([]Scheme, 0, 1+len(inst.retired))
+	schemes = append(schemes, inst.current)
+	for _, r := range inst.retired {
+		schemes = append(schemes, r.Scheme)
+	}
+	return
+}
+
+// ResolveScheme returns the scheme named name in this lineage: empty or
+// current's name resolves to Current; a retired name resolves to that retired
+// scheme; an unknown name returns ok false.
+func (inst Lineage) ResolveScheme(name string) (scheme Scheme, ok bool) {
+	if name == "" || name == inst.current.Name() {
+		return inst.current, true
+	}
+	ret, known := inst.retired[name]
+	if !known {
+		return Scheme{}, false
+	}
+	return ret.Scheme, true
+}
+
 // resolve is the scheme row was written under and its canonical item, or
 // ok false when the row records a scheme this lineage does not know.
 func (inst Lineage) resolve(r RowI) (scheme Scheme, item []byte, ok bool, err error) {

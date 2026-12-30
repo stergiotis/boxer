@@ -698,21 +698,31 @@ func (in Input) discloseSlot(r Row) (clicked bool) {
 		if !r.HasChildren {
 			break
 		}
-		glyph := glyphCollapsed
+		glyph, act := glyphCollapsed, "Expand"
 		if r.Expanded {
-			glyph = glyphExpanded
+			glyph, act = glyphExpanded, "Collapse"
 		}
 		// Frame(false) drops the button's own background so the row's fill
 		// shows through; it stays a Button, and therefore still wins the
 		// pointer over the row sense behind it.
 		clicked = c.Button(in.Ids.PrepareStr("button"),
 			c.Atoms().Text(glyph).Keep()).
+			AccessibleName(disclosureName(act, in.Tree.Labels[r.Node])).
 			Frame(false).
 			Small().
 			SendResp().
 			HasPrimaryClicked()
 	}
 	return
+}
+
+// disclosureName names a disclosure control, whose text is a glyph, by its act
+// and the row it is on: "Expand src".
+func disclosureName(act, label string) string {
+	if label == "" {
+		return act
+	}
+	return act + " " + label
 }
 
 // paddedCell insets a cell's content so it does not sit flush against the

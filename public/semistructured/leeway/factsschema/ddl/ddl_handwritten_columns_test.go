@@ -62,7 +62,7 @@ var scanRoots = []string{
 	// Reads capability-map facts back out of boxer.facts.
 	"public/gov/capmapfacts",
 	// Reads fact kinds off the symbol section to build load studies.
-	"public/analytics/timeseries/loadstudy",
+	"doc/trials/timeseries-loadstudy/harness",
 	// Help SQL users copy verbatim into the playground — wrong names here are
 	// wrong answers in the user's hands, not just a broken build.
 	"apps/play/help",

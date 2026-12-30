@@ -338,7 +338,7 @@ func parseLayout(dot []byte, m layeredgraph.GraphModel, edgeIDs []string, opts l
 	}
 
 	llx, lly, urx, ury := parseBB(g.GetStr("bb"))
-	out := &layeredgraph.Layout{Width: urx - llx, Height: ury - lly}
+	out := &layeredgraph.Layout{Width: urx - llx, Height: ury - lly, RankDir: opts.RankDir}
 	// Graphviz: lower-left origin, y-up. Convert to top-left origin, y-down.
 	flip := func(x, y float64) layeredgraph.Point {
 		return layeredgraph.Point{X: x - llx, Y: ury - y}

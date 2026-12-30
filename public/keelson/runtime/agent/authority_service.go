@@ -76,46 +76,86 @@ func (inst *Service) authority(msg *app.Msg) (rep wireAuthorityReply) {
 	return
 }
 
-// setCeiling moves a task's ceiling. Lowering it binds at once: calls are
-// checked against it as they arrive, and proposals waiting on the person
-// that it no longer allows end. The caller holds mu.
+// setCeiling moves a root task's person-configured ceiling. Moderator
+// lowerings in t.lowered stay in force via syncCeiling; lowering the
+// effective ceiling cancels waiting proposals it no longer allows. The
+// caller holds mu.
 func (inst *Service) setCeiling(t *task, c Ceiling) {
-	inst.setCeilingBy(t, c, "person", "")
-}
-
-// setCeilingBy is setCeiling recording who moved the ceiling and why: the
-// person through the coordinator's settings, or a moderator lowering it
-// (ADR-0300 §SD8). The caller holds mu.
-func (inst *Service) setCeilingBy(t *task, c Ceiling, by string, why string) {
 	c = c.normal()
 	if t.parent != nil {
-		// A derived task's ceiling is its parent's, read again at every
-		// call; a ceiling set on the child is kept as a lowering on top,
-		// so the next call does not undo it. It is kept whatever the
-		// parent's ceiling is at this moment: the parent's may rise.
-		l := c
-		if t.lowered != nil {
-			l = lowerOf(*t.lowered, c)
-		}
-		if t.lowered != nil && *t.lowered == l {
-			return
-		}
-		t.lowered = &l
-		t.followParent()
-		c = *t.ceiling
-	} else {
-		if t.ceiling != nil && *t.ceiling == c {
-			return
-		}
-		t.ceiling = &c
+		// Derived tasks cannot raise past their parent via SubjectAuthority;
+		// treat any ceiling sent on a derived task as a monotonic narrowing.
+		inst.lowerCeilingBy(t, c, "person", "")
+		return
 	}
+	prev := t.ceiling
+	var prevVal Ceiling
+	hadPrev := prev != nil
+	if hadPrev {
+		prevVal = *prev
+	}
+	t.personCeiling = &c
+	t.syncCeiling()
+	if hadPrev && t.ceiling != nil && *t.ceiling == prevVal {
+		return
+	}
+	inst.expireProposalsOverCeiling(t)
+	inst.expireRequestsOverCeiling(t)
+	inst.recordCeilingMove(t, "person", "")
+}
+
+// lowerCeilingBy monotonically lowers any task's (root or derived) moderator
+// floor so subsequent coordinator updates cannot erase the clamp. The caller
+// holds mu.
+func (inst *Service) lowerCeilingBy(t *task, c Ceiling, by string, why string) {
+	c = c.normal()
+	l := c
+	if t.lowered != nil {
+		l = lowerOf(*t.lowered, c)
+	}
+	if t.lowered != nil && *t.lowered == l {
+		return
+	}
+	t.lowered = &l
+	t.syncCeiling()
+	inst.expireProposalsOverCeiling(t)
+	inst.expireRequestsOverCeiling(t)
+	inst.recordCeilingMove(t, by, why)
+}
+
+func (inst *Service) expireProposalsOverCeiling(t *task) {
 	for _, rec := range t.keys {
 		if rec.outcome.Phase != opwire.PhaseProposed || rec.proposal == nil || rec.proposal.taken {
 			continue
 		}
-		if why := t.ceiling.refuseEffect(rec.spec.Effect); why != "" {
+		if why := t.ceiling.refuseMode(ModeSuggest); why != "" {
+			rec.outcome = phaseOutcome(opwire.PhaseRefused, why)
+		} else if why := t.ceiling.refuseEffect(rec.spec.Effect); why != "" {
 			rec.outcome = phaseOutcome(opwire.PhaseRefused, why)
 		}
+	}
+}
+
+func (inst *Service) expireRequestsOverCeiling(t *task) {
+	for _, r := range inst.requests {
+		if r.state != reqStatePending || r.task != t {
+			continue
+		}
+		if why := requestOverCeiling(t.ceiling, r); why != "" {
+			r.state, r.why = reqStateExpired, why
+		}
+	}
+	for _, child := range t.children {
+		child.syncCeiling()
+		inst.expireProposalsOverCeiling(child)
+		inst.expireRequestsOverCeiling(child)
+	}
+}
+
+func (inst *Service) recordCeilingMove(t *task, by string, why string) {
+	c := Unlimited()
+	if t.ceiling != nil {
+		c = *t.ceiling
 	}
 	if why == "" {
 		why = "the chat's settings"
@@ -249,6 +289,7 @@ const DefaultPace = 750 * time.Millisecond
 // ceiling, or whose ceiling is unpaced, does not wait. Call it without mu.
 func (inst *Service) pace(t *task) {
 	inst.mu.Lock()
+	t.syncCeiling()
 	if t.ceiling == nil || t.ceiling.Unpaced {
 		inst.mu.Unlock()
 		return
@@ -257,12 +298,9 @@ func (inst *Service) pace(t *task) {
 	if every <= 0 {
 		every = DefaultPace
 	}
-	// A derived task's changes are paced with its parent's: the person
-	// watches one conversation, however many sub-runs work for it.
-	slot := t
-	if t.parent != nil {
-		slot = t.parent
-	}
+	// A derived task's changes are paced with its root task's: the person
+	// watches one conversation, however deep the sub-run tree.
+	slot := rootOf(t)
 	now := time.Now()
 	at := now
 	if slot.nextChange.After(at) {

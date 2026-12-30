@@ -68,24 +68,27 @@ type gestureRec struct {
 // a fit the caller asked for, AxisFlagsAutoFit or Follow, a link adopting
 // another plot's range, SetupAxisLimits — never makes one.
 type gestureTrack struct {
-	pending  [2]gestureRec
-	done     [2]gestureRec
-	panMoved [2]bool
+	pending  [axisCount]gestureRec
+	done     [axisCount]gestureRec
+	panMoved [axisCount]bool
 	// The wheel run in progress: the range after its latest step per axis
 	// it moved, and when that step was.
-	wheel     [2]gestureRec
+	wheel     [axisCount]gestureRec
 	wheelLast time.Time
 }
 
 // finish records a gesture that ended this frame on one axis. A later
 // gesture on the same axis in the same frame replaces it.
 func (inst *gestureTrack) finish(axis AxisE, kind GestureE, rng Range) {
+	if int(axis) >= axisCount {
+		return
+	}
 	inst.pending[axis] = gestureRec{kind: kind, rng: rng}
 }
 
 // wheelStep extends the wheel run by one step that moved the given axes to
 // the given ranges.
-func (inst *gestureTrack) wheelStep(moved [2]bool, rngs [2]Range, now time.Time) {
+func (inst *gestureTrack) wheelStep(moved [axisCount]bool, rngs [axisCount]Range, now time.Time) {
 	for a := range moved {
 		if moved[a] {
 			inst.wheel[a] = gestureRec{kind: GestureWheelZoom, rng: rngs[a]}
@@ -96,7 +99,12 @@ func (inst *gestureTrack) wheelStep(moved [2]bool, rngs [2]Range, now time.Time)
 
 // wheelActive reports whether a wheel run is waiting to finish.
 func (inst *gestureTrack) wheelActive() bool {
-	return inst.wheel[0].kind != GestureNone || inst.wheel[1].kind != GestureNone
+	for a := range inst.wheel {
+		if inst.wheel[a].kind != GestureNone {
+			return true
+		}
+	}
+	return false
 }
 
 // wheelFlush finishes the wheel run when the wheel has rested long enough,
@@ -114,7 +122,7 @@ func (inst *gestureTrack) wheelFlush(now time.Time, force bool) (waiting bool) {
 			inst.pending[a] = inst.wheel[a]
 		}
 	}
-	inst.wheel = [2]gestureRec{}
+	inst.wheel = [axisCount]gestureRec{}
 	return false
 }
 
@@ -123,8 +131,8 @@ func (inst *gestureTrack) wheelFlush(now time.Time, force bool) (waiting bool) {
 // range End settled on; the others keep the range the gesture asked for,
 // sanitized and held to this frame's constraints — a caller that pins the
 // axis (SetupAxisLimits with CondAlways) still learns what the person chose.
-func (inst *gestureTrack) settle(x *axisState, y *axisState) {
-	for a, ax := range [2]*axisState{x, y} {
+func (inst *gestureTrack) settle(axes [axisCount]*axisState) {
+	for a, ax := range axes {
 		g := inst.pending[a]
 		switch g.kind {
 		case GestureNone:
@@ -239,7 +247,7 @@ func selectRanges(pr transform, mode SelectE, start [2]float32, cur [2]float32) 
 // wheel steps to mean much — each step starts again from the pin — so such a
 // caller reads box zooms and fits.
 func (p *Plot) RangeGesture(axis AxisE) (vmin float64, vmax float64, kind GestureE, ok bool) {
-	if p == nil || axis > AxisY1 {
+	if p == nil || int(axis) >= axisCount {
 		return 0, 0, GestureNone, false
 	}
 	g := p.gesture[axis]

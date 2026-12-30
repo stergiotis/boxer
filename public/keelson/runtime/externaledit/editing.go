@@ -37,9 +37,14 @@ type given struct {
 
 // Start hands text over under name and opens the host's editor on it. ctx
 // is the edit's lifetime — for an app, app.ContextOf its mount context —
-// and every bus call the edit makes runs under it.
+// and every bus call the edit makes runs under it. Without one nothing is
+// handed over, and Status says so.
 func (inst *Editing) Start(ctx context.Context, bus app.BusI, name string, text string) {
 	if inst.Active() || bus == nil {
+		return
+	}
+	if ctx == nil {
+		inst.status = "not handed over: a fault in this app, which gave the edit no lifetime"
 		return
 	}
 	ch := make(chan given, 1)

@@ -441,13 +441,15 @@ func Apply(ctx context.Context, cmd *cli.Command) (ctxOut context.Context, err e
 	if err = emitStartupRecord(ctx, cmd); err != nil {
 		return
 	}
-	warnEnviron()
+	err = checkEnviron()
 	return
 }
 
 var registrationOnce sync.Once
 
-func warnEnviron() {
+// checkEnviron warns of environment variables nothing reads. It fails for a
+// retired one that cannot be ignored without harm.
+func checkEnviron() (err error) {
 	registrationOnce.Do(func() {
 		if regErr := env.RegistrationErrors(); regErr != nil {
 			log.Error().Err(regErr).Msg("environment variables declared twice with different specs; the first declaration of each is in effect")
@@ -459,6 +461,13 @@ func warnEnviron() {
 	for _, f := range env.CheckProcessEnvironOnce() {
 		switch f.Kind {
 		case env.EnvFindingRetired:
+			if f.Stops {
+				if err == nil {
+					err = eb.Build().Str("variable", f.Name).Str("replacedBy", f.Retired.ReplacedBy).Str("since", f.Retired.Since).
+						Errorf("a retired environment variable is set and cannot be ignored; set its replacement instead")
+				}
+				continue
+			}
 			ev := log.Warn().Str("variable", f.Name).Str("since", f.Retired.Since)
 			if f.Retired.ReplacedBy != "" {
 				ev.Str("replacedBy", f.Retired.ReplacedBy).Msg("a retired environment variable is set and is ignored; set its replacement instead")
@@ -469,6 +478,7 @@ func warnEnviron() {
 			log.Warn().Str("variable", f.Name).Msg("an environment variable in a boxer namespace is set that no package declares; it is ignored (doc/env-vars.md lists the declared ones)")
 		}
 	}
+	return
 }
 
 func applyWriter(ctx context.Context, cmd *cli.Command) (err error) {

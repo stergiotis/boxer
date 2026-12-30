@@ -64,6 +64,9 @@ type entry struct {
 	// first draw (entry.shown).
 	cites     []citationMark
 	shownText string
+	// wait is what a reply's own model call took and went to, where that
+	// was long enough to say (answerWait).
+	wait string
 }
 
 // failure is what a failed turn leaves to inspect: the error's whole text,
@@ -457,6 +460,7 @@ func (inst *conversation) landTurn(req llm.Request, res *turnResult, err error, 
 		return
 	}
 	inst.land(req, &res.final, nil, atMs)
+	inst.entries[len(inst.entries)-1].wait = answerWait(res.steps)
 	if inst.coord != nil {
 		if w := inst.coord.journalNow(); w != nil && len(inst.entries) > 0 {
 			if last := &inst.entries[len(inst.entries)-1]; last.speaker == speakerModel {

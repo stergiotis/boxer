@@ -294,7 +294,7 @@ func TestProcGridColumnsTint(t *testing.T) {
 	if got := cols[procColumnOf(ProcSortByCPU)].Cell(0).Text; got != "30.0" {
 		t.Errorf("smoothed cell text = %q", got)
 	}
-	vsz := slices.IndexFunc(procColumns, func(pc procColumn) bool { return pc.header == "VSZ" })
+	vsz := slices.IndexFunc(procColumns, func(pc procColumn) bool { return pc.header == "Address space" })
 	if !cols[vsz].NoSort {
 		t.Error("VSZ does not sort")
 	}

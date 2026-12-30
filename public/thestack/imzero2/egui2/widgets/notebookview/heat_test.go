@@ -139,3 +139,20 @@ func TestHeatOfReportsAFaultySetting(t *testing.T) {
 	require.Len(t, spec.problems, 1)
 	assert.Contains(t, spec.problems[0], "not above heat_min")
 }
+
+func TestHeatShareEdgeCasesAndDedup(t *testing.T) {
+	assert.Equal(t, float32(0), heatShare(1, 3, 3), "below degenerate scale is 0")
+	assert.Equal(t, float32(0), heatShare(math.Inf(-1), 0, 100), "-Inf is 0")
+	assert.Equal(t, float32(1), heatShare(math.Inf(1), 0, 100), "+Inf is 1")
+
+	opts := heatRecord(t, arrow.NewSchema([]arrow.Field{
+		{Name: "heat", Type: arrow.BinaryTypes.LargeString},
+	}, nil), func(b *array.RecordBuilder) {
+		b.Field(0).(*array.LargeStringBuilder).Append("v, v")
+	})
+	defer opts.Release()
+	spec, ok := heatOf(&mdnotebook.Result{Members: []mdnotebook.Member{{Name: CellOptsMember, Record: opts}}})
+	require.True(t, ok)
+	assert.Empty(t, spec.problems)
+	assert.Equal(t, []string{"v"}, spec.cols, "duplicate column names should be deduplicated")
+}

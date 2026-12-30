@@ -637,9 +637,13 @@ type paramClaim struct {
 // learns what a tier is — and leaves any OTHER pair in the same buffer free
 // to fold.
 func (inst *PlayApp) dispatchParamClaims(slots []paramSlot, ungroup bool, halfPinned []bool) (claims []paramClaim, grouped []bool) {
+	return dispatchParamClaimsWith(inst.paramWidgets, slots, ungroup, halfPinned)
+}
+
+func dispatchParamClaimsWith(widgets []paramWidgetI, slots []paramSlot, ungroup bool, halfPinned []bool) (claims []paramClaim, grouped []bool) {
 	consumed := make([]bool, len(slots))
 	grouped = make([]bool, len(slots))
-	for _, w := range inst.paramWidgets {
+	for _, w := range widgets {
 		if ungroup && w.IsGroup() {
 			continue
 		}
@@ -723,6 +727,10 @@ type mixedTierPair struct {
 // fold are reported: halves that disagree on TYPE are already the near-miss
 // line's own case, and saying both would be two answers to one question.
 func (inst *PlayApp) mixedTierRangeHalves(slots []paramSlot) (withheld []bool, pairs []mixedTierPair) {
+	return mixedTierRangeHalvesFrom(slots, inst.paramPinned)
+}
+
+func mixedTierRangeHalvesFrom(slots []paramSlot, pinned func(name string) bool) (withheld []bool, pairs []mixedTierPair) {
 	for i, lo := range slots {
 		stem, suffix, decomposed := splitRangeSuffix(lo.Name)
 		if !decomposed {
@@ -740,7 +748,7 @@ func (inst *PlayApp) mixedTierRangeHalves(slots []paramSlot) (withheld []bool, p
 		if !isDateTimeType(lo.Type) || !isDateTimeType(hi.Type) {
 			continue // not foldable anyway — the type-mismatch case owns it
 		}
-		loPinned, hiPinned := inst.paramPinned(lo.Name), inst.paramPinned(hi.Name)
+		loPinned, hiPinned := pinned(lo.Name), pinned(hi.Name)
 		if loPinned == hiPinned {
 			continue
 		}

@@ -15,6 +15,11 @@
 // column covers less than a frame the raw window is a polyline through the
 // samples, with a marker on each once a sample is four pixels wide.
 //
+// Region fills lie under the samples and the names of regions and markers in
+// rows above them, so neither changes how the waveform reads. The hover
+// readout names what is under the pointer. [Player.RenderTransport] draws the
+// controls that go with a player.
+//
 // # Input (ADR-0204 SD6, ADR-0140, ADR-0177)
 //
 // The canvas senses click and hover and captures the wheel; a sense region

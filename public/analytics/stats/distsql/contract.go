@@ -1,6 +1,8 @@
 package distsql
 
 import (
+	"math"
+
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -47,9 +49,12 @@ func ValidateSeries(ps, qs []float64) (err error) {
 			return eb.Build().Int("index", i).Float64("value", p).Float64("previous", ps[i-1]).Errorf("ps not strictly ascending")
 		}
 	}
-	for i := 1; i < len(qs); i++ {
-		if qs[i] < qs[i-1] {
-			return eb.Build().Int("index", i).Float64("value", qs[i]).Float64("previous", qs[i-1]).Errorf("qs not non-decreasing")
+	for i, q := range qs {
+		if math.IsNaN(q) || math.IsInf(q, 0) {
+			return eb.Build().Int("index", i).Float64("q", q).Errorf("qs value is not finite")
+		}
+		if i > 0 && q < qs[i-1] {
+			return eb.Build().Int("index", i).Float64("value", q).Float64("previous", qs[i-1]).Errorf("qs not non-decreasing")
 		}
 	}
 	return nil
@@ -57,15 +62,21 @@ func ValidateSeries(ps, qs []float64) (err error) {
 
 // ValidateHist applies the §SD1 histogram-triplet rules: all three arrays
 // or none (the caller enforces presence; this checks shape), equal lengths,
-// and strictly positive bin widths — density normalisation divides by the
-// width, so a zero-width bin is invalid rather than merely useless.
+// finite bin edges with strictly positive width, and finite non-negative
+// bin weights.
 func ValidateHist(lo, hi, w []float64) (err error) {
 	if len(lo) != len(hi) || len(lo) != len(w) {
 		return eb.Build().Int("lo", len(lo)).Int("hi", len(hi)).Int("w", len(w)).Errorf("hist triplet lengths differ")
 	}
 	for i := range lo {
+		if math.IsNaN(lo[i]) || math.IsInf(lo[i], 0) || math.IsNaN(hi[i]) || math.IsInf(hi[i], 0) {
+			return eb.Build().Int("bin", i).Float64("lo", lo[i]).Float64("hi", hi[i]).Errorf("hist bin edges are not finite")
+		}
 		if !(hi[i] > lo[i]) {
 			return eb.Build().Int("bin", i).Float64("lo", lo[i]).Float64("hi", hi[i]).Errorf("hist bin has non-positive width")
+		}
+		if math.IsNaN(w[i]) || math.IsInf(w[i], 0) || w[i] < 0 {
+			return eb.Build().Int("bin", i).Float64("w", w[i]).Errorf("hist bin weight must be finite and non-negative")
 		}
 	}
 	return nil

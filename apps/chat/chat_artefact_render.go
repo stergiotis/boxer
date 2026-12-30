@@ -25,6 +25,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/imagedecode"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/linediff"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
@@ -380,12 +381,12 @@ func (inst *App) renderRevisions(art *artefact, head int) {
 	v := &inst.artView
 	for i := len(revs) - 1; i >= 0; i-- {
 		r := revs[i]
-		label := "r" + strconv.Itoa(r.n) + " · " + revLabel(r) + " · " + time.UnixMilli(r.atMs).Format("15:04:05")
+		state := ""
 		if r.n == head {
-			label += " · current"
+			state = "current"
 		}
-		if c.Button(inst.ids.PrepareStr("rev-"+strconv.Itoa(r.n)), c.Atoms().Text(label).Keep()).Frame(false).
-			Selected(v.selected == r.n).SendResp().HasPrimaryClicked() {
+		if listrow.New(inst.ids.PrepareStr("rev-"+strconv.Itoa(r.n)), "r"+strconv.Itoa(r.n)+" · "+revLabel(r), v.selected == r.n).
+			State(state).Right(time.UnixMilli(r.atMs).Format("15:04:05")).SendResp().HasPrimaryClicked() {
 			if v.selected == r.n {
 				v.selected = 0
 			} else {

@@ -160,13 +160,35 @@ func TestRegionText(t *testing.T) {
 	m := prototypeModel(t)
 	r, ok := regionFor(m, Element{Kind: ElementTopEvent, Path: -1, Barrier: -1})
 	assert.True(t, ok)
-	assert.Equal(t, view.NodeRegion{Label: "Ransomware encrypts core ERP", Tooltip: "top event", Focusable: true}, r)
+	assert.Equal(t, view.NodeRegion{Label: "Ransomware encrypts core ERP", Tooltip: "Top event\n3 of 6 paths with no effective barrier", Focusable: true}, r)
 	r, _ = regionFor(m, Element{Kind: ElementPath, Side: SideMitigation, Path: 1, Barrier: -1})
 	assert.Equal(t, "Notification deadline missed", r.Label)
-	assert.Equal(t, "consequence · 1 barrier in series", r.Tooltip)
+	assert.Equal(t, "Consequence · 1 barrier in series\n1. Incident playbook with 24 h report step: tested, effective", r.Tooltip)
 	_, ok = regionFor(m, Element{Kind: ElementPath, Side: SideMitigation, Path: 9, Barrier: -1})
 	assert.False(t, ok)
 	m.Threats[0].Barriers[0].Evidence = ""
 	r, _ = regionFor(m, Element{Kind: ElementBarrier, Path: 0, Barrier: 0})
-	assert.Contains(t, r.Tooltip, "no evidence recorded")
+	assert.Contains(t, r.Tooltip, "No evidence recorded")
+}
+
+// Once the drawing is moved, a Fit button stands where the gesture hint was,
+// and brings all of it back.
+func TestFitReturnsToTheWholeDrawing(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	sm := c.CurrentApplicationState.StateManager
+	ids := c.NewWidgetIdStack()
+	d := New(ids, "fit", Options{Selected: Element{Kind: ElementBarrier, Path: 0, Barrier: 1}})
+	m := prototypeModel(t)
+	d.Render(m, 900, 420)
+	assert.False(t, d.moved())
+	d.viewState = view.ViewState{Zoom: 2, PanX: 40}
+	require.True(t, d.moved())
+	var fit widgethandle.WidgetHandle
+	for range c.IdScope(ids.PrepareStr("fit")) {
+		fit = widgethandle.Make(ids.PrepareStr("fit").Derive())
+	}
+	sm.ScriptResponse(fit, c.PrimaryClickedResponseFlags)
+	d.Render(m, 900, 420)
+	require.False(t, typed.HasErrors(), typed.GetError())
+	assert.False(t, d.moved())
 }

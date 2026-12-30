@@ -2,16 +2,17 @@ package applink
 
 import (
 	"crypto/rand"
+	"crypto/sha3"
 	"encoding/hex"
-
-	"lukechampine.com/blake3"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// HandleBytes is the length of a handle: BLAKE3 in its keyed mode, 256
-// bits (ADR-0409 §SD7).
+// HandleBytes is the length of a handle: cSHAKE256, 256 bits
+// (ADR-0409 §SD7, ADR-0443 §SD6, proposed).
 const HandleBytes = 32
+
+const handleDomain = "github.com/stergiotis/boxer applink handle cshake256/v1"
 
 // Handle names a record the host keeps. It is the keyed digest of the
 // record's canonical CBOR, so the same record gets the same handle and
@@ -56,8 +57,9 @@ func NewKey() (k Key, err error) {
 
 // Mint is the handle of a record's canonical bytes under key.
 func Mint(key Key, record []byte) (h Handle) {
-	hs := blake3.New(HandleBytes, key[:])
+	hs := sha3.NewCSHAKE256(nil, []byte(handleDomain))
+	_, _ = hs.Write(key[:])
 	_, _ = hs.Write(record)
-	copy(h[:], hs.Sum(nil))
+	_, _ = hs.Read(h[:])
 	return
 }

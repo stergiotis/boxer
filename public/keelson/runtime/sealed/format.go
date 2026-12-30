@@ -61,6 +61,10 @@ const (
 	// allocation. Well above ChunkSize to leave room for a future widening
 	// without a format break.
 	maxChunkSize = 1 << 26 // 64 MiB
+
+	// maxChunks caps the chunks sealed under one AES-256-GCM key within
+	// NIST SP 800-38D's 2^32 invocation limit (ADR-0443 §SD7, proposed).
+	maxChunks = uint64(1) << 32
 )
 
 // Writer seals a plaintext stream into the chunk format. Write emits full
@@ -182,6 +186,9 @@ func (inst *Writer) Close() (err error) {
 // length-prefixed ciphertext. plain must be ≤ chunkSize; for a non-final
 // chunk it must equal chunkSize (the reader enforces the same).
 func (inst *Writer) sealChunk(plain []byte, final bool) (err error) {
+	if inst.counter >= maxChunks {
+		return eb.Build().Uint64("counter", inst.counter).Uint64("max", maxChunks).Errorf("sealed: chunk counter limit reached")
+	}
 	nonce := makeNonce(inst.counter, final)
 	inst.counter++
 	ct := inst.aead.Seal(inst.ctBuf[:0], nonce[:], plain, inst.aad)

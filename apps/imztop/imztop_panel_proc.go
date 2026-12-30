@@ -12,7 +12,6 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/help/search"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -60,6 +59,16 @@ type procViewState struct {
 // procFilterHint is the filter box's hint: the battery shape, in the words
 // every filter box on the desktop uses.
 const procFilterHint = "Filter (regex, space = AND)"
+
+const tipTree = "List each process under the one that started it, in the same order among siblings"
+
+// procCountText is how many processes are listed, and of how many.
+func procCountText(shown, all int) string {
+	if shown == all {
+		return fmt.Sprintf("%d processes", all)
+	}
+	return fmt.Sprintf("%d of %d processes", shown, all)
+}
 
 // noteProcFilterLiteral is the line under the filter box while a token has
 // degraded to a literal match, so the rows are not read as a regex result.
@@ -146,6 +155,15 @@ func (inst *App) setProcViewGesture(v procViewState) {
 
 func (inst *App) setProcFilter(filter string) {
 	inst.procView.Filter = filter
+}
+
+// clearProcFilter empties the filter and its box.
+func (inst *App) clearProcFilter() {
+	inst.procFilterDraft = ""
+	if st := c.CurrentApplicationState; st != nil && st.StateManager != nil {
+		st.StateManager.OverrideDatabindingSPtr(&inst.procFilterDraft)
+	}
+	inst.setProcFilter("")
 }
 
 func (inst *App) toggleProcTree() {
@@ -296,7 +314,6 @@ func procIORateText(p *sysmsnap.ProcInfo, rate uint64) (text string) {
 }
 
 func (inst *App) renderProcPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("Processes")
 	view := inst.procView
 	// One filter+sort for the whole frame, shared with the Proc Map so the
 	// two panels never disagree about which processes are in view.
@@ -312,10 +329,6 @@ func (inst *App) renderProcPanel(snap *PublishedSnapshot) {
 	}
 
 	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("%d procs", len(procs))).Send()
-		c.AddSpace(inst.spaceOuter())
-		c.Label("Filter").Send()
-		c.AddSpace(inst.spaceInner())
 		// procFilterDraft must be a persistent field on inst — the
 		// SendRespVal binding writes the response asynchronously
 		// between frames (one-frame lag per the FFFI databinding
@@ -327,20 +340,20 @@ func (inst *App) renderProcPanel(snap *PublishedSnapshot) {
 		resp := inst.procFilterHl.TextEdit(inst.ids.PrepareStr("proc-filter"), inst.procFilterDraft, false, regexedit.ModeTokens).
 			DesiredWidth(220).
 			HintText(procFilterHint).
+			AccessibleName("Filter the processes").
 			SendRespVal(&inst.procFilterDraft)
 		if resp.HasChanged() {
 			inst.setProcFilter(inst.procFilterDraft)
 		}
-		c.AddSpace(inst.spaceOuter())
-		treeLabel := "Tree " + icons.PhCaretRight
-		if view.Tree {
-			treeLabel = "Tree " + icons.PhCaretDown
+		tree := view.Tree
+		for range c.HoverText(tipTree).KeepIter() {
+			if c.Checkbox(inst.ids.PrepareStr("proc-tree-tgl"), tree, "Under their parents").
+				SendRespVal(&tree).HasChanged() {
+				inst.toggleProcTree()
+			}
 		}
-		if c.Button(inst.ids.PrepareStr("proc-tree-tgl"), c.Atoms().Text(treeLabel).Keep()).
-			Selected(view.Tree).
-			Frame(true).
-			SendResp().HasPrimaryClicked() {
-			inst.toggleProcTree()
+		for rt := range c.RichTextLabel(procCountText(len(procs), len(snap.Procs))) {
+			rt.Weak()
 		}
 	}
 	if inst.procFilter.literal {
@@ -378,7 +391,7 @@ func (inst *App) renderProcPanel(snap *PublishedSnapshot) {
 // ~7 px of vertical breathing room around the default label font (egui dark,
 // ~14 px) while staying compact enough for 1000+ rows on a typical laptop
 // screen.
-const procRowHeight float32 = 24.0
+const procRowHeight = recordtable.DefaultRowHeight
 
 // procColumn is one process-table column: its header, seed width, the sort
 // key a header click selects (procSortNoneSentinel: not sortable), and the
@@ -405,33 +418,33 @@ type procRow struct {
 
 func cpuText(pct float32) string { return strconv.FormatFloat(float64(pct), 'f', 1, 32) }
 
+// The process table's columns, in the order the question is asked: which
+// process, how much of what, then whose it is and how it was started.
 var procColumns = []procColumn{
-	{header: "PID", width: 70, key: ProcSortByPID, hover: "process id",
-		i64: func(r procRow) int64 { return int64(r.p.PID) }, text: func(r procRow) string { return strconv.FormatUint(uint64(r.p.PID), 10) }},
-	{header: "User", width: 110, key: ProcSortByUser, hover: "the process's owner",
-		str: func(r procRow) string { return r.p.User }, text: func(r procRow) string { return r.p.User }},
-	// "CPU%~" carries the trailing tilde as a visual hint that the column
-	// shows smoothed (EWMA) values rather than the raw sampler-interval
-	// reading of the plain "CPU%" beside it. Only the column driving the
-	// order is tinted (procGridColumns).
-	{header: "CPU%~", width: 70, key: ProcSortByCPU, hover: "CPU%, smoothed (EWMA): the default order, steady across brief spikes",
-		f64: func(r procRow) float64 { return float64(r.smoothed) }, text: func(r procRow) string { return cpuText(r.smoothed) }},
-	{header: "CPU%", width: 70, key: ProcSortByCPURaw, hover: "CPU% over the last sampler interval",
-		f64: func(r procRow) float64 { return float64(r.p.CPUPercent) }, text: func(r procRow) string { return cpuText(r.p.CPUPercent) }},
-	{header: "RSS", width: 90, key: ProcSortByMem, hover: "resident memory",
-		i64: func(r procRow) int64 { return int64(r.p.RSSBytes) }, text: func(r procRow) string { return humanBytes(r.p.RSSBytes) }},
-	{header: "VSZ", width: 90, key: procSortNoneSentinel, hover: "virtual memory size",
-		i64: func(r procRow) int64 { return int64(r.p.VMSizeBytes) }, text: func(r procRow) string { return humanBytes(r.p.VMSizeBytes) }},
-	{header: "Read/s", width: 100, key: ProcSortByIORead, hover: "storage read rate; – where it was not measured, sorted below every measured rate",
-		i64: func(r procRow) int64 { return procIOKey(r.p, true) }, text: func(r procRow) string { return procIORateText(r.p, r.p.IOReadBytesPerSec) }},
-	{header: "Write/s", width: 100, key: ProcSortByIOWrite, hover: "storage write rate; – where it was not measured, sorted below every measured rate",
-		i64: func(r procRow) int64 { return procIOKey(r.p, false) }, text: func(r procRow) string { return procIORateText(r.p, r.p.IOWriteBytesPerSec) }},
-	{header: "S", width: 50, key: procSortNoneSentinel, hover: "process state",
-		str: func(r procRow) string { return string(r.p.State) }, text: func(r procRow) string { return string(r.p.State) }},
-	{header: "Name", width: 120, key: ProcSortByName, hover: "process name; indented under its parent in tree mode",
+	{header: "Name", width: 150, key: ProcSortByName, hover: "The process's name; under its parent when that is chosen",
 		str: func(r procRow) string { return r.p.Name }, text: func(r procRow) string { return treeIndent(r.depth, r.p.Name) }},
-	{header: "Cmd", width: 400, key: procSortNoneSentinel, hover: "command line",
+	// The averaged column leads the measured one: it is the default order.
+	// Only the column driving the order is tinted (procGridColumns).
+	{header: "CPU avg %", width: 104, key: ProcSortByCPU, hover: "CPU in per cent of one core, averaged over the last seconds (EWMA, 1.5 s), so the order holds still across short spikes",
+		f64: func(r procRow) float64 { return float64(r.smoothed) }, text: func(r procRow) string { return cpuText(r.smoothed) }},
+	{header: "CPU now %", width: 104, key: ProcSortByCPURaw, hover: "CPU in per cent of one core, over the last sample alone",
+		f64: func(r procRow) float64 { return float64(r.p.CPUPercent) }, text: func(r procRow) string { return cpuText(r.p.CPUPercent) }},
+	{header: "Memory", width: 96, key: ProcSortByMem, hover: "Memory it holds in RAM (RSS); pages shared with others count for each",
+		i64: func(r procRow) int64 { return int64(r.p.RSSBytes) }, text: func(r procRow) string { return humanBytes(r.p.RSSBytes) }},
+	{header: "Read", width: 110, key: ProcSortByIORead, hover: "Read from storage per second; – where it could not be measured, which sorts last",
+		i64: func(r procRow) int64 { return procIOKey(r.p, true) }, text: func(r procRow) string { return procIORateText(r.p, r.p.IOReadBytesPerSec) }},
+	{header: "Written", width: 110, key: ProcSortByIOWrite, hover: "Written to storage per second; – where it could not be measured, which sorts last",
+		i64: func(r procRow) int64 { return procIOKey(r.p, false) }, text: func(r procRow) string { return procIORateText(r.p, r.p.IOWriteBytesPerSec) }},
+	{header: "User", width: 92, key: ProcSortByUser, hover: "Who it runs as",
+		str: func(r procRow) string { return r.p.User }, text: func(r procRow) string { return r.p.User }},
+	{header: "PID", width: 72, key: ProcSortByPID, hover: "The process's number",
+		i64: func(r procRow) int64 { return int64(r.p.PID) }, text: func(r procRow) string { return strconv.FormatUint(uint64(r.p.PID), 10) }},
+	{header: "Command", width: 400, key: procSortNoneSentinel, hover: "The command line it was started with",
 		str: func(r procRow) string { return r.p.Cmd }, text: func(r procRow) string { return r.p.Cmd }},
+	{header: "State", width: 56, key: procSortNoneSentinel, hover: "R running, S sleeping, D waiting for a device, T stopped, Z ended but not collected, I idle kernel thread",
+		str: func(r procRow) string { return string(r.p.State) }, text: func(r procRow) string { return string(r.p.State) }},
+	{header: "Address space", width: 104, key: procSortNoneSentinel, hover: "Memory it has reserved (VSZ), most of it often never used",
+		i64: func(r procRow) int64 { return int64(r.p.VMSizeBytes) }, text: func(r procRow) string { return humanBytes(r.p.VMSizeBytes) }},
 }
 
 // procColumnOf is the column a sort key selects, -1 for none.
@@ -549,11 +562,14 @@ func (inst *App) procGridColumns(procs []sysmsnap.ProcInfo, smoothed []float32, 
 	for i, pc := range procColumns {
 		tint := (pc.key == ProcSortByCPU || pc.key == ProcSortByCPURaw) && view.SortBy == pc.key
 		cols[i] = recordtable.Column{
-			Arrow: i, Header: pc.header, Hover: pc.hover, Width: pc.width,
+			Arrow: i, Header: pc.header, Hover: pc.hover, Width: pc.width, NoFit: true,
 			NoSort: pc.key == procSortNoneSentinel, DescFirst: procSortDefaultDesc(pc.key),
 			Cell: func(row int64) (cell recordtable.Cell) {
 				r := procRowAt(procs, smoothed, depth, int(row))
 				cell = recordtable.Cell{Text: pc.text(r), LeftAlign: true}
+				if pc.str != nil {
+					cell.Hover = pc.str(r)
+				}
 				if tint {
 					pct := r.p.CPUPercent
 					if pc.key == ProcSortByCPU {

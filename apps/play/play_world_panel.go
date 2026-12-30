@@ -100,6 +100,7 @@ type WorldDriver struct {
 	// but its outcome is stable for one result).
 	detectFor *arrow.Schema
 	detectCol int
+	static    bool
 
 	// fold is what the last extraction found, for get_world: built fresh by
 	// every extraction and never edited, so a snapshot shares it.
@@ -231,19 +232,23 @@ func (inst *WorldDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, emi
 	// Dropping the rules for gaps is what makes the top alignment usable — and
 	// the row ends up shorter than the centred one it replaces. The worldmap
 	// widget's own legend row avoids the same rule for the same reason.
-	gap := styletokens.GapSections(styletokens.ActiveDensity())
-	for range c.HorizontalTop().KeepIter() {
-		c.Label("country: " + schema.Field(countryCol).Name).Send()
-		if len(numeric) > 0 {
+	if !inst.static {
+		gap := styletokens.GapSections(styletokens.ActiveDensity())
+		for range c.HorizontalTop().KeepIter() {
+			c.Label("country: " + schema.Field(countryCol).Name).Send()
+			if len(numeric) > 0 {
+				c.AddSpace(gap)
+				inst.renderValueCombo(schema, numeric)
+			}
 			c.AddSpace(gap)
-			inst.renderValueCombo(schema, numeric)
+			inst.renderProjectionCombo()
 		}
-		c.AddSpace(gap)
-		inst.renderProjectionCombo()
+		// Status on its own row — sharing the toolbar row clips it against the
+		// Detail split at common pane widths.
+		c.Label(inst.drawnStatus).Send()
+	} else {
+		renderPictureNote(inst.statusNotes())
 	}
-	// Status on its own row — sharing the toolbar row clips it against the
-	// Detail split at common pane widths.
-	c.Label(inst.drawnStatus).Send()
 
 	if ev := inst.widget.RenderFill(worldFallbackW, worldFallbackH); ev.ClickedOk {
 		if row, found := inst.rowOf[ev.Clicked]; found {
@@ -384,13 +389,21 @@ func (inst *WorldDriver) statusLine(numRows int64, valueCol int, schema *arrow.S
 	default:
 		b.WriteString(" · presence (no numeric column)")
 	}
+	b.WriteString(inst.statusNotes())
+	_ = numRows
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: the rows it has
+// no place for.
+func (inst *WorldDriver) statusNotes() string {
+	var b strings.Builder
 	if inst.unmatched > 0 {
 		fmt.Fprintf(&b, " · %s rows unmatched", humanize.Comma(int64(inst.unmatched)))
 	}
 	if inst.dupes > 0 {
 		fmt.Fprintf(&b, " · %s duplicate rows (last wins)", humanize.Comma(int64(inst.dupes)))
 	}
-	_ = numRows
 	return b.String()
 }
 

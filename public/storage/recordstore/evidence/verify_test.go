@@ -201,7 +201,18 @@ func TestTwoSchemesDoNotOpenEachOthersCommitments(t *testing.T) {
 	require.True(t, testScheme.Opens(opening, item, c))
 	require.False(t, other.Opens(opening, item, c))
 	require.NotEqual(t, testScheme.Name(), other.Name())
-	require.True(t, strings.HasPrefix(testScheme.Name(), "keyed-blake3-256/v1/"))
+	require.True(t, strings.HasPrefix(testScheme.Name(), "cshake256/v1/"))
+
+	// Per-operation and per-scheme domain separation on cSHAKE256 schemes.
+	rows := []SealedRow{{Id: 1, Digest: "d1"}}
+	sealBytes := SealItem(rows)
+	require.NotEqual(t, testScheme.ChainDigest("", item), testScheme.RowDigest(item))
+	require.NotEqual(t, testScheme.ContentDigest(item), testScheme.RowDigest(item))
+	require.NotEqual(t, testScheme.SealDigest("", rows), testScheme.ChainDigest("", sealBytes))
+	require.NotEqual(t, testScheme.ChainDigest("p", item), other.ChainDigest("p", item))
+	require.NotEqual(t, testScheme.RowDigest(item), other.RowDigest(item))
+	require.NotEqual(t, testScheme.ContentDigest(item), other.ContentDigest(item))
+	require.NotEqual(t, testScheme.SealDigest("p", rows), other.SealDigest("p", rows))
 }
 
 func TestOpeningsRoundTripAsText(t *testing.T) {

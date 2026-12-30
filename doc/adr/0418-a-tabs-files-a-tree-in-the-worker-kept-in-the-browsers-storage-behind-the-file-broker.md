@@ -1,78 +1,80 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-13
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0418: A tab's files — a tree in the worker, kept in the browser's storage, behind the file broker the desktop uses
 
 ## Context
 
-An app in a browser tab ([ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md),
-[ADR-0278](./0278-tab-mode-for-downstream-apps.md)) has no files. The
-module's WASI file and path calls answer `ENOSYS`, no tab service answers
-the file broker's subjects, and so every **Open…**, **Save as…** and
-**Export…** times out on the bus. ADR-0278's update of 2026-12-11 leaves "a
-file dialog for a tab" deferred.
+An app running in a browser tab
+([ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md),
+[ADR-0278](./0278-tab-mode-for-downstream-apps.md)) has no file system. The
+module's WASI file and path calls return `ENOSYS`, and no tab service answers
+the file broker's subjects, so every **Open…**, **Save as…**, and **Export…**
+request times out on the bus. ADR-0278's update of 2026-12-11 deferred file
+dialogs in browser tabs.
 
-Four things in the tree bear on it:
+Four constraints in the tree govern the design:
 
-- **The file broker and its picker** ([ADR-0026](./0026-app-runtime-and-capability-subjects.md)
-  §SD7; packages `fsbroker`, `fsbroker/pickerbridge`). An app asks for a
-  dialog and gets a handle; it never sees a path. Both packages reach
-  files through package `os` and compile for `wasip1`. The broker's file
-  watch polls where there is no inotify ([ADR-0077](./0077-keelson-browser-wasm-execution.md) §SD8).
-- **Go's `wasip1` file layer** resolves every path against the
-  directories the host preopens, which it enumerates once at start.
-- **The module's calls are synchronous**, and the worker is not
-  cross-origin isolated: there is no `SharedArrayBuffer`, so a call cannot
-  wait for an asynchronous browser API to answer.
-- **A tab opens two ways**: served, and as one HTML file from disk
-  (ADR-0278, update of 2026-12-11), where the page has no origin of its
-  own and its worker is a classic worker made from a blob.
+- **The file broker and picker**
+  ([ADR-0026](./0026-app-runtime-and-capability-subjects.md) §SD7; packages
+  [`public/keelson/runtime/fsbroker`](../../public/keelson/runtime/fsbroker)
+  and
+  [`public/keelson/runtime/fsbroker/pickerbridge`](../../public/keelson/runtime/fsbroker/pickerbridge)).
+  Apps request a dialog and receive a handle without seeing paths. Both
+  packages access files through standard package `os` and compile for `wasip1`.
+  File watching falls back to polling where inotify is unavailable
+  ([ADR-0077](./0077-keelson-browser-wasm-execution.md) §SD8).
+- **Go's `wasip1` file layer** resolves every path against directories
+  preopened by the host, enumerated once at startup.
+- **Synchronous WASI calls.** Module calls block synchronously, and the worker
+  is not cross-origin isolated. Without `SharedArrayBuffer`, a WASI call cannot
+  await an asynchronous browser API.
+- **Two launch modes.** A tab runs either over HTTP or as a single HTML file
+  opened from disk (ADR-0278, update of 2026-12-11), where the page has an
+  opaque origin and runs a classic blob worker.
 
-What browsers offer was probed on 2026-12-13, headless, in Chromium 158
-and Firefox 149, in a page and in a classic blob worker, from `file://`
-and from `http://127.0.0.1`:
+Browser capabilities were probed on 2026-12-13 (headless Chromium 158 and
+Firefox 149, both page and classic blob worker, under `file://` and
+`http://127.0.0.1`):
 
-| | Chromium, disk | Chromium, served | Firefox, disk | Firefox, served |
+| Capability | Chromium, disk | Chromium, served | Firefox, disk | Firefox, served |
 | --- | --- | --- | --- | --- |
 | IndexedDB, page and worker | works | works | works | works |
-| the origin-private file system | refused | works | works | works |
-| a picker for the machine's own files | page only | page only | absent | absent |
+| origin-private file system | refused | works | works | works |
+| File System Access picker | page only | page only | absent | absent |
 | `SharedArrayBuffer` | absent | absent | absent | absent |
 
-IndexedDB kept its records across a restart of the browser in all four.
-Opened from disk, **every HTML file shares one database**: a second page
-in another directory read what the first had stored, in both browsers.
-`navigator.storage.persisted()` answered false everywhere.
+IndexedDB preserved records across browser restarts in all four cases. Opened
+from disk, **every HTML file shares one database**: a second page in a
+different directory read what the first had stored in both browsers.
+`navigator.storage.persisted()` returned false in all four cases.
 
 ## Design space (QOC)
 
-**Question.** Where do a tab's files live, such that the module's
-synchronous calls reach them?
+**Question.** Where do a tab's files live so synchronous WASI calls can reach
+them?
 
 **Options.**
 
-- **O1** — a tree in the worker's memory, loaded from IndexedDB before
-  the app starts and written back after each change.
-- **O2** — the origin-private file system's synchronous access handles.
-- **O3** — the machine's own files, through the browser's file-system
-  access picker.
-- **O4** — files that live in the page only while it is open: an upload
-  control to bring one in, a download to take one out.
+- **O1**: an in-memory tree in the worker, loaded from IndexedDB before app
+  setup and written back after each change.
+- **O2**: origin-private file system synchronous access handles.
+- **O3**: host files accessed through the browser's File System Access picker.
+- **O4**: ephemeral in-memory files lasting only while the tab is open, moved
+  in and out via upload and download controls.
 
 **Criteria.**
 
-- **C1** — works in both browsers, served and from disk.
-- **C2** — a file is still there when the tab is opened again.
-- **C3** — the app's code does not change: the dialogs and handles of
-  ADR-0026 §SD7.
-- **C4** — a file larger than memory.
+- **C1**: works in both Chromium and Firefox, served and from disk.
+- **C2**: files persist across tab reloads and browser restarts.
+- **C3**: existing app code stays unchanged behind ADR-0026 §SD7 dialogs and
+  handles.
+- **C4**: supports files larger than memory.
 
 **Assessment.** `++` strong positive, `+` positive, `−` negative, `−−` strong negative.
 
@@ -83,214 +85,226 @@ synchronous calls reach them?
 | C3 | ++ | +  | −  | ++ |
 | C4 | −− | ++ | ++ | −− |
 
-O1 is chosen. O2 is refused from disk in Chromium, and only a file's
-bytes are synchronous in it: opening, listing and renaming are not, so it
-needs a tree in memory for those anyway. O3 exists on Chromium pages
-alone, and its handles are asynchronous. O4 is O1 without the storage.
-O1's cost is C4: every file is held in memory, and a changed file is
-written to storage whole.
+O1 is chosen. O2 is refused from disk in Chromium, and only byte reads/writes
+are synchronous (opening, listing, and renaming remain asynchronous, still
+requiring an in-memory tree). O3 exists only on Chromium pages and uses
+asynchronous handles. O4 is O1 without persistence. O1's trade-off is C4: every
+file lives in memory, and each modification rewrites the whole file to storage.
 
 ## Decision
 
-We will give a tab a file system of its own: a tree in the worker's
-memory, served to the Go module as its WASI root, kept in one IndexedDB
-database of the page's origin, and reached by apps through the file
-broker and picker the desktop runs. A script on the page lists the files
-and moves them between the tab and the machine.
+A browser tab gets its own virtual file system: an in-memory tree in the worker
+served to the Go module as its WASI root. The worker persists that tree in one
+IndexedDB database per origin, and apps access it through the desktop file
+broker and picker. A page-level script lists files and transfers them between
+the tab and the user's machine.
 
-### SD1 — A tree in the worker, served as the root
+### SD1 — A tree in the worker, served as the root ✓
 
-The shim (`bridge.mjs`) holds the tree and answers the WASI file and path
-calls from it, with `/` as the one preopened directory. Nothing in it is a
-link, nothing lies above the root, and a name is at most 255 bytes. An
-open file that is removed keeps its bytes until it is closed.
+The WASI shim
+([`public/thestack/imzero2/browserhost/web/bridge.mjs`](../../public/thestack/imzero2/browserhost/web/bridge.mjs))
+holds the directory tree and answers WASI file and path calls against `/` as
+the single preopened directory. The tree has no symlinks, blocks traversal above
+`/`, and enforces a 255-byte maximum name length. An unlinked file that remains
+open keeps its bytes until closed.
 
-### SD2 — The module asks, before it starts
+### SD2 — The module asks, before it starts ✓
 
-A module that wants files exports `files_wanted`; `browserhost.WantFiles`
-sets what it answers, and `tabhost` calls it when `Services.Files` is
-set. The worker asks after the module's initialisation and before its
-setup, loads the tree, and only then serves it. The gap is what lets the
-load be asynchronous while every later call is not. A module that does
-not ask gets `ENOSYS` from the file calls, as before.
+A module wanting files exports `files_wanted`. Calling
+`browserhost.WantFiles` configures that export, and
+[`public/thestack/imzero2/browserhost/tabhost`](../../public/thestack/imzero2/browserhost/tabhost)
+invokes it when `Services.Files` is enabled.
 
-### SD3 — Kept in IndexedDB, written after each change
+The worker queries `files_wanted` after module instantiation and before app
+setup, loads the IndexedDB tree asynchronously, and then exposes the tree to
+WASI. That gap allows asynchronous loading while keeping every subsequent WASI
+call synchronous. Modules that do not ask continue receiving `ENOSYS` from file
+calls.
 
-One database per origin, one record per path: a directory, or a file's
-bytes and its date. A changed path is written a quarter of a second after
-the tree last changed, the whole file each time. A write that fails (a
-full quota) is reported and tried again with the next change. Where the
-browser gives no storage the tree still serves, and the files last as
-long as the tab.
+### SD3 — Kept in IndexedDB, written after each change ✓
 
-The origin is the unit, with what that means in each mode:
+The worker stores one IndexedDB database per origin with one record per path: a
+directory entry, or a file's bytes and modification timestamp. Changed paths
+flush 250 ms after the last mutation, writing each changed file whole. Storage
+size relies on the browser's own quota with no separate artificial cap; failed
+writes (such as quota exhaustion) report an error and retry on the next change.
+If the browser denies storage, the in-memory tree still runs for the lifetime
+of the tab.
 
-- **Served**: every tab of the site shares the files, whichever app it
-  shows.
-- **From disk**: every HTML file opened from disk in that browser shares
-  them, a tab of some other bundle included, and any other page opened
-  from disk can read them. The page says so where it lists the files.
+Storage scope follows the origin in each launch mode:
 
-Tabs that are open together tell each other which paths they stored, over
-a `BroadcastChannel`, and read those from the database. The last writer
-of a path wins; nothing is merged and nothing is locked.
+- **Served**: all tabs on the same origin share files across apps.
+- **From disk**: every HTML file opened from disk in that browser shares the
+  same database, including other bundles and unrelated local HTML pages. This
+  shared scope is accepted so single-file bundles persist work across reloads,
+  and the file manager displays a notice explaining it.
 
-### SD4 — Apps reach it through the file broker
+Open tabs notify each other of updated paths over a `BroadcastChannel` and
+reload those entries from IndexedDB. Last write wins with no locking or
+merging.
 
-With `Services.Files`, `tabhost` starts `fsbroker` and its picker bridge
-over the tab's bus and draws the picker each frame above the app. The
-picker is rooted at `/`; the apps' data areas are below `/.boxer/appdata`.
-An app's **Open…** and **Save as…** are the calls they are on the desktop,
-and `tabreport` no longer lists the `runtime.fs.` subjects as unanswered.
-Built natively, the same binary serves the machine's files with the
-desktop's defaults.
+### SD4 — Apps reach it through the file broker ✓
 
-### SD5 — The page's file manager
+When `Services.Files` is enabled, `tabhost` starts `fsbroker` and
+`pickerbridge` on the tab's bus and draws the picker above the app each frame.
+The picker is rooted at `/`, and app data directories live under
+`/.boxer/appdata`. App calls to **Open…** and **Save as…** work identically to
+the desktop, and `tabreport` no longer flags `runtime.fs.` subjects as
+unanswered. Built natively, the same binary uses desktop defaults over host
+files.
 
-`web/files.js` is a script on the page, outside the canvas: a count in the
-status line, and a list with **Add files…**, **New folder…**, and
-**Download**, **Rename…**, **Delete** per entry. Files and folders dropped
-anywhere on the page are added, after a question when one would replace a
-file that is there. It shows nothing until the worker reports that the
-module asked for files, and it states where the files are kept and that
-the browser may clear them.
+Boxer's `imzero2tab` sets `Services.Files`; the public GitHub Pages demo binary
+[`public/thestack/cmd/imzero2tabdemo`](../../public/thestack/cmd/imzero2tabdemo)
+leaves `Files` disabled so the static showcase stays lean without a file bar.
 
-The viewer page gains one line: it calls `imzero2OnWorker` with its
-worker if a script defined that. The served page names the script; the
-single file carries it in its boot script. A page that takes file drags
-also stops a dropped file from replacing the tab, which it did before.
+### SD5 — The page's file manager ✓
 
-It is HTML because bringing a file in needs the page's drop and file
-input events and taking one out needs a download, neither of which the
-worker or the canvas has.
+[`public/thestack/imzero2/browserhost/web/files.js`](../../public/thestack/imzero2/browserhost/web/files.js)
+runs on the host HTML page outside the canvas. It displays a file count in the
+status bar and an expandable list offering **Add files…**, **New folder…**, and
+per-entry **Download**, **Rename…**, and **Delete** controls. Dropping files or
+folders anywhere on the page imports them, prompting before overwriting an
+existing file. The manager stays hidden until the worker reports that the
+module requested files, and it notes where files live and that the browser may
+evict storage.
+
+The viewer page adds one hook: it calls `imzero2OnWorker` with its worker when
+defined. The served page loads `files.js` as a script; the single-file bundle
+inlines it in its boot script. Pages accepting file drops also prevent a
+dropped file from navigating the tab.
+
+The manager stays in the host HTML page because importing requires DOM
+drag-and-drop or `<input type="file">` events, and exporting requires browser
+downloads, neither of which is available inside the worker or canvas.
 
 ### SD6 — Deferred, recorded
 
-- **The persist and app-state services over the tree.** A window's kept
-  state and mdedit's autosave still have no service in a tab.
-- **Asking the browser to keep the storage** (`navigator.storage.persist`),
-  and a single archive of all files to download.
-- **Files larger than memory**, and writing less than a whole file on a
-  change.
-- **A dropped folder on a page opened from disk in Chromium**, whose
-  entries the browser does not let the page read; the page says so and
-  takes the files themselves.
-- **Merging** what two tabs change at once.
+- **Persist and app-state services over the virtual tree.** Saved window state
+  and `mdedit` autosave remain without backing services in tabs.
+- **Persistent storage requests** (`navigator.storage.persist`) and
+  single-archive download of all tab files.
+- **Files larger than memory** and partial-file writes to storage.
+- **Dropped folders on `file://` pages in Chromium**, where the browser blocks
+  reading dropped directory entries (the page explains this and accepts
+  individual files).
+- **Conflict merging** across concurrent writes from multiple tabs.
 
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| `tabhost.Services` | added: `Files` | `tabreport`; boxer's `imzero2tab` sets it |
-| `browserhost` | added: `WantFiles`, the wasm export `files_wanted` | the worker's handshake |
-| `web` (`bridge.mjs`) | added: `makeTree`, the WASI file and path calls, `serveFiles`; `random_get` fills more than 65536 bytes | `web/treecheck`, run by the integration lane |
-| `web` (`worker.mjs`) | added: the IndexedDB store and the `files` messages | `files.js` |
-| `web` | added: `files.js`, `SingleFilePage`; `Assets` hands out a fourth file and a page that names it; `SingleFileBoot` carries the manager | the page's policy digests, computed from what is served |
-| viewer page | added: the `imzero2OnWorker` hook | the WebSocket carrier embeds the same page and defines no hook |
-| ADR-0278 | dated Update: the file dialog it deferred | the browser how-to |
+| [`public/thestack/imzero2/browserhost/tabhost`](../../public/thestack/imzero2/browserhost/tabhost) (`Services`) | added `Files` | `tabreport`; boxer's `imzero2tab` sets it |
+| [`public/thestack/imzero2/browserhost`](../../public/thestack/imzero2/browserhost) | added `WantFiles` and wasm export `files_wanted` | worker startup handshake |
+| [`public/thestack/imzero2/browserhost/web/bridge.mjs`](../../public/thestack/imzero2/browserhost/web/bridge.mjs) | added `makeTree`, WASI file/path syscalls, `serveFiles`; `random_get` fills more than 65536 bytes | [`public/thestack/imzero2/browserhost/web/treecheck`](../../public/thestack/imzero2/browserhost/web/treecheck) in integration lane |
+| [`public/thestack/imzero2/browserhost/web/worker.mjs`](../../public/thestack/imzero2/browserhost/web/worker.mjs) | added IndexedDB store and `files` message protocol | `files.js` |
+| [`public/thestack/imzero2/browserhost/web`](../../public/thestack/imzero2/browserhost/web) | added `files.js` and `SingleFilePage`; `Assets` serves a fourth file and references it; `SingleFileBoot` includes the manager | page CSP digests computed from served assets |
+| Viewer page | added `imzero2OnWorker` hook | WebSocket carrier embeds the same page without defining the hook |
+| ADR-0278 | dated Update resolving the deferred tab file dialog | browser how-to |
 
 ## Alternatives
 
-O2, O3 and O4 are weighed in the QOC. Narrower choices:
+Options O2, O3, and O4 are evaluated in the QOC table. Narrower choices:
 
-- **A host import the module calls to attach the tree.** A call cannot
-  wait for IndexedDB to load; the export asked before setup can.
-- **The manager as an app window in egui.** Listing could be; adding and
-  downloading cannot (SD5), and it would be absent from a tab whose one
-  app fills the canvas.
-- **A database per bundle or per app.** From disk nothing distinguishes
-  two bundles but a name either can claim, so it would separate without
-  protecting. Sharing across a site's tabs is also what makes a file
-  saved in one app open in another.
-- **`localStorage`.** Absent in workers, text only, and a few megabytes.
-- **Serving the tree only to the broker**, not as the module's root. The
-  broker and picker use package `os`; a second file interface for them
-  would be the larger change.
+- **A host import called by the module to attach the tree.** Synchronous WASI
+  imports cannot await IndexedDB loading; querying `files_wanted` before setup
+  can. Rejected.
+- **An egui window inside the canvas for the file manager.** Listing works in
+  egui, but adding local files and triggering downloads require DOM APIs (SD5),
+  and single-app tabs fill the canvas. Rejected.
+- **A separate IndexedDB database per bundle or app.** Under `file://`, nothing
+  prevents another local page from opening the same database name, so separate
+  names add isolation illusion without security while breaking cross-app file
+  sharing on a served site. Rejected.
+- **`localStorage`.** Unavailable in workers, text-only, and limited to a few
+  megabytes. Rejected.
+- **Expose the tree only to `fsbroker` instead of the WASI root.** Both
+  `fsbroker` and `pickerbridge` use standard package `os`; adding a second file
+  abstraction across both packages would require a much larger change.
+  Rejected.
 
 ## Consequences
 
 ### Positive
 
-- **Open…**, **Save as…** and **Export…** work in a tab as on the desktop,
-  with no change to an app; the notebook's **Open file…** opens a notebook
-  dropped on the page.
-- A file opened in an app is watched: replaced from the page, it reloads.
-- The same from one HTML file on disk, with no server and no switch.
+- **Open…**, **Save as…**, and **Export…** work in browser tabs identically to
+  the desktop with no app changes; the notebook's **Open file…** opens a
+  notebook dropped onto the page.
+- File watching works: replacing a file from the page manager reloads it in the
+  open app.
+- Identical behaviour works from a single HTML file opened from disk with no
+  server.
 
 ### Negative
 
-- Every file is in memory, and a changed one is copied to storage whole.
-- From disk the files are readable by any page opened from disk in that
-  browser (SD3).
-- The browser may clear the storage; the page says so, and nothing asks
-  it not to.
-- The tree is a second file system implementation, in JavaScript, with
-  the semantics its tests pin and no more.
-- A tab binary that sets `Files` links the broker, the picker bridge and
-  the picker widget.
+- Every file stays in worker memory, and each save rewrites the full file to
+  IndexedDB.
+- When opened from disk, stored files are readable by any other `file://` page
+  in that browser (SD3).
+- The browser may evict non-persisted storage; the manager warns the user and
+  does not call `navigator.storage.persist`.
+- The shim maintains a JavaScript file-system implementation covering only the
+  semantics pinned by its tests.
+- Tab binaries enabling `Files` link `fsbroker`, `pickerbridge`, and the picker
+  widget.
 
 ### Neutral
 
-- A module that does not ask sees no change in the file calls.
-- Two tabs that write one path: the later write stands.
+- Modules that do not enable `Files` see unchanged `ENOSYS` file behaviour.
+- Concurrent writes to the same path from two tabs resolve as last-write-wins.
 
 ## Migration — Tier 1
 
-- **Breaks.** Nothing an existing tab binary calls. `web.Assets` returns
-  four files where it returned three; a server that hands out the map as
-  it is serves the fourth.
-- **Path.** A tab binary sets `Services.Files` to serve files; without it
-  the binary behaves as before, apart from the dropped-file change of SD5.
-- The viewer page changes, and the browser host's digest does not: the
-  page is not among the host's sources.
+- **Breaks.** None for existing tab binary callers. `web.Assets` returns four
+  files instead of three; servers serving the map as-is automatically expose
+  the fourth.
+- **Path.** Tab binaries set `Services.Files` to opt in. Binaries leaving it
+  unset keep prior behaviour except for suppressing tab navigation on dropped
+  files (SD5).
+- **Browser host digest.** Unchanged because the viewer page is outside the
+  Rust host sources.
 
 ## Verification plan — Tier 1
 
-- **Default lane.** The served page names the manager and the single-file
-  page does not; the worker and shim still join into one script.
-- **Integration lane, in headless Chromium.** `web/treecheck` is a Go
-  test package built for `wasip1` and run on the shim over a tree: the
-  standard library's `fstest.TestFS`, long directories, reads, writes,
-  seeks, truncation, renames, removals, dates, and a copy kept from the
-  tree's change announcements that has to equal the tree at the end. The
-  single-file test gives the page a file, opens the page again and finds
-  the file listed.
-- **By hand, 2026-12-13**, Chromium 158 and Firefox 149, served and from
-  disk: a dropped file listed, opened through the dialog in mdedit,
-  edited, saved under a new name, present after a reload and after a
-  restart of the browser. In Chromium also: a dropped folder, rename,
-  delete and download from the manager, two tabs that see each other's
-  files, a file replaced from the page reloading in the editor, a full
-  quota reported and recovered from, a worker with no storage, and the
-  notebook's **Open file…**.
-- **Gap.** No lane runs Firefox. The store's failure paths, the two-tab
-  channel and the manager's actions are checked by hand only. The app
-  data areas and the notebook's **Export…** were not exercised in a tab,
-  and neither was a real pointer drag, only a synthesised drop.
-
-## Open questions
-
-- **Q1 — Whether sharing from disk is acceptable as stated** (SD3), or a
-  tab opened from disk should keep nothing until asked.
-- **Q2 — Whether the list belongs in the page or in a host window**, once
-  a tab has a launcher of its own.
-- **Q3 — A bound on what a tab keeps**, which today is the browser's
-  quota.
-- **Q4 — Whether `Files` should be on in the demo binary**, whose pages
-  are public.
+- **Default lane.** Verifies the served page references `files.js`, the
+  single-file page omits the external script tag, and worker plus shim still
+  bundle cleanly.
+- **Integration lane (headless Chromium).**
+  [`public/thestack/imzero2/browserhost/web/treecheck`](../../public/thestack/imzero2/browserhost/web/treecheck)
+  builds for `wasip1` and runs on `bridge.mjs` over a virtual tree. It checks
+  `fstest.TestFS`, large directories, reads, writes, seeks, truncation,
+  renames, removals, timestamps, and verifies that a shadow copy updated from
+  change notifications matches the final tree. The single-file integration test
+  adds a file, reloads the page, and verifies the file remains listed.
+- **Manual checks (2026-12-13, Chromium 158 and Firefox 149, served and from
+  disk).** Verified dropping a file, opening it via the dialog in `mdedit`,
+  editing, saving under a new name, and confirming persistence across reload
+  and browser restart. In Chromium, also verified dropped folders, rename,
+  delete, download, two-tab sync, editor live reload on page overwrite, quota
+  error reporting and recovery, storage-disabled fallback, and notebook **Open
+  file…**.
+- **Gap.** No automated lane runs Firefox. Storage failure paths, two-tab
+  broadcast sync, manager UI controls, app data directories, notebook
+  **Export…**, and real pointer drags (as opposed to synthesised drops) are
+  unchecked in automated lanes.
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Accepted 2026-12-26. Sub-decisions `SD1`–`SD5` are
+implemented across
+[`public/thestack/imzero2/browserhost`](../../public/thestack/imzero2/browserhost),
+[`public/thestack/imzero2/browserhost/tabhost`](../../public/thestack/imzero2/browserhost/tabhost),
+and
+[`public/thestack/imzero2/browserhost/web`](../../public/thestack/imzero2/browserhost/web).
+Remaining deferrals live in `SD6`.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
 ## References
 
-- [ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md) — the tab, its worker and the shim.
-- [ADR-0278](./0278-tab-mode-for-downstream-apps.md) — `tabhost.Services`, the single file, and the deferral this takes up.
-- [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — §SD7, the file broker's dialogs and handles.
-- [ADR-0077](./0077-keelson-browser-wasm-execution.md) — §SD8, a file watch that polls under wasm.
-- [ADR-0391](./0391-what-a-tab-link-may-decide.md) — a tab loads code from its own origin only.
-- [How to build and serve browser-tab apps](../howto/imzero2-in-the-browser.md) — the Files section.
+- [ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md): browser tab architecture, worker, and WASI shim.
+- [ADR-0278](./0278-tab-mode-for-downstream-apps.md): `tabhost.Services`, single-file mode, and the deferred file dialog.
+- [ADR-0026](./0026-app-runtime-and-capability-subjects.md): §SD7, file broker dialogs and handles.
+- [ADR-0077](./0077-keelson-browser-wasm-execution.md): §SD8, polling file watch under wasm.
+- [ADR-0391](./0391-what-a-tab-link-may-decide.md): same-origin code loading in tabs.
+- [How to build and serve browser-tab apps](../howto/imzero2-in-the-browser.md): the Files section.

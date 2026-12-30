@@ -132,3 +132,63 @@ func TestPaintDigestPaintsAGrid(t *testing.T) {
 	res := PaintDigest(implot.NewDetached(), ecdf.Input{Band: ecdf.BandPreview}, d, 32)
 	assert.NoError(t, res.Err)
 }
+
+func TestBuildDigestQuantileGridConcentratesOnMass(t *testing.T) {
+	// Heavy right tail: 999 points in [0, 10] plus one outlier at 1e6.
+	d := tdigest.NewTDigest()
+	for i := range 999 {
+		d.Push(float64(i) / 100.0)
+	}
+	d.Push(1e6)
+
+	xs, fn := BuildDigestQuantileGrid(d, 50)
+	require.Len(t, xs, 50)
+	require.Len(t, fn, 50)
+	assert.Equal(t, d.Min(), xs[0])
+	assert.Equal(t, d.Max(), xs[len(xs)-1])
+	inBody := 0
+	for i := range xs {
+		if xs[i] <= 10.0 {
+			inBody++
+		}
+		if i > 0 {
+			assert.LessOrEqual(t, xs[i-1], xs[i], "xs non-monotone at %d", i)
+			assert.LessOrEqual(t, fn[i-1], fn[i], "fn non-monotone at %d", i)
+		}
+	}
+	assert.Greater(t, inBody, 40, "quantile grid should place most vertices in the body")
+
+	// Nil and empty digests return nil without panicking.
+	xsNil, fnNil := BuildDigestQuantileGrid(nil, 10)
+	assert.Nil(t, xsNil)
+	assert.Nil(t, fnNil)
+	xsEmpty, fnEmpty := BuildDigestQuantileGrid(tdigest.NewTDigest(), 10)
+	assert.Nil(t, xsEmpty)
+	assert.Nil(t, fnEmpty)
+}
+
+func TestBuildDigestGridRangeExtremeBoundsNoOverflow(t *testing.T) {
+	d := tdigest.NewTDigest()
+	d.Push(-1e308)
+	d.Push(0)
+	d.Push(1e308)
+
+	xs, fn := BuildDigestGridRange(d, 11, -1e308, 1e308)
+	require.Len(t, xs, 11)
+	assert.Equal(t, -1e308, xs[0])
+	assert.Equal(t, 1e308, xs[10])
+	for i := range xs {
+		assert.False(t, xs[i] != xs[i], "NaN at %d", i)
+		assert.True(t, xs[i] >= -1e308 && xs[i] <= 1e308, "out of bounds at %d: %v", i, xs[i])
+		if i > 0 {
+			assert.LessOrEqual(t, xs[i-1], xs[i])
+			assert.LessOrEqual(t, fn[i-1], fn[i])
+		}
+	}
+
+	// Collapsed range hi <= lo returns all lo.
+	xsCol, _ := BuildDigestGridRange(d, 5, 10, 5)
+	for _, x := range xsCol {
+		assert.Equal(t, 10.0, x)
+	}
+}

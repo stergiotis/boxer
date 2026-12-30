@@ -226,6 +226,11 @@ type SubrunsPreset struct {
 	// Windows is off or open: whether a sub-run may open windows of its
 	// own and work in them (ADR-0412 §SD4). Empty is off.
 	Windows string
+	// Destinations lists destination classes (for example, "git") that a
+	// sub-run may inherit from the parent conversation's grant (never
+	// "notify"). Empty forwards none unless explicitly requested by the tool
+	// call within the parent grant.
+	Destinations []string
 }
 
 // subrunLimits are the limits one conversation's sub-runs run under.
@@ -243,7 +248,8 @@ type subrunLimits struct {
 	// windows says a sub-run may be started with windows open. The plain
 	// chat allows it: what a sub-run opens is bounded by the launches the
 	// person granted the conversation's task. A chatlet says so.
-	windows bool
+	windows      bool
+	destinations []string
 }
 
 // subrunLimitsOf is the profile's limits, narrowed by a preset's.
@@ -271,6 +277,14 @@ func subrunLimitsOf(p ProfileT, sp *SubrunsPreset) (l subrunLimits) {
 		l.artefact = sp.Artefact
 	}
 	l.lane, l.tools = sp.Lane, sp.Tools
+	if len(sp.Destinations) > 0 {
+		l.destinations = make([]string, 0, len(sp.Destinations))
+		for _, d := range sp.Destinations {
+			if t := strings.TrimSpace(d); t != "" {
+				l.destinations = append(l.destinations, t)
+			}
+		}
+	}
 	return
 }
 
@@ -488,10 +502,23 @@ func (inst *coordinator) startSubrun(ctx context.Context, o toolOrigin, call ope
 	case inst.handle() == "":
 		return "error: a sub-run opens windows within your task's launches and you hold no task; call request_access with the apps to open first", "subrun: no task"
 	}
+	var deriveDests []string
+	if kind != subrunKindConsult {
+		var destErr string
+		deriveDests, destErr = inst.subrunDestinations(args, lim, kind, windows != "")
+		if destErr != "" {
+			return "error: " + destErr, "subrun: bad destinations"
+		}
+	}
 	// What the attempt was given is part of what makes it the same attempt:
-	// a brief tried again with a window of its own, or the right to write,
-	// is another attempt.
+	// a brief tried again with a window of its own, different destinations,
+	// or the right to write, is another attempt.
+	sortedDests := slices.Clone(deriveDests)
+	slices.Sort(sortedDests)
 	given := mode + "/" + windows
+	if len(sortedDests) > 0 {
+		given += "/" + strings.Join(sortedDests, ",")
+	}
 	if earlier, repeated := inst.repeatOf(kind, given, brief); repeated {
 		state := "ended " + earlier.form
 		if earlier.form == "" {
@@ -561,7 +588,7 @@ func (inst *coordinator) startSubrun(ctx context.Context, o toolOrigin, call ope
 	var g agent.Grant
 	if h := inst.handle(); h != "" && kind != subrunKindConsult {
 		// A consult has no tools, so it gets no task either.
-		if g, err = inst.cli.Derive(ctx, agent.DeriveRequest{Handle: h, Plan: "sub-run: " + title, Windows: windows != ""}); err != nil {
+		if g, err = inst.cli.Derive(ctx, agent.DeriveRequest{Handle: h, Plan: "sub-run: " + title, Windows: windows != "", Destinations: deriveDests}); err != nil {
 			return "error: the sub-run's task could not be made: " + err.Error(), "subrun: no task"
 		}
 	}
@@ -775,6 +802,69 @@ func (inst *coordinator) chooseSubrunLane(kind string, label agentrun.Label, con
 // laneByChatletSubruns is a chatlet's pin of its sub-runs' lane.
 const laneByChatletSubruns = "pin:chatlet-subruns"
 
+// subrunDestinations selects the non-notify destinations to forward from the
+// parent task's grant into a derived sub-run task. Explicit tool arguments are
+// checked against lim.destinations (when restricted); when omitted and
+// lim.destinations lists allowed destination classes (or "*"), matching
+// destinations from the parent's granted terms are forwarded automatically.
+func (inst *coordinator) subrunDestinations(args map[string]any, lim subrunLimits, kind string, hasWindows bool) (dests []string, errMsg string) {
+	destClass := func(d string) string {
+		if c, _, ok := strings.Cut(d, ":"); ok {
+			return c
+		}
+		return d
+	}
+	classPermitted := func(c string) bool {
+		if c == "notify" {
+			return false
+		}
+		if len(lim.destinations) == 0 {
+			return true
+		}
+		return slices.Contains(lim.destinations, "*") || slices.Contains(lim.destinations, c)
+	}
+	if raw, has := args["destinations"]; has && raw != nil {
+		list, ok := raw.([]any)
+		if !ok {
+			return nil, "destinations must be a list of strings"
+		}
+		for _, item := range list {
+			s, isStr := item.(string)
+			s = strings.TrimSpace(s)
+			if !isStr || s == "" {
+				return nil, "every destination must be a non-empty string"
+			}
+			c := destClass(s)
+			if c == "notify" {
+				return nil, "a sub-run cannot inherit notification destination " + s
+			}
+			if !classPermitted(c) {
+				return nil, "sub-runs in this conversation may inherit only " + strings.Join(lim.destinations, ", ") + " destinations"
+			}
+			if !slices.Contains(dests, s) {
+				dests = append(dests, s)
+			}
+		}
+		return dests, ""
+	}
+	if len(lim.destinations) == 0 || (kind == subrunKindVerify && !hasWindows) {
+		return nil, ""
+	}
+	inst.mu.Lock()
+	var parentDests []string
+	if inst.grant.Terms != nil {
+		parentDests = slices.Clone(inst.grant.Terms.Destinations)
+	}
+	inst.mu.Unlock()
+	for _, d := range parentDests {
+		c := destClass(d)
+		if classPermitted(c) && !slices.Contains(dests, d) {
+			dests = append(dests, d)
+		}
+	}
+	return dests, ""
+}
+
 // newSubrunCoordinator is the sub-run's coordinator: this window's, with a
 // run of its own linked to the call, the derived task, the sub-run's tools,
 // and the conversation's artefact under mode.
@@ -782,12 +872,13 @@ func (inst *coordinator) newSubrunCoordinator(o toolOrigin, title string, kind s
 	inst.mu.Lock()
 	conv, store, window, owner, preset, pane, anchors := inst.conversation, inst.store, inst.window, inst.owner, inst.preset, inst.pane, inst.anchors
 	bound := inst.boundLane
-	profile, fingerprint, lanes, tier := inst.profile, inst.fingerprint, inst.lanes, inst.confinedTier
+	profile, fingerprint, lanes, tier, reg := inst.profile, inst.fingerprint, inst.lanes, inst.confinedTier, inst.profiles
 	route := inst.route
 	inst.mu.Unlock()
 	child = newCoordinatorIn(inst.scope, inst.cli, inst.kq, conv+"/subrun/"+o.key())
 	child.store, child.window, child.owner, child.preset, child.pane, child.anchors = store, window, owner, preset, pane, anchors
 	child.boundLane = bound
+	child.profiles = reg
 	child.profile, child.fingerprint, child.confinedTier, child.route = profile, fingerprint, tier, route
 	child.lanes = maps.Clone(lanes)
 	// A sub-run's calls are counted with its conversation's.
@@ -1422,9 +1513,10 @@ func (inst *coordinator) followSubrun(ctx context.Context, p pendingCall) (conte
 	return body, form, "", l, true
 }
 
-// validateSubruns refuses a preset's sub-run limits above the profile's, a
-// lane that is no pin, an artefact mode that is neither read nor write, and
-// a tool name the registry does not have, for subruns.tools and tools.
+// validateSubruns refuses a preset's sub-run limits above the profile's (when
+// no host-mounted profile id is named), a lane that is no pin, an artefact
+// mode that is neither read nor write, notify destinations, and a tool name
+// the registry does not have, for subruns.tools and tools.
 func (inst Preset) validateSubruns() (err error) {
 	id := string(inst.Manifest.Id)
 	for _, name := range inst.Tools {
@@ -1436,7 +1528,29 @@ func (inst Preset) validateSubruns() (err error) {
 	if sp == nil {
 		return
 	}
-	p := profileNow()
+	if inst.Profile == "" {
+		return inst.validateSubrunsFor(profileNow())
+	}
+	switch {
+	case sp.Total < 0:
+		return eb.Build().Str("id", id).Int("total", sp.Total).Errorf("subruns.total is negative")
+	case sp.Max < 0:
+		return eb.Build().Str("id", id).Int("max", sp.Max).Errorf("subruns.max is negative")
+	case sp.Rounds < 0:
+		return eb.Build().Str("id", id).Int("rounds", sp.Rounds).Errorf("subruns.rounds is negative")
+	case sp.Tokens < 0:
+		return eb.Build().Str("id", id).Int64("tokens", sp.Tokens).Errorf("subruns.tokens is negative")
+	}
+	return inst.validateSubrunSyntax(sp)
+}
+
+// validateSubrunsFor validates the preset's sub-run settings against profile p.
+func (inst Preset) validateSubrunsFor(p ProfileT) (err error) {
+	sp := inst.Subruns
+	if sp == nil {
+		return
+	}
+	id := string(inst.Manifest.Id)
 	switch {
 	case sp.Total < 0 || sp.Total > p.SubrunsTotalMax:
 		return eb.Build().Str("id", id).Int("total", sp.Total).Int("profile", p.SubrunsTotalMax).Errorf("subruns.total is above the profile's limit")
@@ -1446,6 +1560,13 @@ func (inst Preset) validateSubruns() (err error) {
 		return eb.Build().Str("id", id).Int("rounds", sp.Rounds).Int("profile", p.SubrunRoundsMax).Errorf("subruns.rounds is above the profile's limit")
 	case sp.Tokens < 0 || sp.Tokens > p.SubrunTokensMax:
 		return eb.Build().Str("id", id).Int64("tokens", sp.Tokens).Int64("profile", p.SubrunTokensMax).Errorf("subruns.tokens is above the profile's limit")
+	}
+	return inst.validateSubrunSyntax(sp)
+}
+
+func (inst Preset) validateSubrunSyntax(sp *SubrunsPreset) (err error) {
+	id := string(inst.Manifest.Id)
+	switch {
 	case !ValidLanePin(sp.Lane):
 		return eb.Build().Str("id", id).Str("lane", sp.Lane).Errorf("subruns.lane is near, far or none")
 	case sp.Artefact != "" && sp.Artefact != "read" && sp.Artefact != "write":
@@ -1467,6 +1588,12 @@ func (inst Preset) validateSubruns() (err error) {
 			return eb.Build().Str("id", id).Str("kind", kind).Errorf("subruns.kinds names no kind of sub-run; the kinds are work, verify and consult")
 		}
 	}
+	for _, d := range sp.Destinations {
+		d = strings.TrimSpace(d)
+		if d == "" || d == "notify" || strings.Contains(d, ":") {
+			return eb.Build().Str("id", id).Str("destination", d).Errorf("subruns.destinations must name destination classes (not empty, notify, or colon-qualified targets)")
+		}
+	}
 	return
 }
 
@@ -1477,7 +1604,7 @@ func (inst *App) subrunLimitsNow() subrunLimits {
 	if inst.preset != nil {
 		sp = inst.preset.Subruns
 	}
-	return subrunLimitsOf(profileNow(), sp)
+	return subrunLimitsOf(inst.activeProfile(), sp)
 }
 
 // artRevisionNowLocked is artRevisionNow with mu held: the artefact keeps

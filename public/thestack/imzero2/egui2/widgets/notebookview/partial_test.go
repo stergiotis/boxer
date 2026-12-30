@@ -127,3 +127,46 @@ func BenchmarkPrepareAgain(b *testing.B) {
 		}
 	})
 }
+
+func TestPartialKeepsUndefinedRecordProblemsAndRefusals(t *testing.T) {
+	one := people(t, "ada")
+	defer one.Release()
+	// val:typo.name names a record that is NOT defined in the notebook;
+	// SELECT * FROM other; DROP TABLE x is a disallowed statement (mdnotebook.Refusal)
+	// that also references an unrun record.
+	src := "# Title\n\nTypo: [x](val:typo.name).\n\n" +
+		"```sql table\nDROP TABLE other\n```\n\n" +
+		"```sql\nSELECT 1 AS n\n```\n\n^other\n"
+	nb, err := mdnotebook.Read([]byte(src))
+	require.NoError(t, err)
+
+	p := notebookview.PrepareFrom(nb, notebookview.Source{
+		Records: map[string]arrow.RecordBatch{"one": one},
+		Partial: true,
+	})
+	defer p.Release()
+	ck := p.Check()
+	require.NotEmpty(t, ck.Problems, "undefined record figure typo must stay reported under Partial")
+	assert.Contains(t, ck.Problems[0], "typo")
+	require.Len(t, ck.Refused, 1, "syntax/disallowed Refusal must not be masked as waiting")
+
+	v := notebookview.New(c.NewWidgetIdStack(), "bounds", notebookview.Options{})
+	defer v.Close()
+	// Out-of-bounds calls before Set and after Set must not panic.
+	v.Statement(-1)
+	v.Result(0)
+	text, waits := v.Refusal(0)
+	assert.Empty(t, text)
+	assert.False(t, waits)
+	assert.Nil(t, v.Reads(0))
+
+	v.Set(p)
+	v.Statement(-1)
+	v.Statement(99)
+	v.Result(-1)
+	v.Result(99)
+	text, waits = v.Refusal(99)
+	assert.Empty(t, text)
+	assert.False(t, waits)
+	assert.Nil(t, v.Reads(99))
+}

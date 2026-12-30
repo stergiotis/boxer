@@ -188,7 +188,7 @@ func TestRiskMatrixFold(t *testing.T) {
 	assert.Equal(t, 0.01, m.PHi[1])
 	assert.True(t, m.HasInherent())
 	assert.True(t, math.IsNaN(m.InherentPLo[1]), "a NULL inherent rating is none")
-	assert.Contains(t, d.statusLine(), "1 rows skipped")
+	assert.Contains(t, d.statusLine(), "1 row skipped")
 }
 
 func TestToleranceAcceptContract(t *testing.T) {
@@ -301,6 +301,44 @@ func TestToleranceFold(t *testing.T) {
 	assert.EqualValues(t, 2, d.rowAt[p], "an estimate maps back to its row")
 	assert.Equal(t, p, d.pointAt[2])
 	assert.Contains(t, d.statusLine(), "1 breach under at least one scenario")
+	assert.Contains(t, d.statusLine(), "1 with no estimate", "Support is not within its tolerance, nobody has said")
+}
+
+func TestToleranceRowHeight(t *testing.T) {
+	assert.Equal(t, tolRowMaxH, toleranceRowHeight(400, 3), "few rows keep the widget's own height")
+	assert.EqualValues(t, 50, toleranceRowHeight(400, 8))
+	assert.Equal(t, tolRowMinH, toleranceRowHeight(400, 40), "then the pane scrolls")
+	assert.Equal(t, tolRowMaxH, toleranceRowHeight(400, 0))
+}
+
+// An appetite is a yearly loss in the impact's unit: held to the same gloss,
+// folded beside the ranges, and counted in the status line.
+func TestRiskMatrixAppetite(t *testing.T) {
+	nan := math.NaN()
+	rec := numRec(t,
+		map[string][]string{"id": {"R1", "Bad row", "R2", "R3"}}, []string{"id"},
+		map[string][]float64{
+			"p_lo": {0.03, 0, 0.01, 0.1}, "p_hi": {0.15, 0.1, 0.02, 0.1},
+			"impact_lo": {800e3, 1, 2e6, 10}, "impact_hi": {12e6, 2, 40e6, 20},
+			"appetite": {100e3, 1, 500e3, nan},
+		},
+		[]string{"p_lo", "p_hi", "impact_lo", "impact_hi", "appetite"}, false)
+	defer rec.Release()
+	d := NewRiskMatrixDriver(nil)
+	claim, reason := riskMatrixPanel{driver: d}.AcceptForChannel(chMain, rec.Schema(), sigNone())
+	require.Empty(t, reason)
+	d.rebuild(rec, rec.Schema(), claim.(riskMatrixClaim))
+	require.NoError(t, d.model.Validate())
+	assert.True(t, d.model.OutsideAppetite(0), "about 208k a year against 100k")
+	assert.False(t, d.model.OutsideAppetite(1), "the skipped row does not shift the column")
+	assert.False(t, d.model.OutsideAppetite(2), "a NULL appetite is none stated")
+	assert.Contains(t, d.statusLine(), "3 risks · 1 outside appetite · 1 with no appetite stated")
+
+	eur := "@gloss/money;unit=EUR"
+	_, reason = riskMatrixPanel{driver: d}.AcceptForChannel(chMain, kanbanSchema(strField("id"), f64Field("p_lo"), f64Field("p_hi"),
+		f64Field("impact_lo"+eur), f64Field("impact_hi"+eur), f64Field("appetite")), sigNone())
+	assert.Contains(t, reason, "The impact columns and the appetite must share one unit")
+	assert.Contains(t, reason, "`appetite` has no unit")
 }
 
 // The panes' boxes agree with themselves, like every panel's.

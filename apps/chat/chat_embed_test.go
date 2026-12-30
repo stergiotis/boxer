@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
@@ -163,12 +164,21 @@ func TestEmbedded_storageAndPeersAreUnderThePanesKey(t *testing.T) {
 func TestEmbedCaps_areTheChatsLessTheMountTag(t *testing.T) {
 	caps := EmbedCaps()
 	export := ladingpublish.Subject(exportMountTag)
-	assert.Len(t, caps, len(manifest.Caps)-1)
+	chatEv := agent.EventsPatternFor(ManifestId)
+	assert.Len(t, caps, len(manifest.Caps)-2, "unscoped EmbedCaps drops both the export tag and chat's own event cap")
 	for _, cp := range caps {
 		assert.NotEqual(t, export, cp.Pattern)
+		assert.NotEqual(t, chatEv, cp.Pattern)
 	}
 	assert.True(t, slices.ContainsFunc(manifest.Caps, func(cp app.SubjectFilter) bool { return cp.Pattern == export }), "the chat keeps it")
-	assert.Equal(t, caps, BaseManifest().Caps, "a chatlet takes the same")
+	assert.Equal(t, caps, BaseManifest().Caps, "unscoped BaseManifest drops the same")
+
+	scoped := EmbedCapsFor(embedHost)
+	assert.Len(t, scoped, len(manifest.Caps)-1)
+	assert.True(t, slices.ContainsFunc(scoped, func(cp app.SubjectFilter) bool { return cp.Pattern == agent.EventsPatternFor(embedHost) }))
+	assert.False(t, slices.ContainsFunc(scoped, func(cp app.SubjectFilter) bool { return cp.Pattern == chatEv }))
+	assert.Equal(t, scoped, BaseManifestFor(embedHost).Caps)
+
 	caps[0].Reason = "changed"
 	assert.NotEqual(t, "changed", manifest.Caps[0].Reason)
 }
@@ -182,7 +192,7 @@ func TestPane_mountsOnTheHostsContext(t *testing.T) {
 	bus := inprocbus.NewInst(zerolog.Nop())
 	bus.SetRequestTimeout(200 * time.Millisecond)
 	inner := &mapStorage{}
-	ctx := app.NewStaticMountContext(embedHost, zerolog.Nop(), inner, bus.NewClient(embedHost, EmbedCaps()), nil)
+	ctx := app.NewStaticMountContext(embedHost, zerolog.Nop(), inner, bus.NewClient(embedHost, EmbedCapsFor(embedHost)), nil)
 	ctx.SetInstanceKey(7)
 	require.NoError(t, pane.Mount(ctx))
 	inst := pane.inst

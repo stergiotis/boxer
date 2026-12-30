@@ -6,6 +6,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pipelineview"
 )
 
@@ -145,4 +149,122 @@ func TestQueueCellsAreCentredAndEvenlySpaced(t *testing.T) {
 	}
 	half := queueCells(200, 0.5)
 	require.InDelta(t, (lefts[len(lefts)-1]-lefts[0])/2, half[len(half)-1]-half[0], 1e-4, "the row scales with the fit")
+}
+
+func shellLayout(t *testing.T) (lay *pipelineview.Layout) {
+	t.Helper()
+	lay, err := pipelineview.Compute(pipelineview.Pipeline{
+		Root: pipelineview.Group{Children: []pipelineview.Element{
+			pipelineview.Stage{ID: "a", Label: "fetch", Ports: []pipelineview.Port{{Name: "stderr", Class: pipelineview.PortDiagnostic}}},
+			pipelineview.Stage{ID: "b", Label: "parse"},
+			pipelineview.Stage{ID: "c", Label: "load"},
+		}},
+		Endpoints: []pipelineview.Endpoint{{ID: "log", Label: "errors.log"}},
+		Edges: []pipelineview.Edge{
+			{From: pipelineview.Ref{Stage: "a", Port: "stderr"}, To: pipelineview.Ref{Endpoint: "log"}, Volume: 7},
+			{From: pipelineview.Ref{Stage: "a"}, To: pipelineview.Ref{Stage: "c"}, Label: "manifest"},
+			{From: pipelineview.Ref{Stage: "b"}, To: pipelineview.Ref{Stage: "b"}, Label: "fixed point"},
+			{From: pipelineview.Ref{Stage: "c"}, To: pipelineview.Ref{Stage: "a"}},
+		},
+	}, pipelineview.LayoutOpts{})
+	require.NoError(t, err)
+	return lay
+}
+
+// A layout is never drawn larger than it was measured for, and Size gives
+// the canvas it fills.
+func TestSizeAndFitNeverScaleUp(t *testing.T) {
+	lay := &pipelineview.Layout{Width: 400, Height: 100}
+	scale, offX, offY, _, _ := fit(lay, 1200, 300)
+	require.InDelta(t, 1, scale, 0)
+	require.InDelta(t, 400, offX, 0, "centred")
+	require.InDelta(t, 100, offY, 0)
+	scale, _, _, _, _ = fit(lay, 200, 300)
+	require.InDelta(t, 0.5, scale, 1e-9)
+
+	w, h := Size(lay, 1200)
+	require.Equal(t, [2]float32{400, 100}, [2]float32{w, h})
+	w, h = Size(lay, 200)
+	require.Equal(t, [2]float32{200, 50}, [2]float32{w, h})
+	w, h = Size(lay, 0)
+	require.Equal(t, [2]float32{400, 100}, [2]float32{w, h})
+}
+
+// The tooltips put in words what the drawing says by place, colour, dashes
+// and width.
+func TestTooltipsSayWhatTheDrawingShows(t *testing.T) {
+	lay := shellLayout(t)
+	tip := func(id string) string {
+		for i := range lay.Nodes {
+			if lay.Nodes[i].ID == id {
+				return nodeTip(lay, &lay.Nodes[i])
+			}
+		}
+		t.Fatalf("no node %q", id)
+		return ""
+	}
+	require.Equal(t, "from load\nto parse, errors.log (stderr), load (manifest)", tip("a"))
+	require.Equal(t, "from fetch\nto load\nruns again on its own output (fixed point)", tip("b"))
+	require.Equal(t, "file\nfrom fetch (stderr)", tip("log"))
+
+	bytes := func(v float64) string { return "7 bytes" }
+	want := map[string]string{
+		"fetch → parse":      "",
+		"parse → load":       "",
+		"fetch → errors.log": "7 bytes\ndiagnostic output (stderr)",
+		"fetch → load":       "manifest\npasses the stages between",
+		"parse → parse":      "fixed point\nruns again on its own output",
+		"load → fetch":       "goes back to an earlier stage",
+	}
+	require.Len(t, lay.Edges, len(want))
+	for i := range lay.Edges {
+		e := &lay.Edges[i]
+		text, ok := want[edgeName(lay, e)]
+		require.True(t, ok, edgeName(lay, e))
+		require.Equal(t, text, edgeTip(e, bytes), edgeName(lay, e))
+	}
+}
+
+// The band around an edge holds the line and nothing far from it: at a
+// corner it is mitred, along a straight run it is as wide as asked.
+func TestBandOutlineFollowsTheCorners(t *testing.T) {
+	id := func(p pipelineview.Point) (float32, float32) { return float32(p.X), float32(p.Y) }
+	xs, ys := bandOutline([]pipelineview.Point{{X: 0, Y: 0}, {X: 100, Y: 0}, {X: 100, Y: 50}, {X: 100, Y: 80}}, id, 5)
+	require.Equal(t, []float32{0, 95, 95, 95, 105, 105, 105, 0}, xs)
+	require.Equal(t, []float32{5, 5, 50, 80, 80, 50, -5, -5}, ys)
+	xs, _ = bandOutline(nil, id, 5)
+	require.Empty(t, xs)
+}
+
+// A click is reported on the node it lands on, else as one on the
+// background; pointing at an edge is neither.
+func TestRenderReportsNodesAndBackground(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	sm := c.CurrentApplicationState.StateManager
+	lay := shellLayout(t)
+	const base = 0x1234
+	handle := func(keys ...string) (h widgethandle.WidgetHandle) {
+		ids := c.NewWidgetIdStack()
+		for range c.IdScope(ids.PrepareHighEntropy(base)) {
+			if len(keys) == 1 {
+				h = widgethandle.Make(ids.PrepareStr(keys[0]).Derive())
+				continue
+			}
+			for range c.IdScope(ids.PrepareStr(keys[0])) {
+				h = widgethandle.Make(ids.PrepareStr(keys[1]).Derive())
+			}
+		}
+		return
+	}
+	require.Equal(t, RenderResult{}, Render(base, lay, RenderOpts{}))
+
+	sm.ScriptReset()
+	sm.ScriptResponse(handle("nodes", "b"), c.HoveredResponseFlags|c.PrimaryClickedResponseFlags)
+	sm.ScriptResponse(handle("canvas"), c.PrimaryClickedResponseFlags)
+	require.Equal(t, RenderResult{Hovered: "b", Clicked: "b"}, Render(base, lay, RenderOpts{Selected: "a", Focusable: true}))
+
+	sm.ScriptReset()
+	sm.ScriptResponse(handle("canvas"), c.PrimaryClickedResponseFlags)
+	require.Equal(t, RenderResult{BackgroundClicked: true}, Render(base, lay, RenderOpts{}))
+	require.False(t, typed.HasErrors(), typed.GetError())
 }

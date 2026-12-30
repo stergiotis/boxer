@@ -64,18 +64,18 @@ where no realistic quantile sketch maintains useful tail precision.
 
 ### Oracle decoupling
 
-The package depends only on a three-method `QuantileOracle` interface:
-`Quantile(q)`, `CDF(x)`, `Count()`. Three concrete oracles are
-expected:
+The package depends only on the two-method `QuantileOracleI` interface:
+`Quantile(q)` and `Count()` (the legacy three-method `QuantileOracle`
+interface adding `CDF(x)` is retained as a deprecated alias for backward
+compatibility). Three concrete oracles satisfy it:
 
 1. **`tdigest.TDigest`** — production streaming case. Tail-biased
-   error, perfect fit for LV's tail-heavy quantile pattern.
+   error, well suited to LV's tail-heavy quantile pattern.
 2. **Sort-backed exact oracle** — testing reference and the natural
    choice when the dataset fits in memory.
-3. **ClickHouse pushdown oracle** (future) — wraps a single
-   `quantilesTDigest(q1, q2, …)(col) GROUP BY g` round-trip per
-   render, returning per-group values. Avoids shipping raw data when
-   the source already holds the digest.
+3. **`distsql.GridOracle`** — wraps a server-side quantile grid
+   produced by ClickHouse (`descriptiveStatistics` macro expansion in
+   `stats/distsql`), avoiding shipping raw observations.
 
 Keeping the oracle interface narrow means a rendering layer that
 imports `letterval` does not transitively import any sketch

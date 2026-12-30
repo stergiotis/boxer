@@ -3,8 +3,12 @@ package gauge
 import (
 	"math"
 	"strconv"
+	"strings"
+
+	"github.com/dustin/go-humanize"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Layout fractions (of the dial radius r, except padFrac which is of the
@@ -18,7 +22,7 @@ const (
 	arcStepDeg        float32 = 2.0  // arc polyline sampling step
 	majorTickLenFrac  float32 = 0.10
 	minorTickLenFrac  float32 = 0.06
-	tickLabelGapFrac  float32 = 0.10
+	tickLabelGapFrac  float32 = 0.03 // from a tick's inner end to its label's box
 	needleGapFrac     float32 = 0.04 // needle tip stops this far short of the band
 	// Rhomboid needle silhouette (a neutral monochrome kite — the value is
 	// encoded by angle and shape, never color): tip at tipR, widest at the
@@ -28,6 +32,10 @@ const (
 	needleTailFrac      float32 = 0.14 // counterweight tail length behind the hub
 	hubRFrac            float32 = 0.08
 	readoutYFrac        float32 = 0.30 // value readout, below the hub (inside the dial) — kept high enough to clear the lower-left/right endpoint tick labels
+
+	// statusGapFrac is how far below the readout's lower edge the status line's
+	// centre is, in label heights.
+	statusGapFrac float32 = 0.6
 
 	// labelBottomInsetFrac places the metric label's baseline this far (of the
 	// canvas height) above the bottom edge — below the dial, clear of the
@@ -61,12 +69,87 @@ func (inst dial) fonts() (value, label float32) {
 }
 
 // formatValue applies the formatter (defaulting if nil) and appends the suffix.
+// A NaN is a dash: "NaN ms" is the program's word for it.
 func (inst dial) formatValue(v float64) string {
+	if math.IsNaN(v) {
+		return "–"
+	}
 	f := inst.formatFunc
 	if f == nil {
 		f = defaultFormat
 	}
 	return f(v) + inst.suffix
+}
+
+// statusText is the value's judgement in words: off the scale, where the
+// needle has stopped and cannot say how far, else the label of its zone. Empty
+// for a value on the scale in no labelled zone.
+func (inst dial) statusText(v float64, zones []Zone) string {
+	switch {
+	case math.IsNaN(v):
+		return "no reading"
+	case !(inst.max > inst.min):
+		return ""
+	case v < inst.min:
+		return "below scale"
+	case v > inst.max:
+		return "above scale"
+	}
+	z, _ := zoneAt(v, zones)
+	return z.Label
+}
+
+// tip is the dial's tooltip under its name: the value with its status, the
+// scale's two ends, which the ticks leave out beside a readout, and what each
+// labelled zone spans.
+func (inst dial) tip(v float64, status string, zones []Zone) string {
+	var b strings.Builder
+	b.WriteString(inst.formatValue(v))
+	if status != "" {
+		b.WriteString(" · " + status)
+	}
+	if inst.max > inst.min {
+		b.WriteString("\nScale " + inst.rangeText(inst.min, inst.max))
+	}
+	for _, z := range zones {
+		if z.Label != "" {
+			b.WriteString("\n" + z.Label + ": " + inst.rangeText(z.From, z.To))
+		}
+	}
+	return b.String()
+}
+
+func (inst dial) rangeText(lo, hi float64) string {
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	return inst.formatFunc(lo) + "–" + inst.formatValue(hi)
+}
+
+// needleUnderTextAlpha is the needle's opacity where it runs under the readout.
+const needleUnderTextAlpha uint32 = 0x78
+
+// needleCrossesReadout reports whether a needle at angleDeg, tipR long, passes
+// through the readout's box under the hub.
+func needleCrossesReadout(angleDeg, r, tipR float32, readout string, font float32) bool {
+	dx, dy := polar(0, 0, 1, angleDeg)
+	top := r*readoutYFrac - font/2
+	if dy <= 0 || dy*tipR <= top {
+		return false // it points up, or ends above the readout
+	}
+	halfW := textmetrics.Width(readout, textmetrics.Proportional(font)) / 2
+	x := dx / dy * max(top, 0)
+	return float32(math.Abs(float64(x))) < halfW
+}
+
+// tickLabelR is the radius a tick label's centre sits at so that its box, and
+// not only its centre, stays inside clearR along the tick's direction: a wide
+// label beside a level tick needs more room than one under an upright tick.
+func tickLabelR(clearR, angleDeg float32, text string, font float32) float32 {
+	a := float64(angleDeg) * math.Pi / 180
+	w := float64(textmetrics.Width(text, textmetrics.Proportional(font))) / 2
+	h := float64(font) / 2
+	return max(clearR-float32(math.Abs(math.Cos(a))*w+math.Abs(math.Sin(a))*h), 0)
 }
 
 // diameterFor maps a Size preset and density to a diameter in logical points
@@ -207,12 +290,16 @@ func tickValues(lo, hi float64, major, minor int) (majors, minors []float64) {
 	return
 }
 
-// defaultFormat prints an integer when v is integral, else one decimal place.
+// defaultFormat prints an integer when v is integral, else one decimal place,
+// its thousands separated by a comma.
 // Compact for the common 0..100 / percentage gauges; override via Format for
 // units or wider ranges.
 func defaultFormat(v float64) string {
 	if v == math.Trunc(v) && math.Abs(v) < 1e15 {
-		return strconv.FormatInt(int64(v), 10)
+		return humanize.Comma(int64(v))
+	}
+	if math.Abs(v) >= 1000 {
+		return humanize.CommafWithDigits(v, 1)
 	}
 	return strconv.FormatFloat(v, 'f', 1, 64)
 }

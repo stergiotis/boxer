@@ -17,12 +17,8 @@ type RetainedFffiHolder struct {
 	hasWidgetId       bool
 }
 type RetainedFffiHolderTyped[T any] struct {
-	_                 T
-	interned          unique.Handle[string]
-	content           []byte
-	retainedElementId RetainedElementId
-	widgetIdOffset    uint32
-	hasWidgetId       bool
+	_ T
+	RetainedFffiHolder
 }
 type RetainedFffiBuilder struct {
 	builder        *retainedFffiBuilderPooled
@@ -49,21 +45,9 @@ func (inst *RetainedFffiBuilder) WriteWidgetId(id uint64) {
 	inst.builder.marshaller.WriteUint64(id)
 }
 
-// GetWidgetHandle returns a WidgetHandle for the retained holder's widget ID.
-// Returns widgethandle.NoWidget if the builder never recorded a widget ID
-// (neither WriteWidgetId nor MarkWidgetIdOffset was called).
-func (inst RetainedFffiHolderTyped[T]) GetWidgetHandle() widgethandle.WidgetHandle {
-	off := inst.widgetIdOffset
-	if !inst.hasWidgetId || int(off)+8 > len(inst.content) {
-		return widgethandle.NoWidget
-	}
-	id := binary.LittleEndian.Uint64(inst.content[off : off+8])
-	return widgethandle.Make(id)
-}
-
 // GetWidgetHandle returns a WidgetHandle for the retained holder's widget ID,
 // or widgethandle.NoWidget if the holder carries none.
-func (inst *RetainedFffiHolder) GetWidgetHandle() widgethandle.WidgetHandle {
+func (inst RetainedFffiHolder) GetWidgetHandle() widgethandle.WidgetHandle {
 	off := inst.widgetIdOffset
 	if !inst.hasWidgetId || int(off)+8 > len(inst.content) {
 		return widgethandle.NoWidget

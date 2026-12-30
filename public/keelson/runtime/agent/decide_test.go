@@ -36,7 +36,7 @@ func legacyClassifyLaunch(c *Ceiling, l *GrantLaunch) (s CellStatusE) {
 
 func legacyClassifyArrange(c *Ceiling, desktop ModeE) (s CellStatusE) {
 	switch {
-	case c.refuseDesktop() != "":
+	case c.refuseDesktop() != "" || c.refuseEffect(app.OperationEffectView) != "":
 		return CellStatusAboveCeiling
 	case desktop == ModeUnspecified:
 		return CellStatusNotGranted
@@ -48,22 +48,20 @@ func legacyClassifyArrange(c *Ceiling, desktop ModeE) (s CellStatusE) {
 
 func legacyClassifyWindowVerb(c *Ceiling, e *GrantedEntry) (s CellStatusE) {
 	switch {
+	case c.refuseMode(ModeAct) != "" || c.refuseEffect(app.OperationEffectView) != "":
+		return CellStatusAboveCeiling
 	case e == nil:
 		return CellStatusNotGranted
-	case e.Mode == ModeAct && c.refuseMode(ModeAct) != "":
-		return CellStatusAboveCeiling
 	case e.Mode != ModeAct:
 		return CellStatusObserveOnly
 	}
 	return CellStatusGranted
 }
 
-// The window-verb check as the dispatcher wrote it before the table, over
-// a task's effective mode; the table's reading through refuseMode has to
-// agree with it.
-func legacyWindowVerbRefused(c *Ceiling, e *entry) (refused bool) {
-	t := &task{ceiling: c}
-	return e.mode == ModeAct && t.modeOf(e) != ModeAct
+// A window verb is above the ceiling whenever the ceiling refuses ModeAct or
+// OperationEffectView, regardless of the entry's granted mode.
+func legacyWindowVerbRefused(c *Ceiling, _ *entry) (refused bool) {
+	return c.refuseMode(ModeAct) != "" || c.refuseEffect(app.OperationEffectView) != ""
 }
 
 func genCeiling(t *rapid.T) *Ceiling {

@@ -2,6 +2,7 @@ package pickerbridge
 
 import (
 	"testing"
+	"testing/fstest"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -9,6 +10,7 @@ import (
 
 	boxerenv "github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/config/env/envtest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/filepicker"
@@ -67,6 +69,22 @@ func TestBridge_ToAbsolute_AlreadyAbsolute(t *testing.T) {
 	assert.Equal(t, "/etc/passwd", b.toAbsolute("/etc/passwd"))
 }
 
+// The next dialog starts where the last pick was made, and where the host says
+// when that directory is gone.
+func TestStartDir_FollowsTheLastPick(t *testing.T) {
+	assert.Equal(t, "docs", pickedDir(filepicker.ActionOpen, "docs/a.md"))
+	assert.Equal(t, ".", pickedDir(filepicker.ActionSave, "a.md"))
+	assert.Equal(t, "docs", pickedDir(filepicker.ActionPickFolder, "docs"))
+	assert.Equal(t, ".", pickedDir(filepicker.ActionPickFolder, "."))
+
+	b := &Bridge{cfg: Config{FsRoot: "/srv", StartDir: "home"}, fsys: fstest.MapFS{"docs/a.md": {}}}
+	assert.Equal(t, "home", b.startDir())
+	b.lastDir = "docs"
+	assert.Equal(t, "docs", b.startDir())
+	b.lastDir = "gone"
+	assert.Equal(t, "home", b.startDir())
+}
+
 func TestDefaultStartDir_NoHome(t *testing.T) {
 	envtest.Set(t, boxerenv.Home, "")
 	assert.Equal(t, ".", defaultStartDir("/"))
@@ -95,7 +113,6 @@ func TestPickerOptionsFor_OpRouting(t *testing.T) {
 		{op: "", wantMode: filepicker.ModeOpen, wantTitle: "Open file"},
 		{op: "read", wantMode: filepicker.ModeOpen, wantTitle: "Open file"},
 		{op: "write", wantMode: filepicker.ModeSave, wantTitle: "Save as"},
-		{op: "bundle", wantMode: filepicker.ModePickFolder, wantTitle: "Pick folder"},
 		{op: "watch", wantMode: filepicker.ModePickFolder, wantTitle: "Pick folder to watch"},
 		// Unknown op should fall through to the default rather than
 		// erroring or returning an empty title.
@@ -129,8 +146,8 @@ func TestPickerOptionsFor_EmptyOverrideKeepsDefault(t *testing.T) {
 	// Empty override means "use the op-derived default" — guards
 	// against a regression where startPicker accidentally consumes the
 	// empty string as a title.
-	_, title := pickerOptionsFor("bundle", "")
-	assert.Equal(t, "Pick folder", title)
+	_, title := pickerOptionsFor("watch", "")
+	assert.Equal(t, "Pick folder to watch", title)
 }
 
 func TestSaveFilenameHint(t *testing.T) {
@@ -160,10 +177,24 @@ func TestSaveFilenameHint(t *testing.T) {
 // TitleOverride changes the wording, never the attribution.
 func TestAttributedTitle_NamesTheRequestingApp(t *testing.T) {
 	_, title := pickerOptionsFor("read", "")
-	assert.Equal(t, "Open file — for example.test/bg", attributedTitle(title, "example.test/bg"))
+	assert.Equal(t, "Open file — for Background", attributedTitle(title, "Background"))
 
 	_, title = pickerOptionsFor("write", "Pick a destination")
-	assert.Equal(t, "Pick a destination — for example.test/editor", attributedTitle(title, "example.test/editor"))
+	assert.Equal(t, "Pick a destination — for Editor", attributedTitle(title, "Editor"))
 
 	assert.Equal(t, "Open file", attributedTitle("Open file", ""), "an unattributed request keeps the plain title")
+}
+
+func TestAppName(t *testing.T) {
+	manifests := []app.Manifest{
+		{Id: "example.test/editor", Display: "Editor"},
+		{Id: "example.test/notes", Display: "Notes"},
+		{Id: "example.test/fake", Display: "notes "},
+		{Id: "example.test/plain"},
+	}
+	assert.Equal(t, "Editor", appName(manifests, "example.test/editor"))
+	assert.Equal(t, "example.test/notes", appName(manifests, "example.test/notes"), "two apps go by this name")
+	assert.Equal(t, "example.test/plain", appName(manifests, "example.test/plain"))
+	assert.Equal(t, "example.test/unknown", appName(manifests, "example.test/unknown"))
+	assert.Empty(t, appName(manifests, ""))
 }

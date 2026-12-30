@@ -1,215 +1,272 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-20
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0390: A gate that tests the commit, and a ref that names the last green main
 
 ## Context
 
-CI in this repository runs at a release tag and on manual dispatch, and
-deliberately not on push or pull request
-([ENGINEERING_PRACTICES §1](../ENGINEERING_PRACTICES.md#1-ci-surface), §10):
-development is trunk-based and AI-assisted, and the local run of the CI
-scripts is the working gate. Runner cost is to stay low, so recurring work
-belongs on the workstation rather than on hosted runners. Three things
-undercut the arrangement:
+CI in this repository runs on release tags and manual workflow dispatch, and
+deliberately avoids push and pull-request triggers
+([`doc/ENGINEERING_PRACTICES.md`](../ENGINEERING_PRACTICES.md) §1, §10).
+Development is trunk-based and AI-assisted, so running the CI scripts locally
+serves as the working gate. Keeping hosted runner costs low means recurring
+verification belongs on developer workstations.
 
-- **The local run tested the working tree, not a commit.** The tree is shared
-  by concurrent sessions and is rarely clean, so a green run vouched for
-  whatever was lying in it, and a red one could be someone else's edit.
-- **Nothing tested `main` between releases.** A consumer that pins a commit
-  had no way to tell which commits had passed anything.
-- **Several checks existed but blocked nothing.** The drift check after the
-  tests lived only in the workflow YAML; staticcheck and errcheck covered
-  `public/` only and could only warn, so a new finding was indistinguishable
-  from the old ones; the integration lane, the fuzz lane and the benchmark
-  smoke ran nowhere on a schedule; some generators were compared with their
-  committed output by no test.
+Three gaps undercut that setup:
+
+- **Local runs tested the working tree instead of a commit.** Because
+  concurrent sessions share the working tree, it is rarely clean. A green run
+  vouched only for whatever happened to be on disk, and a red run could stem
+  from another session's edits.
+- **Nothing tested `main` between releases.** A consumer pinning an untagged
+  commit had no signal showing which commits had passed verification.
+- **Several checks existed without blocking regressions.** Generated-code drift
+  checks ran only inside workflow YAML. `staticcheck` and `errcheck` covered
+  only `public/` and warned without failing, hiding new findings inside old
+  ones. Neither the integration lane, the fuzz lane, nor benchmark smoke ran on
+  a schedule, and several generators lacked drift assertions.
 
 ## Decision
 
-1. **The gate, the nightly run and the fuzz run are local scripts, and each
-   tests a commit.** They check the commit out into a detached worktree under
-   `$TMPDIR` (one stable path per script, repository and user, so the Go build
-   cache carries over; only the worktree the script created is ever removed).
-   - `scripts/ci/gate.sh [<rev>]` — before a push: module checks, build, gofmt
-     on the changed files, vet and `-race -short` tests over the changed
-     packages and their direct importers, the drift check, and the IDL, Rust
-     crate and host digest checks when the range touches them. A committed
-     `pre-push` hook runs it, opt-in per clone through `core.hooksPath`.
-   - `scripts/ci/nightly.sh` — `origin/main` once a day: the test lanes with
-     coverage, the Go lint steps, the integration lane against a ClickHouse
-     server, benchmark smoke, the viewer and watermark crates.
-   - `scripts/ci/fuzz_weekly.sh` — every fuzz target, a bounded time each.
-   Scheduling is the workstation's: example systemd user units at idle
-   priority are committed; nothing installs them.
-2. **`last-green` is advanced locally and published by hand.** A full green
-   nightly run fast-forwards the local `refs/heads/last-green` to the tested
-   commit — never forced, never backwards — and prints the push command. A
-   run that skipped or could not start part of its work does not move it.
-3. **Workflows stay dispatch-only wrappers or tag-time checks.** Three that
-   report to GitHub itself keep the weekly schedule they had: CodeQL, the code
-   statistics and the OpenSSF scorecard. No schedule is added for tests, lint,
-   integration, coverage, benchmarks or fuzzing, and no workflow is added for
-   them: a dispatch of the existing tag-time workflows already gives a
-   clean-machine run.
-4. **staticcheck and errcheck run over the whole module against committed
-   baselines,** but for one package staticcheck aborts on,
-   `widgets/componentview`, which its script withholds with the reason beside
-   it. A finding outside the baseline fails the step; a baseline entry that no
-   longer occurs is reported, so the file only shrinks. Entries are keyed by
-   file and message without line numbers.
-5. **A release is checked by a script and tagged by a person.**
-   `scripts/ci/release.sh` runs its list of gates in a worktree of the
-   candidate, counts a skipped part as a failure, and prints the signed-tag
-   commands without running them. The contract comparison
-   ([ADR-0388](./0388-contract-snapshots-what-is-compared-against-the-last-release.md))
-   is not in the list and is run by hand: it fails on a breaking difference
-   that no migration note names. It shares its step wrapper with the nightly
-   run.
-6. **The nightly run and the release check use a ClickHouse server they
-   started.** Before any test step, `CLICKHOUSE_ENDPOINT` and `CLICKHOUSE_URL`
-   name `127.0.0.1` at free ports away from ClickHouse's defaults, and the
-   variables that would name another server are cleared; the pinned server of
-   `clickhouse_server.sh` is started there under the run's state directory and
-   stopped on exit. A server already answering on the default port is used
-   only on an explicit flag, `--use-running-clickhouse`. The server is
-   provisioned with what a host's first run creates. The integration lane
-   runs with `--strict-skips`, so a skipped member outside a committed
-   baseline of expected skips fails the step.
+1. **Run the gate, nightly verification, and weekly fuzzing as local scripts
+   that test a single commit.** Each script checks the target commit out into a
+   detached worktree under `$TMPDIR` via
+   [`scripts/ci/commit_worktree.sh`](../../scripts/ci/commit_worktree.sh).
+   Using one stable worktree path per script, repository, and user keeps the Go
+   build cache warm across runs, and cleanup removes only the worktree that the
+   script created.
+
+   - [`scripts/ci/gate.sh`](../../scripts/ci/gate.sh) `[<rev>]`: pre-push check
+     running module tidiness and verification, full build, `gofmt` on changed
+     files, `go vet` and `go test -race -short` over changed packages plus
+     their direct importers, and the drift check. When the diff touches the
+     egui2 IDL or Rust host trees, it also runs the IDL, Rust crate, and
+     browser-host digest checks. An opt-in
+     [`scripts/dev/hooks/pre-push`](../../scripts/dev/hooks/pre-push) hook
+     invokes it via `core.hooksPath`.
+   - [`scripts/ci/nightly.sh`](../../scripts/ci/nightly.sh): daily verification
+     of `origin/main` running the test lanes with coverage, the Go lint steps
+     (including `contracts` and `idl-check`), the integration lane against a
+     ClickHouse server, benchmark smoke, and the watermark crate.
+   - [`scripts/ci/fuzz_weekly.sh`](../../scripts/ci/fuzz_weekly.sh): runs every
+     Go fuzz target for a bounded duration each.
+
+   Scheduling stays on the workstation. Example idle-priority systemd user
+   units live under [`scripts/dev/systemd/`](../../scripts/dev/systemd/) and
+   are installed manually.
+
+2. **Advance `last-green` locally and publish it manually.** When a full
+   nightly run passes every step, it fast-forwards the local
+   `refs/heads/last-green` ref to the tested commit (never forced and never
+   moving backwards) and prints the `git push` command. Any run with a failed,
+   skipped, or unstarted step leaves `last-green` unchanged.
+
+3. **Keep GitHub Actions workflows as tag-time checks or manual wrappers.**
+   Three workflows reporting to GitHub itself keep their weekly schedules:
+   CodeQL, code statistics, and OpenSSF Scorecard. No scheduled workflows are
+   added for tests, lint, integration, coverage, benchmarks, or fuzzing;
+   manually dispatching the existing tag-time workflows provides a
+   clean-machine run whenever needed.
+
+4. **Ratchet `staticcheck` and `errcheck` across the whole module against
+   committed baselines.** Findings are checked against
+   [`scripts/ci/staticcheck-baseline.txt`](../../scripts/ci/staticcheck-baseline.txt)
+   and
+   [`scripts/ci/errcheck-baseline.txt`](../../scripts/ci/errcheck-baseline.txt),
+   excluding only `widgets/componentview` where `staticcheck` aborts (with the
+   reason documented in the script). Any finding outside the baseline fails the
+   step, and resolved baseline entries are reported so each baseline only
+   shrinks. Entries are keyed by file path and message without line numbers.
+
+5. **Gate releases with a local script while keeping tagging manual.**
+   [`scripts/ci/release.sh`](../../scripts/ci/release.sh) runs the full release
+   gate sequence in a detached worktree of the candidate commit, fails if any
+   step skips work, and prints the signed-tag commands without executing them.
+   Contract snapshot comparison
+   ([ADR-0388](./0388-contract-snapshots-what-is-compared-against-the-last-release.md)) runs as a blocking step inside
+   [`scripts/ci/lint.sh`](../../scripts/ci/lint.sh), so both `release.sh` and
+   `nightly.sh` (`lint_steps`) enforce it automatically. Both scripts share the
+   `gate()` step wrapper in
+   [`scripts/ci/gate_lib.sh`](../../scripts/ci/gate_lib.sh).
+
+6. **Run nightly and release integration checks against a dedicated throwaway
+   ClickHouse server.** Before any test runs, `gate_lib.sh` points
+   `CLICKHOUSE_ENDPOINT` and `CLICKHOUSE_URL` at free `127.0.0.1` ports away
+   from ClickHouse's defaults (8123 and 9000) and clears override variables
+   that could redirect clients elsewhere.
+   [`scripts/ci/clickhouse_server.sh`](../../scripts/ci/clickhouse_server.sh)
+   starts the pinned static server under the run's state directory, creates the
+   empty marker database `boxer_throwaway_server` (which destructive live tests
+   check before touching runtime table names), and stops the server on exit.
+
+   `gate_lib.sh` provisions the server with `keelsonddl --with-id-tables`,
+   installs the leeway SQL read surface, and creates a populated `gate.rows`
+   table for read-only server tests. Reusing an already-running server on port
+   8123 requires passing `--use-running-clickhouse` explicitly. The integration
+   lane runs with `--strict-skips`: any skipped test absent from
+   [`scripts/ci/integration-skips-baseline.txt`](../../scripts/ci/integration-skips-baseline.txt)
+   prints a `skipped:` line that `gate_lib.sh`'s `gate()` wrapper detects and
+   treats as a step failure.
 
 ## Alternatives
 
-- **A nightly and a weekly fuzz workflow on GitHub's cron, with the runner
-  advancing `last-green` through the refs API.** Built first and killed:
-  every run is recurring runner cost for work the workstation does at no
-  cost, and it needed `contents: write` on a scheduled job.
-- **A dispatch-only nightly workflow wrapping `nightly.sh`.** Killed: it adds
-  no check a dispatch of `test.yaml`, `lint.yaml` or `watermark.yaml` does
-  not, and it would repeat their toolchain setup.
-- **Push and pull-request triggers.** Rejected for the reasons §10 records:
-  the workflow is direct-to-`main`, and a red push run reports after the fact
-  what the local gate can report before it.
-- **Test the working tree, but refuse a dirty one.** Rejected: in a shared
-  tree it is never clean, and the refusal would push people to skip the gate.
-- **A fresh temporary worktree per run.** Rejected: the Go build cache keys
-  on the package directory, so every run would recompile the module.
-- **A moving tag instead of a branch ref for last-green.** Rejected: a tag
-  that moves breaks the expectation that tags are fixed, and the release tags
-  share the namespace.
-- **Use the ClickHouse server already answering on port 8123, and start the
-  pinned one only when none does.** Rejected: on a workstation that server
-  holds real databases, and the lanes create, drop and write scratch
-  databases and read `system.query_log`; a release check also should not
-  depend on a server whose version and settings it did not choose.
-- **Run the lanes in a network namespace of their own, where 8123 is free.**
-  Not taken: unprivileged namespaces are restricted on some distributions,
-  and the downloads the other steps need would have to be arranged inside it.
-- **Fail the integration step on every skipped member.** Rejected: most
-  skips in the lane are by design — diagnostics, fuzz-seed entries,
-  tag-gated and opt-in tests — so the step could never pass.
-- **Warn-only static analysis with a findings count, or failing on every
-  finding outright.** Rejected: a count hides which finding is new, and the
-  existing findings, mostly in `apps/`, are unrelated work.
+- **Run nightly and weekly fuzz workflows on GitHub Actions cron and advance
+  `last-green` via the GitHub refs API.** Rejected: scheduled cloud runs incur
+  recurring runner cost for work the workstation performs locally, and
+  advancing a ref from CI requires granting `contents: write` to a scheduled
+  job.
+- **Add a manual-dispatch workflow wrapping `nightly.sh`.** Rejected: it adds
+  no coverage beyond dispatching `test.yaml`, `lint.yaml`, and
+  `watermark.yaml`, while duplicating their toolchain setup.
+- **Enable push and pull-request triggers.** Rejected for the reasons in
+  [`doc/ENGINEERING_PRACTICES.md`](../ENGINEERING_PRACTICES.md) §10: the
+  repository uses direct-to-`main` development, and a red post-push run reports
+  after the fact what the local gate catches beforehand.
+- **Test the working tree directly and refuse dirty checkouts.** Rejected: a
+  shared multi-session tree is almost always dirty, so refusing dirty trees
+  would encourage contributors to bypass the gate.
+- **Create a fresh random worktree directory per run.** Rejected: the Go build
+  cache keys on absolute package directory paths, so a new path would force a
+  full module rebuild every run.
+- **Use a moving git tag for `last-green`.** Rejected: moving tags violates the
+  expectation that tags are immutable and shares a namespace with release tags.
+- **Default to an already-running ClickHouse server on port 8123.** Rejected: a
+  workstation's default server holds real databases, while test lanes create
+  and drop scratch databases and read `system.query_log`. A release check also
+  must control the exact server version and configuration it tests against.
+- **Isolate lanes in a dedicated Linux network namespace where port 8123 is
+  free.** Rejected: unprivileged user and network namespaces are restricted on
+  some distributions, and isolating the network would complicate tool downloads
+  inside the run.
+- **Fail the integration step on every skipped test.** Rejected: many tests
+  skip intentionally (diagnostics, fuzz-seed tests, tag-gated suites, and
+  opt-in checks), so a zero-skip rule could never pass.
+- **Track static analysis with warn-only counts or fail on all existing
+  findings immediately.** Rejected: aggregate counts hide which finding is new,
+  and fixing every pre-existing finding across `apps/` is unrelated work.
 
 ## Consequences
 
 ### Positive
 
-- A local green result describes a commit, which a later reader can check
-  out.
-- A consumer can pin `last-green` once someone has pushed it.
-- No recurring runner minutes.
-- A new staticcheck or errcheck finding blocks; an old one is visible by name.
+- A green local run vouches for a specific commit that any reviewer or consumer
+  can check out.
+- Consumers can track `last-green` once published.
+- Recurring verification uses zero hosted runner minutes.
+- New `staticcheck` and `errcheck` findings block immediately, while existing
+  debt stays enumerated by file and message.
 
 ### Negative
 
-- `main` is tested nightly only where a workstation runs the timer, and
-  `last-green` is only as current as the last manual push; nothing on GitHub
-  says whether either happened.
-- Each run starts a ClickHouse server (the first run downloads ~240 MB), and
-  the default lane's probe-and-skip tests share it with the parallel test
-  binaries in the release check. Outside these scripts, the default lane's
-  probe-and-skip tests still reach whatever answers at the address the
-  environment names, `localhost:8123` when it names none.
-- A live-server test that builds its client from a hard-coded address
-  escapes the run's server; nothing but review and a grep catches one.
-- `gate.sh` costs a full module build on its first run at a path; above a
-  package cap it drops `-race`.
-- The baselines are files to keep current.
+- `main` is verified nightly only when a workstation runs the timer, and
+  `last-green` reflects the latest manual push; GitHub does not report missed
+  runs.
+- Starting a dedicated ClickHouse server downloads the pinned static binary on
+  first run, and parallel test binaries in `release.sh` share that throwaway
+  instance. Outside these scripts, probe-and-skip tests still contact whatever
+  server the environment configures (defaulting to `localhost:8123`).
+- A live-server test that dials a hard-coded address bypasses the throwaway
+  server; only review and grep catch that mistake.
+- `gate.sh` pays one full module build on its first run at a new worktree path,
+  and drops `-race` when the affected package count exceeds `--race-cap`.
+- Static-analysis and integration-skip baselines must be maintained as debt
+  shrinks.
 
 ### Neutral
 
-- Existing tags are lightweight and unsigned; the signed-tag procedure
-  applies from the next tag.
+- Earlier tags remain lightweight and unsigned; the signed-tag procedure
+  applies from the next release onward.
 
 ## Verification plan — Tier 1
 
-- **Lane.** `gate.sh` before a push; `nightly.sh` and `fuzz_weekly.sh` from
-  the user timers; the `staticcheck` and `errcheck` lint steps; `release.sh`
-  at a release.
-- **What would fail.** A commit whose tests leave generated code dirty fails
-  `gate.sh` and the nightly run; a new finding fails the lint step; a nightly
-  run that fails, skips or cannot start a step leaves `last-green` where it
-  was and exits non-zero, which the timer unit shows; an integration lane
-  whose server was never reached lists its skipped members and fails.
-- **Gap.** A workstation that does not run the timers runs no nightly check,
-  and nothing reports the absence. A test that dials a hard-coded address
-  instead of the configured one is not caught by any step.
+- **Lane.** `gate.sh` before pushes; `nightly.sh` and `fuzz_weekly.sh` under
+  local user timers; `staticcheck`, `errcheck`, and `contracts` inside
+  `lint.sh`; `release.sh` before tagging a release.
+- **What would fail.** Tests that dirty generated files fail `gate.sh` and
+  `nightly.sh`. New `staticcheck` or `errcheck` findings fail `lint.sh`. Any
+  failed, skipped, or unstarted step in `nightly.sh` leaves `last-green`
+  unchanged and exits non-zero so the systemd timer records failure. An
+  integration lane whose ClickHouse server fails to start prints unbaselined
+  `skipped:` lines and fails.
+- **Gap.** Absent workstation timers go unreported. A test dialing a hard-coded
+  ClickHouse address instead of `CLICKHOUSE_ENDPOINT` / `CLICKHOUSE_URL` is not
+  blocked mechanically.
 
 ## Choices for review
 
-- The nightly run fails when a step reports a skipped part or cannot start,
-  including the integration lane when its server does not start;
-  `last-green` only moves on a run where everything ran.
-- Both scripts start their own ClickHouse server by default and never fall
-  back to one already answering; `--use-running-clickhouse` is the only way
-  to use that one, and its help says the lanes write scratch databases there.
-  The ports are the first free ones from 18123 (HTTP) and 19000 (native).
-  nightly.sh still accepts `--start-clickhouse`, as a no-op, so an existing
-  unit file keeps working.
-- `release.sh` starts the server before the first gate, so the default lane
-  runs against it as well; `nightly.sh` starts it for the integration step
-  only, and its first default-lane pass runs with the address pointing at a
-  port where nothing answers.
-- `--strict-skips` fails the integration step on a skipped member that
-  `scripts/ci/integration-skips-baseline.txt` does not list, and reports a
-  listed one that ran. The baseline holds the skips by design and those for a
-  tool, a corpus, the headless client or server state the run does not
-  provision, in named groups; deleting a group makes that absence a failure.
-  No ClickHouse-server test is listed, so a lane whose server was never
-  reached fails.
-- The run's server is provisioned as a host's first run leaves one — the
-  facts table and leeway's SQL read surface, built from the commit under
-  test — and keeps `asynchronous_metric_log`; the lading store, the data
-  catalog and the anchor demo table are not provisioned, and their tests are
-  in the baseline.
-- `last-green` is a branch ref, moved only by `nightly.sh`, only on a full run.
-- The example timers fire at 02:17 daily and Saturdays at 04:23, with
-  `GOMAXPROCS=8`, `Nice=19`, idle I/O; fuzzing is 30 s per target.
-- The pinned throwaway server is the 26.8 LTS static build, pinned to a
-  release past a five-day age, like the dependency cooldown of
+- `nightly.sh` fails whenever any step reports a skipped part or fails to
+  start, including an unreachable ClickHouse server; `last-green` advances only
+  when every step runs and passes.
+
+- Both `nightly.sh` and `release.sh` launch a dedicated throwaway ClickHouse
+  server by default and never fall back silently to port 8123. Using an
+  existing server requires `--use-running-clickhouse`, whose help warns that
+  lanes create scratch databases there. `nightly.sh` keeps `--start-clickhouse`
+  as a no-op flag for existing unit files.
+
+- `release.sh` starts ClickHouse before the default test lane so both test
+  lanes run against it. `nightly.sh` starts it only for the integration step,
+  leaving the initial default-lane pass pointed at an unbound port to verify
+  no-server behaviour.
+
+- `--strict-skips` causes `gotest-integration.sh` to emit `skipped:` lines for
+  any skipped test absent from
+  [`scripts/ci/integration-skips-baseline.txt`](../../scripts/ci/integration-skips-baseline.txt)
+  and reports listed skips that actually ran, so `gate_lib.sh`'s `gate()`
+  wrapper fails the step. Named groups cover skips by design and optional
+  external corpora or hosts; deleting a group turns that omission into a
+  failure. ClickHouse-server tests are never baselined, so an unreachable
+  server always fails.
+
+- Provisioning prepares the throwaway server like a host's first run
+  (`keelsonddl --with-id-tables`, the leeway SQL read surface from the commit
+  under test, `gate.rows`, the `boxer_throwaway_server` marker database, and
+  `asynchronous_metric_log`). Optional stores such as lading, the data catalog,
+  and the anchor demo table are left unprovisioned and tracked in the skip
+  baseline.
+
+- `last-green` is a branch ref moved only by `nightly.sh` on a full green run.
+
+- Example timer schedules, concurrency and priority limits, and per-target fuzz
+  durations are defined in [`scripts/dev/systemd/`](../../scripts/dev/systemd/).
+
+- The throwaway server is pinned to a 26.8 LTS static build past a five-day
+  release cooldown, matching the dependency cooldown policy of
   [ADR-0362](./0362-dependency-updates-land-as-gated-local-commits.md).
-- staticcheck aborting fails its step instead of warning.
-- `gate.sh` diffs against the merge-base with `origin/main`; above 150
-  packages it tests without `-race`.
+
+- An internal abort in `staticcheck` fails the step instead of downgrading to a
+  warning.
+
+- `gate.sh` diffs against the merge-base with `origin/main` and omits `-race`
+  when the affected package count exceeds `--race-cap`.
 
 ## Status
 
-Proposed — awaiting review by the maintainer.
+Accepted 2026-12-26. Implemented in
+[`scripts/ci/gate.sh`](../../scripts/ci/gate.sh),
+[`scripts/ci/nightly.sh`](../../scripts/ci/nightly.sh),
+[`scripts/ci/fuzz_weekly.sh`](../../scripts/ci/fuzz_weekly.sh),
+[`scripts/ci/release.sh`](../../scripts/ci/release.sh),
+[`scripts/ci/gate_lib.sh`](../../scripts/ci/gate_lib.sh),
+[`scripts/ci/commit_worktree.sh`](../../scripts/ci/commit_worktree.sh),
+[`scripts/ci/clickhouse_server.sh`](../../scripts/ci/clickhouse_server.sh),
+[`scripts/dev/hooks/pre-push`](../../scripts/dev/hooks/pre-push),
+[`scripts/dev/systemd/`](../../scripts/dev/systemd/), and the committed
+static-analysis and skip baselines.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
 ## References
 
-- [ENGINEERING_PRACTICES](../ENGINEERING_PRACTICES.md) §1, §2, §4, §6, §10.
-- [ADR-0362](./0362-dependency-updates-land-as-gated-local-commits.md) — the
-  gated local commit `release.sh` is modelled on.
+- [`doc/ENGINEERING_PRACTICES.md`](../ENGINEERING_PRACTICES.md) §1, §2, §4, §6, §10.
+- [ADR-0362](./0362-dependency-updates-land-as-gated-local-commits.md): the
+  gated local commit pattern that `release.sh` and the server cooldown follow.
+- [ADR-0388](./0388-contract-snapshots-what-is-compared-against-the-last-release.md):
+  contract snapshots enforced by `lint.sh` during nightly and release runs.
 - [How to sign and verify boxer releases](../howto/release-signing.md).

@@ -10,6 +10,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsbrowser"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 func init() {
@@ -22,8 +23,9 @@ func init() {
 		Kind:     registry.DemoKindMixed,
 		Description: "widgets/fsbrowser over an in-memory io/fs tree (ADR-0200 §SD2): one directory as a sortable list, " +
 			"or the tree below it as an outline, with a breadcrumb, a quick filter, a per-directory selection and a " +
-			"keyboard cursor. Double-click or Enter enters a directory and reports a file; Backspace goes up; " +
-			"ctrl-click adds, shift-click extends. The host adds a column of its own beside name, size and modified.",
+			"keyboard cursor. Double-click or Enter enters a directory and reports a file; Backspace goes up and leaves " +
+			"the cursor on the directory left; ctrl-click adds, shift-click extends; Enter in the filter goes on to the " +
+			"matches. The host adds a column of its own beside name, size and modified.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			state = newFsbrowserDemoState()
 			return
@@ -82,20 +84,18 @@ func fsbrowserFixture() fstest.MapFS {
 func demoFsbrowser(ids *c.WidgetIdStack, st *fsbrowserDemoState) {
 	stdSection("a file browser over io/fs",
 		"list or outline, breadcrumb, quick filter, selection, keyboard — the host owns the State and supplies the tree")
-	for range c.HorizontalTop().KeepIter() {
-		if c.Button(ids.PrepareStr("fb-list"), c.Atoms().Text(icons.PhListBullets+" List").Keep()).
-			Selected(st.mode == fsbrowser.ModeList).SendResp().HasPrimaryClicked() {
-			st.mode = fsbrowser.ModeList
+	for range c.Horizontal().KeepIter() {
+		if selector.Segmented(ids, "fb-mode", &st.mode).
+			OptionIcon(fsbrowser.ModeList, icons.PhListBullets, "List", "One directory at a time, sorted by any column").
+			OptionIcon(fsbrowser.ModeOutline, icons.PhTreeStructure, "Outline", "The tree below the directory, opened branch by branch").
+			SendResp() {
 			st.lastAction = "mode list"
+			if st.mode == fsbrowser.ModeOutline {
+				st.lastAction = "mode outline"
+			}
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("fb-outline"), c.Atoms().Text(icons.PhTreeStructure+" Outline").Keep()).
-			Selected(st.mode == fsbrowser.ModeOutline).SendResp().HasPrimaryClicked() {
-			st.mode = fsbrowser.ModeOutline
-			st.lastAction = "mode outline"
-		}
-		c.AddSpace(gapInline())
-		c.Checkbox(ids.PrepareStr("fb-hidden"), st.showHidden, "show hidden").SendRespVal(&st.showHidden)
+		c.Checkbox(ids.PrepareStr("fb-hidden"), st.showHidden, "Show hidden").SendRespVal(&st.showHidden)
 		c.AddSpace(gapInline())
 		if c.Button(ids.PrepareStr("fb-root"), c.Atoms().Text("Go to root").Keep()).SendResp().HasPrimaryClicked() {
 			st.st.SetDir(".")

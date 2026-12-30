@@ -20,6 +20,17 @@
 // otherwise at another place near the dot, so risks rated alike are each
 // named instead of over each other.
 //
+// Model.Appetite, optional, is the expected annual loss a risk may carry. A
+// risk whose own (its geometric likelihood times its geometric impact, what
+// places the dot) is above it is outside appetite: its dot is a diamond, the
+// key counts it and lists it first, and its tooltip says so. Where every
+// stated appetite is one amount, the continuous reading draws it as a line.
+//
+// The key right of the plot lists the risks by expected annual loss, as many
+// as the height has room for, and says what it left out. A row of the key is
+// its dot: pointing at it rings the dot, clicking it is a click on the dot. A
+// canvas too narrow for the key leaves it out and keeps the count.
+//
 // With State.ShowInherent an arrow runs from each risk's inherent position to
 // its residual one. Bands carries the edges, labels and shade boundaries. The
 // zero value is a 5×5 on likelihood edges of 1%, 3%, 10% and 30% a year and
@@ -49,7 +60,7 @@
 // Every risk dot and every banded cell is a hit region (ADR-0149's hit
 // regions): the host hit-tests it, shows its tooltip at the pointer, and
 // gives it an accessibility node named "R1 · name" for a dot and by its two
-// bands for a cell, so a reader or a scene finds a risk by name. The dots are
+// bands for a cell, whose tooltip names the risks in it, so a reader or a scene finds a risk by name. The dots are
 // Tab stops; Enter or Space on a focused dot is its click. Result.Hovered and
 // Result.Clicked are read back from the regions and lag the pointer by one
 // frame.

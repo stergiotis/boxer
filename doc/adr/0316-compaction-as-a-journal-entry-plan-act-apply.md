@@ -557,6 +557,68 @@ after it was made, no tokenizer far from four bytes a token was
 modelled, and how long an answer the reserve must hold was not
 measured.
 
+### 2026-12-28 — §SD2: a summary's ceiling leaves room for the model's reasoning, and a summary cut off is not kept
+
+A provider counts a model's reasoning into a call's output ceiling. The
+summariser's call had the profile's `SummaryTokens`, 1,024, as its whole
+ceiling, so a model that reasons before it answers, and cannot be told
+not to, could reach it before the summary began. Where it was reached
+inside the summary, the cut text was kept as the whole summary.
+
+- **A lane states a reasoning allowance for a summary**:
+  `BOXER_LLM_SUMMARY_REASONING_TOKENS` and its far twin, default 0. The
+  chat reads it from the lane's description, bounds it to an eighth of the
+  lane's context, adds it to the call's ceiling, and sends it as the
+  request member `reasoning_budget_tokens`, at which a server that knows
+  the member ends the reasoning and has the model answer. It counts where
+  the summariser's request is sized. Where the whole request leaves less
+  room than the allowance, the reasoning is shortened, to no less than 512
+  tokens, before the summary is read in parts, which would leave the
+  server's cached prefix. A lane with no
+  allowance is sent no such member, since a server may reject one it does
+  not know. Turns are sent none either way.
+- **A summary the provider cut off is a failed summary.** It is recorded
+  as one, no compact entry is written, and the request goes out over the
+  trigger, as for the summariser's other failures.
+
+The reasoning effort is not lowered for the summary: a chat template may
+write it near the start of the prompt, and then a server would read the
+whole conversation again.
+
+**What this costs.**
+
+- The summariser is told no length. A model whose summaries run past
+  `SummaryTokens` had them kept without their ends; now they fail, on every
+  lane and with or without an allowance. If it happens each time, the
+  conversation is never summarised: each turn past the trigger makes one
+  more failing call, until the server refuses the request, and a migration
+  that needs a summary does not take place. Telling the summariser its
+  length is open.
+- The allowance bounds the reasoning, not the text. A model that reasons
+  less than it may can write a summary longer than the plan counts, and the
+  next compaction then comes sooner. Parts leave room for such a summary.
+- A metering rule that lowers the call's ceiling leaves the reasoning budget
+  as it was, so a call near its limit can end before the summary is written.
+
+**Migration.** `SummaryTokens` and the prompt book are unchanged, so the
+profile's fingerprint is too, and existing runs resume.
+
+**Not verified.** Tested against scripted models. Not driven against a
+model server, so how many tokens a model reasons over a summary is not
+measured.
+
+### 2026-12-29 — §SD2: the summariser is told how long its summary may be
+
+The update of 2026-12-28 left this open. The summariser, whole or in parts,
+is now told a number of words, half of `SummaryTokens` rounded down to
+fifty, and that a longer summary is cut off and not kept. It is told on
+every lane, with or without a reasoning allowance.
+
+The sentence is composed per call, beside the span's end, and is not in the
+prompt book, so the profile's fingerprint stays and existing runs resume.
+A model that does not keep to the length still has its summary fail, as
+that update describes. How well models keep to it is not measured.
+
 ## References
 
 - [ADR-0265](./0265-chat-app-over-retained-model-calls.md) §SD5 — the deferred context window.

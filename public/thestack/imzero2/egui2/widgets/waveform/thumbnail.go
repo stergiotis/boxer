@@ -93,17 +93,13 @@ func RenderThumbnail(in ThumbnailInput) (res ThumbnailResult) {
 			top := float32(ch) * bandH
 			yc, hh := top+bandH/2, bandH/2-1
 			for i := range drawn {
-				lo, hi := int8(127), int8(-127)
+				lo, hi := peaks.QuantFullScale, -peaks.QuantFullScale
 				for j := i * fold; j < min((i+1)*fold, n); j++ {
 					lo, hi = min(lo, ov.Min[ch][j]), max(hi, ov.Max[ch][j])
 				}
-				yTop := yc - float32(hi)/127*hh
-				yBot := yc - float32(lo)/127*hh
-				if yBot-yTop < 1 {
-					// A silent column still shows a hairline.
-					m := (yTop + yBot) / 2
-					yTop, yBot = m-0.5, m+0.5
-				}
+				yTop := yc - float32(hi)/fullScale*hh
+				yBot := yc - float32(lo)/fullScale*hh
+				yTop, yBot = atLeastHairline(yTop, yBot)
 				s := &thumbScratch
 				s.minXs[i], s.minYs[i] = float32(i)*colW, max(yTop, top)
 				s.maxXs[i], s.maxYs[i] = float32(i+1)*colW, min(yBot, top+bandH)

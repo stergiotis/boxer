@@ -385,6 +385,65 @@ its own on 2026-12-21, and then asked for the implementation.
 
 Built as of 2026-12-22: SD1 to SD9, with the creator removed.
 
+## Updates
+
+### 2026-12-27 — A chart is changed in a form, and SQL is written with completion
+
+The form SD10 deferred is built. An open chart shows, above its statement, the
+query it reads, the column along x, the values and the column that gives one
+line or bar for each, then the axis titles and the caption. What is picked is
+written into the statement, and so is what is picked with the renderer's own
+controls above the picture (`notebookview.Options.Picked`): the statement stays
+the only record of what is drawn, for the person, for an agent and for undo.
+`mdnotebook.CellForm` changes one thing in the text and leaves the rest as it
+was written. Controls that kept their own state beside the text were the
+alternative; a pick would then have been lost with the window, as it was.
+
+A statement that does more than the form shows, such as one reading a second
+record, is offered its caption and its titles only. The other renderers have
+the query and the caption. Of their own controls none writes to the text yet; a
+graph's layout or size picked above it lasts until the notebook is closed, and
+`graph_opts` says it for good.
+
+A chart that is added reads the query above it at once: over its first time, or
+its first text, with a line or bar for each number. It is in the notebook from
+that moment, so that its picture is there to change; Undo takes it back.
+
+The open query and the open chart are written with the completion play has
+(ADR-0432), through `play.SqlAssist`. A query is offered the ones above it with
+the columns of their results, beside what the server has; a chart is offered
+queries only, since it reads nothing else.
+
+### 2026-12-27 — Values to set, drafts, and the pane's words
+
+- **SD10, a draft store.** Built as
+  [ADR-0441](./0441-notebook-drafts.md) (proposed). What a closed window keeps
+  is no longer bounded at 48 KiB, and the notebooks set aside for *Open edited*
+  outlive the window.
+- **A query of constants is a line of fields** when it is folded
+  ([ADR-0442](./0442-notebook-values-to-set.md), proposed). This adds to SD2: a
+  field of a cell that is only selected can have the keyboard, and selecting the
+  cell leaves it there.
+- **SD9, the words.** The embedded pane and the notebooklets use them too:
+  **Run**, **Run again**, **Show stored results**, and queries for records. The
+  pane reads as a report, in one row above the page, and **Show queries** shows
+  the statements.
+
+### 2026-12-27 — A failure stays with its query (SD5)
+
+A group landed whole or not at all, so a typing error in one query marked the
+query it read as failed as well, and threw away what had answered. Now each
+query of a group that answers is shown. The rule SD5 is there for holds
+otherwise: a result computed from a query's earlier result than the one on
+screen is no longer current and says so, and storing asks for current results
+only (SD8).
+
+A query that cannot run at all (it does not parse, does more than read, or has
+the name of another) says so on its cell as soon as it is written. It is left
+out of the run, with what reads it, and the rest runs
+([ADR-0380](./0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md),
+update of this day).
+
 ## References
 
 - [The notebook window, a UX plan](../adr-background-work/notebook-window-ux-plan.md):

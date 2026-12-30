@@ -28,15 +28,20 @@ func (inst *App) composeLaunch() (cfg launchcfg.TallyLaunch) {
 		SnapA:    snapText(a),
 		DirA:     a.st.Dir(),
 		SelA:     a.selected,
-		MountB:   mountText(b.mount),
-		SnapB:    snapText(b),
-		DirB:     b.st.Dir(),
-		SelB:     b.selected,
 		Sync:     inst.syncBrowse,
 		Target:   inst.target.String(),
 		Tab:      tabSlug(inst.raisedTab),
 		Sql:      inst.querySql,
 		SqlLabel: inst.queryLabel,
+	}
+	// The second pane's place is said once somebody chose it, and its folder
+	// only while the pane is on screen: that is how applyLaunch tells a
+	// window that shows it from one that only compares with it.
+	if inst.otherChosen {
+		cfg.MountB, cfg.SnapB = mountText(b.mount), snapText(b)
+	}
+	if inst.paneBOpen {
+		cfg.DirB, cfg.SelB = b.st.Dir(), b.selected
 	}
 	return
 }
@@ -145,6 +150,11 @@ func (inst *App) applyLaunch(cfg launchcfg.TallyLaunch) {
 		inst.target = paneIDA
 	}
 	inst.focus = inst.target
+	_, inst.otherChosen = parseMountText(cfg.MountB)
+	inst.otherChosen = inst.otherChosen || !inst.panes[paneIDB].followLatest
+	if cfg.DirB != "" || cfg.SelB != "" || cfg.Sync || inst.target == paneIDB {
+		inst.openPaneB()
+	}
 	inst.querySql = strings.TrimSpace(cfg.Sql)
 	inst.queryLabel = cfg.SqlLabel
 	inst.queryTask = ""
@@ -156,10 +166,7 @@ func (inst *App) applyLaunch(cfg launchcfg.TallyLaunch) {
 		tab = launchcfg.TabResults
 	}
 	if id := inst.resolveTab(tab); id != 0 {
-		inst.pendingDockActivate, inst.raisedTab = id, id
-		if id == dockTabResults {
-			inst.focus = paneIDR
-		}
+		inst.raiseTab(id)
 	}
 }
 

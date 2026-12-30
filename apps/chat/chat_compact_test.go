@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +28,10 @@ type sizedModel struct {
 	failSummary bool
 	// callSummary answers the summariser with a tool call and no text.
 	callSummary bool
-	seen        []openaichat.CompletionRequest
-	summaries   int
+	// cutSummary ends the summariser's answer at its output ceiling.
+	cutSummary bool
+	seen       []openaichat.CompletionRequest
+	summaries  int
 }
 
 var errSummariser = errors.New("provider: HTTP 503 upstream unavailable")
@@ -50,6 +53,10 @@ func (f *sizedModel) Complete(_ context.Context, req openaichat.CompletionReques
 		if f.callSummary {
 			return openaichat.CompletionResponse{FinishReason: "tool_calls", InputTokens: in, OutputTokens: 5,
 				ToolCalls: []openaichat.ToolCall{{Id: "x1", Name: "recall", Arguments: `{"ordinal":1}`}}}, nil
+		}
+		if f.cutSummary {
+			return openaichat.CompletionResponse{Content: "SUMMARY of the ear", FinishReason: "length", InputTokens: in, OutputTokens: req.MaxTokens},
+				fmt.Errorf("finish_reason length: %w", openaichat.ErrIncompleteCompletion)
 		}
 		return openaichat.CompletionResponse{Content: "SUMMARY of the earlier turns", FinishReason: "stop", InputTokens: in, OutputTokens: 5}, nil
 	}
@@ -248,7 +255,7 @@ func TestTheSummariserKeepsTheTurnsTools(t *testing.T) {
 	instruction := summariser.Messages[len(summariser.Messages)-1].Content
 	assert.True(t, strings.HasPrefix(instruction, summariserNote))
 	assert.Contains(t, instruction, "call no tool")
-	assert.NotContains(t, summariserInstruction("q", false), "call no tool", "said only to a request with tools")
+	assert.NotContains(t, summariserInstruction("q", false, summaryBudget{text: 1024}), "call no tool", "said only to a request with tools")
 	var compacts int
 	for _, e := range inst.coord.journalNow().Entries() {
 		if e.Kind == agentrun.KindCompact {

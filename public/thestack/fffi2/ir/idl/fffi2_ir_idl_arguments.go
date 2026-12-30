@@ -47,12 +47,12 @@ func NewArgumentsBuilder() *ArgumentsBuilder {
 			EvaluatedArguments: ir.EvaluatedArgumentSpec{
 				Names:         make([]naming.StylableName, 0, 4),
 				AcceptedTypes: make([]ir.TypeI, 0, 4),
-				ColorArgKinds: make([]ir.ColorArgKindE, 0, 4),
+				Annotations:   make([]ir.ArgAnnotation, 0, 4),
 			},
 			PlainArguments: ir.PlainArgumentSpec{
-				Names:         make([]naming.StylableName, 0, 4),
-				Types:         make([]canonicaltypes.PrimitiveAstNodeI, 0, 4),
-				ColorArgKinds: make([]ir.ColorArgKindE, 0, 4),
+				Names:       make([]naming.StylableName, 0, 4),
+				Types:       make([]canonicaltypes.PrimitiveAstNodeI, 0, 4),
+				Annotations: make([]ir.ArgAnnotation, 0, 4),
 			},
 		},
 	}
@@ -63,72 +63,101 @@ func (inst *ArgumentsBuilder) PlainArg(name naming.StylableName, typ canonicalty
 		log.Panic().Msg("supplied argument type is not a valid canonical type")
 	}
 	name = name.Convert(naming.DefaultNamingStyle)
-	if slices.Contains(inst.retr.PlainArguments.Names, name) {
+	if slices.Contains(inst.retr.PlainArguments.Names, name) || slices.Contains(inst.retr.EvaluatedArguments.Names, name) {
 		log.Panic().Stringer("name", name).Msg("an argument with this name is already registered")
 	}
 	inst.retr.PlainArguments.Names = append(inst.retr.PlainArguments.Names, name)
 	inst.retr.PlainArguments.Types = append(inst.retr.PlainArguments.Types, typ)
-	inst.retr.PlainArguments.ColorArgKinds = append(inst.retr.PlainArguments.ColorArgKinds, ir.ColorArgKindNone)
+	inst.retr.PlainArguments.Annotations = append(inst.retr.PlainArguments.Annotations, ir.ArgAnnotationNone)
 	inst.lastArgKindWasPlain = true
 	return inst
 }
 func (inst *ArgumentsBuilder) EvaluatedArg(name naming.StylableName, acceptedTypes ir.TypeI) *ArgumentsBuilder {
 	validateArgName(name)
 	name = name.Convert(naming.DefaultNamingStyle)
-	if slices.Contains(inst.retr.PlainArguments.Names, name) {
+	if slices.Contains(inst.retr.PlainArguments.Names, name) || slices.Contains(inst.retr.EvaluatedArguments.Names, name) {
 		log.Panic().Stringer("name", name).Msg("an argument with this name is already registered")
 	}
 	inst.retr.EvaluatedArguments.Names = append(inst.retr.EvaluatedArguments.Names, name)
 	inst.retr.EvaluatedArguments.AcceptedTypes = append(inst.retr.EvaluatedArguments.AcceptedTypes, acceptedTypes)
-	inst.retr.EvaluatedArguments.ColorArgKinds = append(inst.retr.EvaluatedArguments.ColorArgKinds, ir.ColorArgKindNone)
+	inst.retr.EvaluatedArguments.Annotations = append(inst.retr.EvaluatedArguments.Annotations, ir.ArgAnnotationNone)
 	inst.lastArgKindWasPlain = false
 	return inst
 }
 
-// AsColor annotates the last-appended argument as a scalar color. The
-// generator surfaces it as color.Color in Go signatures; wire transport
-// is unchanged (PlainArg(U32) stays u32; EvaluatedArg(Color32) stays retained).
-// Panics if no argument has been appended yet or if the last argument's
-// transport is not a scalar color-shaped type.
-func (inst *ArgumentsBuilder) AsColor() *ArgumentsBuilder {
+func validatePlainColorScalar(typ canonicaltypes.PrimitiveAstNodeI, name naming.StylableName) {
+	if typ == nil || typ.String() != "u32" {
+		log.Panic().Stringer("name", name).Str("type", fmtTypeStr(typ)).Msg("AsColor: plain argument must have canonical type u32")
+	}
+}
+
+func validatePlainColorSlice(typ canonicaltypes.PrimitiveAstNodeI, name naming.StylableName) {
+	if typ == nil || typ.String() != "u32h" {
+		log.Panic().Stringer("name", name).Str("type", fmtTypeStr(typ)).Msg("AsColors: plain argument must have canonical type u32h")
+	}
+}
+
+func fmtTypeStr(typ canonicaltypes.PrimitiveAstNodeI) string {
+	if typ == nil {
+		return "<nil>"
+	}
+	return typ.String()
+}
+
+// Annotate attaches a consumer-defined surface-type annotation to the
+// last-appended argument. Panics if no argument has been appended yet or if
+// it is already annotated.
+func (inst *ArgumentsBuilder) Annotate(annotation ir.ArgAnnotation) *ArgumentsBuilder {
+	if annotation == ir.ArgAnnotationNone {
+		log.Panic().Msg("Annotate: empty annotation")
+	}
 	if inst.lastArgKindWasPlain {
-		n := len(inst.retr.PlainArguments.ColorArgKinds)
+		n := len(inst.retr.PlainArguments.Annotations)
 		if n == 0 {
-			log.Panic().Msg("AsColor: no argument to annotate")
+			log.Panic().Msg("Annotate: no argument to annotate")
 		}
-		if inst.retr.PlainArguments.ColorArgKinds[n-1] != ir.ColorArgKindNone {
-			log.Panic().Stringer("name", inst.retr.PlainArguments.Names[n-1]).Msg("AsColor: argument is already color-annotated")
+		if inst.retr.PlainArguments.Annotations[n-1] != ir.ArgAnnotationNone {
+			log.Panic().Stringer("name", inst.retr.PlainArguments.Names[n-1]).Msg("Annotate: argument is already annotated")
 		}
-		inst.retr.PlainArguments.ColorArgKinds[n-1] = ir.ColorArgKindScalar
+		inst.retr.PlainArguments.Annotations[n-1] = annotation
 		return inst
 	}
-	n := len(inst.retr.EvaluatedArguments.ColorArgKinds)
+	n := len(inst.retr.EvaluatedArguments.Annotations)
 	if n == 0 {
-		log.Panic().Msg("AsColor: no argument to annotate")
+		log.Panic().Msg("Annotate: no argument to annotate")
 	}
-	if inst.retr.EvaluatedArguments.ColorArgKinds[n-1] != ir.ColorArgKindNone {
-		log.Panic().Stringer("name", inst.retr.EvaluatedArguments.Names[n-1]).Msg("AsColor: argument is already color-annotated")
+	if inst.retr.EvaluatedArguments.Annotations[n-1] != ir.ArgAnnotationNone {
+		log.Panic().Stringer("name", inst.retr.EvaluatedArguments.Names[n-1]).Msg("Annotate: argument is already annotated")
 	}
-	inst.retr.EvaluatedArguments.ColorArgKinds[n-1] = ir.ColorArgKindScalar
+	inst.retr.EvaluatedArguments.Annotations[n-1] = annotation
 	return inst
 }
 
-// AsColors annotates the last-appended argument as a bulk color (color.Colors).
-// Valid only on Plain-transport slice arguments (ADR-0052 SD9 forbids retained
-// values in arrays). Panics on misuse.
+// AsColor annotates the last-appended argument with "color" after verifying
+// that a plain argument carries canonical type u32.
+func (inst *ArgumentsBuilder) AsColor() *ArgumentsBuilder {
+	if inst.lastArgKindWasPlain {
+		n := len(inst.retr.PlainArguments.Types)
+		if n == 0 {
+			log.Panic().Msg("AsColor: no argument to annotate")
+		}
+		validatePlainColorScalar(inst.retr.PlainArguments.Types[n-1], inst.retr.PlainArguments.Names[n-1])
+	}
+	return inst.Annotate("color")
+}
+
+// AsColors annotates the last-appended plain slice argument with "colors"
+// after verifying it carries canonical type u32h.
 func (inst *ArgumentsBuilder) AsColors() *ArgumentsBuilder {
 	if !inst.lastArgKindWasPlain {
 		log.Panic().Msg("AsColors: applies only to Plain-transport arguments (SD9: retained is scalar-only)")
 	}
-	n := len(inst.retr.PlainArguments.ColorArgKinds)
+	n := len(inst.retr.PlainArguments.Types)
 	if n == 0 {
 		log.Panic().Msg("AsColors: no argument to annotate")
 	}
-	if inst.retr.PlainArguments.ColorArgKinds[n-1] != ir.ColorArgKindNone {
-		log.Panic().Stringer("name", inst.retr.PlainArguments.Names[n-1]).Msg("AsColors: argument is already color-annotated")
-	}
-	inst.retr.PlainArguments.ColorArgKinds[n-1] = ir.ColorArgKindSlice
-	return inst
+	validatePlainColorSlice(inst.retr.PlainArguments.Types[n-1], inst.retr.PlainArguments.Names[n-1])
+	return inst.Annotate("colors")
 }
 func (inst *ArgumentsBuilder) Build() ir.ArgumentSpec {
 	return inst.retr

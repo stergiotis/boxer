@@ -41,6 +41,11 @@ var statements = []struct{ table, sql string }{
 	{llm.TableCalls, llmSql},
 	{watchbill.TableJobs, jobsSql},
 	{adhocdata.CatalogTableName, datasetsSql},
+	{providers.TableAppUse, useSql},
+	{providers.TableAppCommands, commandsSql},
+	{providers.TableAppLaunches, launchesSql},
+	{providers.TableAppPairs, partnersSql},
+	{providers.TableAppPairs, pairsSql},
 	{providers.TableAppRuns, runsSql},
 	{providers.TableAppLogs, logsSql},
 	{providers.TableAppAudit, auditSql},
@@ -178,11 +183,16 @@ func TestEveryLensReadsOverTheBus(t *testing.T) {
 		"tasks": {p.tasks.state, p.tasks.note}, "events": {p.events.state, p.events.note},
 		"state": {p.state.state, p.state.note}, "llm": {p.llm.state, p.llm.note},
 		"jobs": {p.jobs.state, p.jobs.note}, "datasets": {p.datasets.state, p.datasets.note},
+		"use": {p.use.state, p.use.note}, "commands": {p.commands.state, p.commands.note},
+		"launches": {p.launches.state, p.launches.note}, "partners": {p.partners.state, p.partners.note},
 		"runs": {p.runs.state, p.runs.note}, "logs": {p.logs.state, p.logs.note}, "audit": {p.audit.state, p.audit.note},
 		"frames": {p.frames.state, p.frames.note},
 	} {
 		assert.Equal(t, lensStateOk, st.s, "%s: %s", name, st.note)
 	}
+
+	pr := readPairs(ctx, r, pairs{})
+	assert.Equal(t, lensStateOk, pr.pairs.state, pr.pairs.note)
 
 	rn := readRunning(ctx, r, running{})
 	for name, st := range map[string]struct {
@@ -340,13 +350,51 @@ func TestSums(t *testing.T) {
 }
 
 func TestMatchingApps(t *testing.T) {
-	cols := appCols{Id: []string{"x/appstate", "x/play"}, Display: []string{"App state", "Play"}, Summary: []string{"clear", "sql"}}
-	assert.Equal(t, []int{0, 1}, matchingApps(&cols, batteryOf(" ")))
+	cols := appCols{Id: []string{"x/appstate", "x/play", "x/tick"}, Display: []string{"App state", "Play", "Tick"}, Summary: []string{"clear", "sql", ""},
+		Kind: []string{"app", "dashboardlet", "app"}, Surface: []string{"windowed", "windowed", surfaceHeadless}}
+	assert.Equal(t, []int{0, 1, 2}, matchingApps(&cols, batteryOf(" ")))
 	assert.Equal(t, []int{1}, matchingApps(&cols, batteryOf("PLA")))
 	assert.Equal(t, []int{0}, matchingApps(&cols, batteryOf("clear")))
+	assert.Equal(t, []int{1}, matchingApps(&cols, batteryOf("dashboardlet")), "the type is found")
+	assert.Equal(t, []int{2}, matchingApps(&cols, batteryOf("service")), "an ordinary app without a window is a service")
 	assert.Equal(t, "play", shortApp("x/play"))
 	assert.Equal(t, 1, appIndex(&cols, "x/play"))
 	assert.Equal(t, -1, appIndex(&cols, "nope"))
+}
+
+func TestTypeTip(t *testing.T) {
+	for _, k := range app.AllKinds {
+		assert.NotEmpty(t, typeTip(k.String()), k.String())
+	}
+	assert.NotEmpty(t, typeTip(typeService))
+	assert.Empty(t, typeTip("of a later build"))
+}
+
+// TestListedAppsOrder: the list is by name whatever the case, and by type with
+// the apps of one type still by name, in either direction.
+func TestListedAppsOrder(t *testing.T) {
+	inst := newApp()
+	defer inst.memo.release()
+	snap := &snapshot{}
+	snap.global.read = time.Now()
+	snap.global.apps.cols = appCols{Id: []string{"x/1", "x/2", "x/3", "x/4"}, Display: []string{"beta", "Delta", "Alpha", "gamma"}, Summary: make([]string, 4),
+		Icon: make([]string, 4), Kind: []string{"demo", "app", "demo", "app"}, Surface: make([]string, 4)}
+	names := func() (out []string) {
+		for _, row := range inst.listedApps(snap) {
+			out = append(out, snap.global.apps.cols.Display[inst.memo.rows[row]])
+		}
+		return
+	}
+	assert.Equal(t, []string{"Alpha", "beta", "Delta", "gamma"}, names())
+	inst.memo.listSort.Clicked(1)
+	assert.Equal(t, []string{"Delta", "gamma", "Alpha", "beta"}, names())
+	inst.memo.listSort.Clicked(1)
+	assert.Equal(t, []string{"Alpha", "beta", "Delta", "gamma"}, names())
+	inst.filter = "demo"
+	assert.Equal(t, []string{"Alpha", "beta"}, names())
+	inst.filter = "no such app"
+	assert.NotNil(t, inst.listedApps(snap), "nil would draw every row")
+	assert.Empty(t, names())
 }
 
 var _ app.AppI = newApp()
@@ -415,6 +463,8 @@ func TestPlayQueriesRunOnTheEngine(t *testing.T) {
 			{Pattern: chlocalbroker.SubjectExecAll, Direction: app.CapDirectionBoth, Reason: "test"},
 		}),
 	}, logger)
+	require.NoError(t, err)
+	_, _, err = e.Query(context.Background(), pairsPlaySql(operatorAgent), "TabSeparated")
 	require.NoError(t, err)
 	for _, key := range playSections {
 		sql, ok := playQuery(key, "github.com/stergiotis/boxer/apps/appstate", "apps/appstate")

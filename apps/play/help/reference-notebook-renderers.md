@@ -10,10 +10,11 @@ title: Notebook renderers
 # Notebook renderers
 
 A sealed notebook (ADR-0371) is a markdown report that holds its own data. A
-presentation cell in it is a `sql` fence with a renderer as its second word,
-and every renderer but `table` is one of play's result panes under its pane
-id. This page lists them with what each reads. How a pane behaves beyond its
-contract is in its section of the **Features** page.
+presentation cell in it is a `sql` fence with a renderer as its second word;
+every renderer except `table` and `kv` (built into the cell stack) and `marks`
+and `points` (from `notebookcells`) is one of play's result panes under its
+pane id. This page lists them with what each reads. How a pane behaves beyond
+its contract is in its section of the **Features** page.
 
 A cell only picks columns of a stored record and names them, so the names
 are how a record is fitted to a renderer:
@@ -34,10 +35,12 @@ records and nothing else.
 
 | Renderer | Reads | Also reads |
 | --- | --- | --- |
-| `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max` |
+| `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max`, `height`, `caption` |
+| `kv` | any columns, one labelled block per row (up to 24 rows) | a gloss in an alias, including `gloss/url` links |
 | `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; `label` to name each point; `tip` to add text to each point's hover; `lo` and `hi` together for each point's range; member `chart_opts` with `mark`, `orientation`, `log`, `step`, `colors`, `x_title` and `y_title` |
 | `series` | the first time column as the axis and every numeric column as a lane, whatever they are called | members `scores` and `spans` |
 | `timeline` | `_tl_time` | `_tl_time_end`, `_tl_lane`, `_tl_label`; member `bands` |
+| `marks` | `_tl_time` on one time axis, with numbered flags and a legend (up to 64 rows) | `_tl_time_end` for intervals, `_tl_label` to group rows by number and hue |
 | `dist` | `series`, `n`, `ps` and `qs`, one row per distribution | |
 | `graphview` | member `edges` with `source` and `target` | members `vertices` and `graph_opts` |
 | `network` | member `edges` with `source` and `target` | member `vertices` |
@@ -46,6 +49,7 @@ records and nothing else.
 | `icicle` | a `stack` array and a `value`; or `id`, `parent` and `value`, one row per node | |
 | `treemap` | as `icicle` | `color`, a number or a category |
 | `world` | a text column of ISO country codes or country names | a numeric column to fill by |
+| `points` | `lat` and `lon` in decimal degrees over country outlines (up to 512 points) | `label` to name each place |
 | `kanban` | `lane` and `title` | `subtitle`, `dot_<label>` tallies; member `lanes` |
 | `bowtie` | `top_event`, `side` and `path`, one row per barrier of a path | `step`, `barrier`, `status`, `evidence` |
 | `riskmatrix` | `id`, `p_lo`, `p_hi`, `impact_lo` and `impact_hi` | `name`, the four `inherent_*` columns |
@@ -67,9 +71,13 @@ SELECT * FROM edges
 
 - **Nothing is selected.** A click that would write a signal in play writes
   nothing, and a pane that reads a signal reads none.
-- **Controls last as long as the view.** A chart switched to bars is not
-  written into the notebook. The mark a chart starts with is the cell's to
-  name, in a `chart_opts` row: `bar`, `stacked`, `line`, `scatter` or
+- **A page shows the picture alone.** The row of controls above a pane, and
+  the line that counts what it drew, are there while the cell is open for
+  change and gone when it is read. What a picture leaves out, rows past a
+  cap or a label without room, is still said above it. What is
+  picked for a chart there, its mark, its direction or a log scale, is written
+  into its `chart_opts`; what is picked for another pane lasts until the
+  notebook is closed. `chart_opts` is one row, whose `mark` is `bar`, `stacked`, `line`, `scatter` or
   `range`, and `orientation` `horizontal` lays a bar, stacked or range
   chart on its side, `log` `true` starts the value axis on a log scale,
   and `step` names the series a line or scatter draws as step lines. A mark the result does not offer,
@@ -101,9 +109,9 @@ SELECT * FROM edges
   WITH chart_opts AS (SELECT 'scatter' AS mark)
   SELECT size AS x, score, model AS label, tip FROM sized
   ```
-- **`x_title` and `y_title` name the axes.** Without them the x axis is
-  titled `x`, after its column, and the value axis by its lane when there
-  is one lane, else not at all. The titles name the data's axes, so a
+- **`x_title` and `y_title` name the axes.** Without them the x axis has
+  no title, and the value axis is titled by its lane when there is one lane,
+  else not at all. The titles name the data's axes, so a
   horizontal chart draws `x_title` down the left, and the hover names the
   values by them:
 
@@ -160,9 +168,29 @@ SELECT * FROM edges
   WITH cell_opts AS (SELECT 'wind,blind' AS heat, 0 AS heat_min, 100 AS heat_max)
   SELECT model, wind, blind FROM by_model
   ```
-- **The wheel scrolls the page.** Over a `chart`, `series` or `dist` plot
-  the mouse wheel scrolls the notebook; Ctrl+wheel or a pinch zooms the
-  plot, and a drag still pans it.
+- **A cell can set its height.** Any presentation cell may add a
+  `cell_opts` member with a positive `height` in pixels to raise or lower
+  its box ceiling from the default:
+
+  ```sql chart
+  WITH cell_opts AS (SELECT 240 AS height)
+  SELECT t AS x, region AS series, p99 FROM readings
+  ```
+- **A cell can have a caption.** `cell_opts.caption` is a line of text under
+  the result. In the exported page it is also what a screen reader says of
+  the picture:
+
+  ```sql chart
+  WITH cell_opts AS (SELECT 'Lag at the 99th percentile, by region.' AS caption)
+  SELECT t AS x, region AS series, p99 FROM readings
+  ```
+- **A table writes a UTC time as briefly as it can.** A column of whole
+  hours reads `2026-11-02 14:00`, one of whole days `2026-11-02`, with `UTC`
+  under the header where there is a time of day. A time in another zone
+  keeps its offset.
+- **The wheel scrolls the page.** Over a `chart`, `series`, `dist` or
+  `graphview` plot the mouse wheel scrolls the notebook; Ctrl+wheel or a
+  pinch zooms the plot, and a drag still pans it.
 - **The time column must be a `DateTime64` or a `Date` in the record.**
   ClickHouse writes a plain `DateTime` to Arrow as an unsigned integer, and a
   pane then sees a number.

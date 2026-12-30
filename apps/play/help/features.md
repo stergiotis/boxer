@@ -209,10 +209,14 @@ value moves.
 The widget chosen for a slot depends on its shape:
 
 - **Time-range picker** — two DateTime parameters naming the bounds of one range
-  become a single Grafana-style range control (two expression fields, presets, a
-  timezone dropdown, an Apply button). Expressions like `now() - INTERVAL 1 HOUR`
-  are resolved to exact bounds when the host has wired the time-range evaluator;
-  the resolved values show beneath the control.
+  become a single Grafana-style range control (a From and a To field, quick
+  ranges, a timezone dropdown, an Apply button). The fields take a time as you
+  would write it: `2026-12-25 10:00`, `10:00` (today), `now`, `now-15m`,
+  `2 hours ago`, `today`, `yesterday`. A whole day in To includes that day, so
+  `2026-12-24` to `2026-12-25` covers both. A ClickHouse expression over
+  `anchor_now`, the instant of the click, works too. The exact bounds and the
+  length show beside the control, in its timezone; a range that ends before it
+  starts is refused, and the query keeps the one it had.
 - **Date/time pair** — the same pair falls back to two independent calendar
   pickers when the evaluator isn't available. The control says so when it is
   standing in.
@@ -766,7 +770,7 @@ an annealing schedule that starts high. **Colour by** fills nodes by any feature
 binned; **auras by cluster** draws a blob per HDBSCAN cluster with a legend, leaving
 low-probability members and noise out; **neighbour edges** shows the edges the layout
 runs on, off by default because they cover the picture. Drag pans and moves a node, ctrl+scroll zooms,
-**Fit** reframes; in the settings, **Re-lay-out** restarts the schedule and
+**Fit** or a double-click on empty canvas reframes; in the settings, **Re-lay-out** restarts the schedule and
 **Settle** runs it ahead.
 Click a node to select that row (it drives the Detail tab). Very large results are
 sampled (10000-row cap) so the exact k-NN stays interactive. HDBSCAN reads each
@@ -896,8 +900,15 @@ overlays shaded ranges: write a small `SELECT` returning `_tl_band_from` /
 `{tl_min:…}` / `{tl_max:…}` parameters — the Timeline publishes the events' time
 extent under those names as signals after each render.
 
-Clicking an event writes `selection`. Dragging on the strip under the axis
-brushes a window, published as `tl_from` / `tl_to`
+Drag to move through time and Ctrl+scroll to zoom; a double-click, or **Show
+all**, brings back the whole result. Events of one lane that overlap in time share
+its height. Pointing at an event says its times and its length, in UTC like the
+axis. Clicking an event writes `selection`, and a row selected in another pane is
+marked here; from a selected event the left and right arrow keys go along its
+lane, up and down to the next one, Escape clears.
+
+Dragging on the strip under the axis brushes a window, which the strip then
+names; a click on it clears the window. It is published as `tl_from` / `tl_to`
 (`DateTime64(3, 'UTC')`). With nothing brushed they hold an unbounded window, so
 a query filtering on `t BETWEEN {tl_from:DateTime64(3, 'UTC')} AND
 {tl_to:DateTime64(3, 'UTC')}` runs, and keeps every row, before any brush. The
@@ -922,7 +933,7 @@ ready-to-run example ("World choropleth (countries)").
 A message transcript (ADR-0239) over a result naming `ts`, `sender` and `body`
 columns, matched on the gloss label so `body@text/markdown` still claims `body`.
 Optional `id`, `reply_to`, `system`, `deleted`, `edited_at`, `status` and
-`conversation` columns add quote strips, centred system lines, deleted
+`conversation` columns add quote lines, centred system lines, deleted
 placeholders, edited marks, delivery checks and a conversation picker; a
 `reactions` CTE (`id`, `key`, `sender`) draws reaction pills under the bubble
 with the reactors on hover, and a `participants` CTE (`sender`, `name`,
@@ -935,7 +946,9 @@ dialogue, otherwise the group layout with names and initials discs. The
 newest messages are drawn (300 by default; **Older** above the first widens
 the window), the view follows the tail until you scroll up, and **Newest**
 pins it again. Clicking a bubble selects its row, driving Detail and Table;
-clicking a quote strip jumps to the quoted message. The **Snippets** library
+clicking the quote line above a reply jumps to the message it answers. The
+line above the transcript counts the messages, and **Newest** the ones that
+came while you were reading further up. The **Snippets** library
 carries a ready-to-run example ("Chat transcript").
 
 ### Cards
@@ -952,8 +965,8 @@ is refused by name rather than shown as something else.
 
 **Every other column is a fact** — a `label  value` line on the card through
 the column's gloss, inline face only, NULLs skipped, and `+k more` where they
-do not all fit; Detail is where the rest is read, and clicking a card selects
-its row there.
+do not all fit: its hover lists them, and clicking a card selects its row in
+Detail, where the whole row is read.
 
 **Each row can say what it is.** A text column named `<label>_gloss` holds the
 media type of that row's value in `<label>` — `content AS card_hero, mime AS
@@ -963,17 +976,17 @@ its own, and the Table, Detail and Chat read it too). A value that does not
 bind — `image/pgn`, `png` — is refused on that card, with the reason, not
 rendered as something plausible.
 
-An image hero is contained in a fixed-aspect box (16:9, 4:3 or 1:1 from the
-toolbar) — never cropped, stretched or scaled past its own size — and only a
+An image hero is contained in a fixed-aspect box (**Picture shape**: 16:9, 4:3
+or 1:1) — never cropped, stretched or scaled past its own size — and only a
 thumbnail the size of its box is kept, so a page costs thumbnails rather than
 originals. An
 `audio/wav` hero is the recording's waveform with play and pause; click the
 waveform to seek, and starting one recording stops the other. Every card on a
 page has the same height whatever it carries: long titles are cut at two lines
-and bodies at the density's budget (**S / M / L**), with the whole text on
-hover. The pager (12 / 24 / 48 / 96 cards) bounds what is decoded at once; a
-page fills in over a few frames rather than in one long one, cards scrolled
-out of view waiting until they are scrolled to. Arrow keys move the selection
+and bodies at the lines the **Card size** (S, M or L) has room for, with the
+whole text on hover. The pager (12 / 24 / 48 / 96 cards) bounds what is
+decoded at once; a page fills in over a few frames rather than in one long
+one, cards scrolled out of view waiting until they are scrolled to. Arrow keys move the selection
 once a card is clicked, turning the page at its edges; **PageUp** /
 **PageDown** turn it outright, and **Space** plays or pauses the selected
 recording. With nothing to draw the pane offers **publish sample
@@ -988,9 +1001,10 @@ line. Up to three `dot_<label>` integer columns add tallies drawn as coloured
 dots, and `countIf(…)` produces one. A dot column named `` `dot_open@warning` ``
 picks its colour from the tone vocabulary (`success`, `warning`, `error`,
 `info`, `accent`, `neutral`, `disabled`). Without a tone, the dots take
-success, warning and grey in column order. A tally of zero draws no dot. The
-board refuses a fourth dot column, a non-integer tally (`Float64`, `Decimal`)
-and an unknown tone by name.
+success, warning and grey in column order. A tally of zero draws no dot, and a
+card with more than twelve dots shows one per kind with its number. A card's
+hover says its tally in words. The board refuses a fourth dot column, a
+non-integer tally (`Float64`, `Decimal`) and an unknown tone by name.
 
 Lanes appear in the order rows first name them, so `ORDER BY` sets it. An
 optional `lanes` CTE with a `lane` column declares them instead, in its own
@@ -998,8 +1012,13 @@ row order, empty lanes included. A lane the rows use but the CTE leaves out is
 added at the end rather than dropped. An empty lane value is titled `(none)`.
 
 The board is read-only and caps at 2000 cards. The status line counts what it
-left out. Clicking a card writes `selection`, driving Detail and Table. The
-**Snippets** library has two boards: "Kanban board" and "ADR board".
+left out. The lanes share the pane where they fit and scroll sideways where
+they do not. Each lane scrolls on its own, so its title and count stay in view,
+and the count's hover gives the lane's share of the board. Clicking a card
+writes `selection`, driving Detail and Table. The arrow keys then walk the
+cards: **Up** and **Down** in the lane, **Left** and **Right** between lanes,
+**Page Up**, **Page Down**, **Home** and **End** further in the lane. A row
+selected in another pane is scrolled into view. The **Snippets** library has two boards: "Kanban board" and "ADR board".
 
 ### Bow-tie
 
@@ -1017,12 +1036,15 @@ Barriers are ordered by `step` and paths by the order rows first name them. A
 path with fewer barriers than the longest on its side keeps them next to the
 top event, so each column of barriers is the same distance from it. A status is
 drawn as a colour, an icon and a label together, and the legend above the
-diagram repeats the four. The pane refuses a `barrier` column without `step`
+diagram repeats the four. A threat or consequence whose path has no barrier
+tested effective says **No effective barrier**, and the status line counts
+them; a degraded barrier does not count as effective. The pane refuses a `barrier` column without `step`
 or `status`, two different top events, an unknown `side` or `status` word, and
 two barriers at one step of one path, naming the row. It reads at most 400
-rows. Drag pans, ctrl+scroll zooms. Clicking a barrier writes `selection` for
+rows. Drag pans, ctrl+scroll zooms, and **Fit**, shown once either has moved the
+diagram, returns to all of it. Clicking a barrier writes `selection` for
 its row, and clicking a threat or consequence writes it for the first row that
-names it. The **Snippets** library has the worked example, "Bow-tie".
+names it; the selected row's box is tinted and its path is traced. The **Snippets** library has the worked example, "Bow-tie".
 
 ### Risk matrix
 
@@ -1033,6 +1055,13 @@ is optional. `inherent_p_lo`, `inherent_p_hi`, `inherent_impact_lo` and
 `inherent_impact_hi`, all four or none, add the rating before controls; a NULL
 one means that risk has none. Every value must be positive — the axes are
 logarithmic — and a row that is not is skipped and counted in the status line.
+
+`appetite`, optional, is the loss a year each risk may carry, in the impact's
+unit; NULL or zero means none is stated. A risk expected to lose more — the
+geometric midpoint of its likelihood times that of its impact — is outside
+appetite: its dot is a diamond, and the status line and the key count it. When
+every stated appetite is the same amount, the continuous reading draws it as a
+line, and the risks outside it lie above.
 
 **Banded** places each risk by the geometric midpoints of its ranges in a 5×5
 of numeric bands (1%, 3%, 10% and 30% a year; steps of five around the
@@ -1046,13 +1075,15 @@ figures; clicking a risk writes `selection`. The pane reads at most 500 rows.
 Each dot carries its `id`. Risks rated alike share a spot; their ids are then
 placed around it, or a short way off on a dotted line, instead of over each
 other. An id with no room near its dot is left to the key at the right and to
-the dot's tooltip.
+the dot's tooltip. The key lists the risks outside appetite first, then by
+expected loss a year, as many as fit; pointing at a row rings its dot, and
+clicking it selects the risk. A narrow pane has no key.
 
 An amount's unit is what its column declares, through a gloss on the alias or
 the `gloss(…)` macro: `gloss/money` or any quantity gloss with a `unit`, such as
 `gloss/duration;unit=h`. The labels, the tooltips and the axis then use it; with
 no gloss the amounts are plain numbers, since nothing in the data says they are
-euros. `impact_lo`, `impact_hi` and the two inherent impact columns must agree:
+euros. `impact_lo`, `impact_hi`, the two inherent impact columns and `appetite` must agree:
 the pane refuses a result where they name different units, or where only some
 name one, and names the columns. A `-- play: gloss` rule or a rule set shows in
 Table but does not reach this pane, whose contract already gives each column an
@@ -1083,8 +1114,11 @@ line says so.
 Each row draws the tolerance as a line with the region past it shaded, and a
 point per scenario on a logarithmic time axis labelled in seconds, minutes, hours
 or days as each tick reads best; its label counts the scenarios
-that breach. Hovering a point shows the estimate against the tolerance;
-clicking one writes `selection` for its row. The **Snippets** library has the
+that breach and says how far the worst one is past the tolerance or short of
+it. A service with no estimate says so. Hovering a point shows the estimate
+against the tolerance, hovering a service's name its worst scenario, and
+hovering a scenario in the legend dims the others' points;
+clicking a point writes `selection` for its row. The **Snippets** library has the
 worked example, "Impact tolerance".
 
 ### Network
@@ -1103,9 +1137,13 @@ left-right. It reads **named CTEs, not the final `SELECT`**:
 
 The final `SELECT` is free for whatever the Table should show, often
 `SELECT * FROM edges`. The pane caps at 400 nodes and 1000 edges and says so.
-Clicking a node writes its id to `selection_key`, and clicking it again
-clears it. It does not move the row cursor, because a node is not a row of the
-result. The **Snippets** library shows the contract on two corpora ("Tables
+Clicking a node writes its id to `selection_key` and brings out its edges and
+neighbours; a second click, a click on empty canvas or Escape clears it. After a
+click the arrow keys go from node to node and Space selects. Home shows the
+whole graph; so does a double-click on empty canvas, which also clears the
+selection. The pointer on an edge shows which nodes it joins. Selecting does not move the row cursor, because a
+node is not a row of the result.
+The **Snippets** library shows the contract on two corpora ("Tables
 that share a schema", "Decision graph").
 
 ### Graphview
@@ -1131,7 +1169,9 @@ you can drag, zoom and pin. It honours more of the contract than Network:
   hover only, and `label_always` keeps the ones it marks drawn. An edge's
   `label` is placed the same way, after the nodes': beside the middle of the
   edge where that is free, and shown on hover when it has no room.
-- **Interaction.** `pick` and `selected` preselect a node. `fit` names the nodes
+- **Interaction.** The mouse and the keys work as in Network, and a drag moves
+  a node. On a map the keys and a double-click are the map's, and edges have no
+  tooltip. `pick` and `selected` preselect a node. `fit` names the nodes
   the camera frames. On edges, `id` distinguishes parallel edges, and `opacity`,
   `length` and `strength` tune the spring.
 
@@ -1187,8 +1227,10 @@ it is a Sankey laid out from the flows, and a cycle cannot be laid out. The
 **mode** control forces one or the other, and an alluvial without stages says
 which node lacks one. **fill** chooses polygons or columns (with an optional
 gradient), and **hide labels** clears the bars. The caps are 300 nodes and 1500
-flows. Hover reads a bar's in and out or a ribbon's share of the total, and a
-click pins it. A pinned bar writes its node id to `selection_key`, and a pinned
+flows. A bar's label carries its value where there is room. Hovering gives the
+whole name and value, and for a ribbon its share of what leaves its source and
+enters its target; a click pins. The wheel zooms and a drag pans, and **Whole
+diagram** goes back. Bars with the same label share a colour. A pinned bar writes its node id to `selection_key`, and a pinned
 ribbon or no pin writes the empty string. The **Snippets** library has three
 diagrams ("Flow diagram", "Where the disk went", "Query outcomes").
 
@@ -1210,10 +1252,20 @@ there. By exact name:
 One row that breaks the grid rules rejects the whole result, naming the row.
 The views are **ECDF**, **Shift** (when two or more series share one `ps`
 grid), **Boxen**, and **Histogram** (when every series carries the histogram
-columns, which the macro does not emit). The pane draws 32 series and
-confidence bands on up to three, then only on the selected one. Clicking a
-series chip writes `selection`, whose row is the series, and the selection is
-the baseline the shift function compares against. A Table click selects it too.
+columns, which the macro does not emit). The line beside the view buttons says
+how the view is read, and the line under the plot reads it at the pointer.
+The pane draws 32 series and confidence bands on up to three, then only on the
+selected one (on Shift, on the one whose chip is hovered).
+
+The series chips are the legend. Hovering one brings its curve forward, and
+clicking it writes `selection`, whose row is the series; so does a click on a
+curve or a column. The selection is the baseline the shift function compares
+against. A Table click selects it too. When all labels start with the same
+column name, the chips leave it out and the value axis has it.
+
+Where a few far values would squeeze everything else to the edge, the view
+opens on the body of the distributions and says that the far tails are outside
+it. A double-click on the plot shows all values.
 
 A shaded band holds the whole true curve with 95 % probability, for one series
 on ECDF and for one comparison on Shift; it is not a joint statement over all
@@ -1242,11 +1294,15 @@ two contracts, by exact name:
   first row.
 
 `value` is the node's **own** amount, not its subtree's. It must be a finite
-number ≥ 0, and a numeric string works too. An optional `unit` labels it. The
+number ≥ 0, and a numeric string works too. An optional `unit` labels it, and a
+gloss on the column (`` `value@gloss/bytes` ``) writes it as the Table does. The
 toolbar sets orientation (icicle or flame), sibling order (value, name,
 input), colour (branch, label, depth), a prune threshold, and labels. The caps
-are 20,000 frames and depth 256. Clicking a frame pins it and writes its label
-to `selection_key`. The **Snippets** library has "Where the bytes went in a
+are 20,000 frames and depth 256. Hovering a frame gives its whole name, its
+value, its share of the frame above and of the whole, and how much is its own.
+Clicking a frame fits it to the width, pins it and writes its label to
+`selection_key`. Clicking it again, or **Whole tree**, goes back to all of it,
+and clicking a frame above it goes back that far. The **Snippets** library has "Where the bytes went in a
 leeway table", "The same disk, as an icicle" and "One row per node".
 
 ### Treemap
@@ -1258,8 +1314,13 @@ parents take their children's value-weighted mean. A string `color` is a
 category; parents take it only when all their children agree, and categories
 past seven reuse hues. A forest is gathered under a root named `all`. The
 toolbar sets the colour reading (value or category, or depth) and how deep to
-show (drill, three, four, all). Drilling is a place in the view and is not
-published. Clicking a **leaf** pins it and writes its name to `selection_key`.
+show (drill, three, four, all). Hovering a cell gives its whole name, its value
+and its share of its container and of the whole. Clicking a container looks
+inside it, and the path above the picture goes back out. Drilling is a place in
+the view and is not published. Clicking a **leaf** pins it, rings it, and
+writes its name to `selection_key`; in a folded result every leaf of that name
+is ringed, since all of them match. Cells too small to draw are counted in the
+line above the picture.
 The **Snippets** library has "The same hierarchy as area, and a second measure"
 and "Rolling the tail up into its parent".
 
@@ -1467,7 +1528,8 @@ The reactive query-graph view (ADR-0097). It opens with the **system graph** —
 a live drawing of the whole reactive surface: constants and signals feed the
 buffer's query nodes, nodes feed the panel tabs, and panel writes loop back to
 the signals they set (accent edges). Unfilled signals tint amber; drag pans,
-ctrl+scroll zooms; clicking a query node observes it in the result panels.
+ctrl+scroll zooms, a double-click on empty canvas shows the whole graph; clicking
+a query node, or Space on it, observes it in the result panels.
 Below it, the **signals** section lists the live parameter values (see
 "Signals" above) and lets you set, add, or discard one; then each node of the
 last-run buffer follows as a collapsible entry — the final `SELECT` is the
@@ -1483,9 +1545,11 @@ draws the inside of one: sources — tables, sibling CTEs, subqueries, table
 functions — feed the join tree, and its output passes through the clause
 stages in evaluation order (`PREWHERE → WHERE → GROUP BY → HAVING → SELECT →
 QUALIFY → DISTINCT → ORDER BY → LIMIT`) into the result. Drag pans,
-ctrl+scroll zooms; the **layout** toggle flips left-right/top-down.
+ctrl+scroll zooms, a double-click on empty canvas shows the whole graph; the
+**layout** toggle flips left-right/top-down.
 
-Clicking a node highlights it and shows its clause text under the canvas; on
+Clicking a node highlights it with its neighbours and shows its clause text under
+the canvas; the arrow keys and Space go on from there, Escape clears it. On
 the statement lens the same click also tints that clause's bytes in the
 editor, for as long as the buffer still contains the statement that ran.
 
@@ -1639,20 +1703,24 @@ before it is set; `get_diagnostics` reads the buffer as it stands.
 ### Passes
 
 The pre-execute rewrite pipeline (ADR-0108, ADR-0119) over the statement Run
-would ship, drawn as a spine of passes in the order they apply. It is the same
+would ship, drawn as a line of passes in the order they apply; in a pane too
+narrow for one line it goes on in the next row. It is the same
 catalog a query can read as `keelson('sql_passes')`. Most of the client macros
 the Vocabulary lists are here: `descriptiveStatistics`, `docsearch`, the
 `LW_ID_*`, `LW_COMPONENT*`, `LW_GET*` and constructor families, `gloss()`, the
-lading snapshot functions, and leeway column-name resolution. Passes bound late
-to this client are drawn recessed.
+lading snapshot functions, and leeway column-name resolution. Late-bound passes,
+which are built for this client's connection, are drawn on a darker fill.
 
 Each pass is coloured by what it did to **this buffer**: rewrote it, left it
 alone, failed and was **skipped** (the statement ships without that rewrite,
 and Run is not blocked), or **declined** because the client's binding does not
-support it. A pass that took over 100 ms is amber. The line under the canvas
-counts each outcome and names every skipped or declined pass with the first line
-of its error, and Diagnostics has the full text. Clicking a pass shows its
-description, properties, provenance and outcome on this buffer. A **rewrite
+support it. A pass that took over 100 ms is amber. The badges under the canvas
+name the colours that are in it and count their passes. Pointing at a pass
+shows what comes before and after it and what it did to this buffer; clicking
+one shows its description, properties, provenance and outcome under the
+canvas, and clicking it again, or beside it, closes that. A line below counts
+each outcome and names every skipped or declined pass with the first line
+of its error, and Diagnostics has the full text. A **rewrite
 cost** section breaks the last Run into compile, server and transfer time and
 the rewrite into its passes. Play's own steps (parameter extraction, SQL-valued
 parameter splicing, the **Show conditions as columns** rewrite, appending `FORMAT`) appear in
@@ -1918,6 +1986,19 @@ EUR, USD, GBP and JPY show their symbol, `€12.5k`, because each names one
 currency on its own; every other code shows as itself, `CHF 950`, including the
 ones that share a `$`, a `¥` or a `kr`. It formats and does not convert. It has
 no affinity: being a number does not make a column an amount, so declare it.
+
+`gloss/percent` is a share of a whole: `` AS `ratio@gloss/percent;unit=share` ``
+where 1 is all of it, `unit=percent` where 100 is. The unit is required, since
+0.5 does not say whether it is a half or half a percent. The face has one
+decimal, and up to three near 0 and 100, so that 99.95% does not read as 100%.
+
+The panes that draw a column as areas, widths and positions write its values by
+the same gloss: `value` in Treemap, Icicle and Sankey, a numeric `color` in
+Treemap, `qs` in Distribution, and the amounts of the risk panes. It goes before
+a result's own `unit` and `color_unit`. The axis of Icicle and Distribution is
+written in bytes, in percent or in seconds where the gloss is `gloss/bytes`,
+`gloss/percent` or `gloss/duration;unit=s`; under another gloss its ticks stay
+bare numbers.
 
 `gloss/regexp` shows a stored pattern as a pattern. A rule table's match
 column, a router's dispatch column, a redaction policy: patterns nobody

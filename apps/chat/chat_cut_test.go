@@ -230,3 +230,80 @@ func TestWithoutRetriesAnAnswerCutShortStands(t *testing.T) {
 	assert.Equal(t, "The report so far", res.final.Content)
 	assert.Len(t, model.seen, 2)
 }
+
+// emptyNotes counts the notes of an empty call in a request.
+func emptyNotes(req openaichat.CompletionRequest) (n int) {
+	for _, m := range req.Messages {
+		if m.Role == openaichat.ChatRoleSystem && (m.Content == emptyNote(true) || m.Content == emptyNote(false)) {
+			n++
+		}
+	}
+	return
+}
+
+func TestTheNoteOfAnEmptyCall(t *testing.T) {
+	assert.Equal(t, "Your last answer was empty: it held no text and no tool call, only reasoning, and that reasoning is lost. A tool call or an answer written inside your reasoning reaches nobody. Finish your reasoning first, then call the tool or give your answer.", emptyNote(true))
+	assert.Equal(t, "Your last answer was empty: it held no text and no tool call. Call a tool or give your answer.", emptyNote(false))
+}
+
+// A call that ended of itself with a tool call written inside its reasoning
+// is asked again: the turn goes on to its answer, and the note comes last.
+func TestAnEmptyCallIsAskedAgain(t *testing.T) {
+	p := defaultProfile()
+	p.CutRetries = 2
+	setProfileForTest(t, p)
+	model := &scriptedModel{replies: []openaichat.CompletionResponse{
+		toolCall("a1", "no_such_tool", `{}`),
+		{Reasoning: "Next page.\n<tool_call>\n<function=play_query>\n</function>\n</tool_call>", Content: " \n", FinishReason: "stop"},
+		toolCall("a2", "no_such_tool", `{}`),
+		{Content: "Here is the report.", FinishReason: "stop"},
+	}}
+	coord, cli, req := elapsedRig(t, model)
+	res, err := runTurn(context.Background(), cli, coord, req, nil)
+	require.NoError(t, err)
+	require.Empty(t, res.stopped)
+	assert.Equal(t, "Here is the report.", res.final.Content)
+	require.Len(t, model.seen, 4)
+	assert.Zero(t, emptyNotes(model.seen[1]))
+	again := model.seen[2].Messages
+	assert.Equal(t, emptyNote(true), again[len(again)-1].Content)
+	assert.Equal(t, model.seen[1].Messages, again[:len(again)-1], "what the empty call was sent is sent again")
+	assert.Equal(t, 1, emptyNotes(model.seen[3]), "the note is not said again")
+}
+
+// Without retries, and past them, an empty call stops the turn: it does not
+// stand as the turn's answer.
+func TestAnEmptyCallIsNoAnswer(t *testing.T) {
+	for retries, calls := range []int{2, 3} {
+		p := defaultProfile()
+		p.CutRetries = retries
+		setProfileForTest(t, p)
+		model := &scriptedModel{replies: []openaichat.CompletionResponse{
+			toolCall("a1", "no_such_tool", `{}`),
+			{Reasoning: "Next page.", FinishReason: "stop"},
+			{Reasoning: "Next page.", FinishReason: "stop"},
+			{Content: "never asked for", FinishReason: "stop"},
+		}}
+		coord, cli, req := elapsedRig(t, model)
+		res, err := runTurn(context.Background(), cli, coord, req, nil)
+		require.NoError(t, err)
+		assert.Equal(t, emptyStopped, res.stopped, "%d retries", retries)
+		assert.Len(t, model.seen, calls, "%d retries", retries)
+	}
+}
+
+// A call cut at its ceiling and an empty one after it are two in a row.
+func TestCutAndEmptyCallsShareTheLimit(t *testing.T) {
+	p := defaultProfile()
+	p.CutRetries = 1
+	setProfileForTest(t, p)
+	model := &cuttingModel{scriptedModel: &scriptedModel{replies: []openaichat.CompletionResponse{
+		toolCall("a1", "no_such_tool", `{}`),
+		{FinishReason: "stop"},
+	}}, cut: map[int]string{1: "length"}, tokens: 4096}
+	coord, cli, req := elapsedRig(t, model)
+	res, err := runTurn(context.Background(), cli, coord, req, nil)
+	require.NoError(t, err)
+	assert.Equal(t, emptyStopped, res.stopped)
+	assert.Len(t, model.seen, 3)
+}

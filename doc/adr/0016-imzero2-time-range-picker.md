@@ -178,6 +178,19 @@ ADRs are append-only; supersession is recorded, not deleted.
 
 ## Updates
 
+### 2026-12-25 — A bound can be written as a person writes it
+
+The From and To fields took ClickHouse expressions only, and a bare `2026-12-25` is one: it evaluates
+to the number 1989. `ReadBound` now turns the plain forms (`now-15m`, `2 hours ago`, `yesterday`, a
+date, a clock time) into the expression the evaluator runs, and leaves any other text as it was. It
+runs inside `Evaluator.Eval`, so every caller of the evaluator reads them. A whole day in the To
+field includes that day, as Grafana rounds it.
+
+The expression stays the source of truth: the plain text is what the field holds and what is packed
+on the wire. `presets.DefaultWords` offers the ranges of `DefaultGrafana75` in that spelling, so a
+quick range shows in the fields how to write another; the SQL registry stays for hosts that read the
+bounds themselves.
+
 ### 2026-09-28 — anchor_now is handed over as an instant, not a wall-clock string
 
 The Decision's `WITH toDateTime64('2026-04-27 12:00:00.000', 3, 'UTC')`

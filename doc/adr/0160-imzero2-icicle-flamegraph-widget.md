@@ -585,6 +585,19 @@ did, rather than dropping it; it is dropped, and an empty key published, only
 where the path leads nowhere. The re-run a pin causes in a Live query reading
 `selection_key` used to undo the pin (ADR-0166 Update of this date).
 
+### 2026-12-25 — labels stay in view, and a click is its own way back
+
+Zooming to a frame keeps its ancestors above it (SD3), but their labels sat at
+their true left edge, off screen, so the picture lost the context it kept the
+rows for. A label now stays inside the visible part of its frame. Clicking the
+frame that already fills the value axis goes back to the whole tree, and
+`Renderer.Zoomed` with `Opts.ResetView` lets a host put a button beside it, as
+the `play` pane does with "Whole tree". The double-click fit is unchanged.
+
+The frame under the pointer has a tooltip with its shares and its own part, and
+visible frames have accessible names, up to a cap. The corner coordinate readout
+is off.
+
 ## References
 
 ### Method sources (clean room — papers and public documentation only)

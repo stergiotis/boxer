@@ -299,3 +299,37 @@ func TestChartCategoricalGridTopDownAndZBounds(t *testing.T) {
 	assert.Equal(t, 90.0, d.grid.values[0], "first categorical y sits at the top row")
 	assert.Equal(t, 20.0, d.grid.values[1], "second categorical y sits at the bottom row")
 }
+
+func TestChartIntTicksOverflowAndBoundsValidation(t *testing.T) {
+	vals, labels := chartIntTicks(1e18, 1e18+5)
+	assert.Nil(t, vals)
+	assert.Nil(t, labels)
+
+	vals, labels = chartIntTicks(-1e308, 1e308)
+	assert.Nil(t, vals)
+	assert.Nil(t, labels)
+
+	t.Cleanup(egui2test.Install())
+	d := NewChartDriver(c.NewWidgetIdStack())
+	opts := chartRecord(t, arrow.NewSchema([]arrow.Field{
+		{Name: "log", Type: arrow.BinaryTypes.String},
+		{Name: "y_min", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "y_max", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "x_min", Type: arrow.BinaryTypes.String},
+	}, nil), func(b *array.RecordBuilder) {
+		b.Field(0).(*array.StringBuilder).Append("bogus")
+		b.Field(1).(*array.Float64Builder).Append(100)
+		b.Field(2).(*array.Float64Builder).Append(10)
+		b.Field(3).(*array.StringBuilder).Append("nope")
+	})
+	defer opts.Release()
+	ocAny, reason := (chartPanel{driver: d}).AcceptForChannel(chChartOpts, opts.Schema(), nil)
+	require.Empty(t, reason)
+	d.readOpts(opts, ocAny.(chartOptsClaim))
+	assert.False(t, d.optsYMinSet)
+	assert.False(t, d.optsYMaxSet)
+	joined := d.statusLine()
+	assert.Contains(t, joined, "xy")
+	assert.Contains(t, joined, "y_max")
+	assert.Contains(t, joined, "x_min")
+}

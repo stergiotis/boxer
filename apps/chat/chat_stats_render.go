@@ -20,7 +20,7 @@ const (
 	statsScrollPx float32 = 18
 	statsPlotH    float32 = 150
 
-	tipOpenStats = "Publish the statistics as the ad-hoc datasets chat_turns and chat_calls, the agent surface as chat_surface and the flow as chat_flow, and open play on them. A later press republishes."
+	tipOpenStats = "Publish the statistics as the ad-hoc datasets chat_turns and chat_calls, the context length and compaction history as chat_context, the agent surface as chat_surface and the flow as chat_flow, and open play on them. A later press republishes."
 )
 
 var (
@@ -41,6 +41,7 @@ func (inst *App) renderStatsTab(pane float32) {
 	}
 	inst.renderFlow(w)
 	inst.renderSurface(w)
+	inst.renderContext(w)
 	inst.renderTokenStats(w)
 	c.Separator().Send()
 	busy := inst.handover.Snapshot().State == bgjob.StateRunning
@@ -126,6 +127,10 @@ func (inst *App) openStats() {
 	if inst.flow.conv == inst.conv.id {
 		flow = inst.flow.model
 	}
+	var ctxHist *contextModel
+	if inst.ctxView.conv == inst.conv.id {
+		ctxHist = inst.ctxView.model
+	}
 	if bus == nil {
 		inst.handoverNote = ""
 		inst.problems.Report(sourceHandover, problems.Problem{Code: "no_bus", Anchor: anchorAnalytics,
@@ -135,7 +140,7 @@ func (inst *App) openStats() {
 	inst.handoverNote, inst.handoverTitle = "", "open the chat statistics in play"
 	inst.handover.Start(inst.tasks, bgjob.Spec{Kind: "chat-stats-handover", Title: inst.handoverTitle},
 		func(ctx context.Context) (note *string, err error) {
-			n, err := openStatsInPlay(ctx, bus, pubs, snap, cells, flow)
+			n, err := openStatsInPlay(ctx, bus, pubs, snap, cells, flow, ctxHist)
 			if err != nil {
 				return
 			}

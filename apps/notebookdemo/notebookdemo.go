@@ -111,7 +111,7 @@ func (inst *App) build() {
 		return
 	}
 	registered := &paneEntry{key: keyRegistered, label: "The report sample, by its slug",
-		how: "notebooklet.Embed(\"report\", …): a notebook of a registered book, the same document the launcher lists as a notebooklet. It shows what it stores until Run live."}
+		how: "notebooklet.Embed(\"report\", …): a notebook of a registered book, the same document the launcher lists as a notebooklet. It shows what it stores until Run."}
 	own := &paneEntry{key: keyOwn, label: "A notebook of the host's own",
 		how: "notebook.NewEmbedded(text, …): a document this app wrote, which no launcher lists. It stores nothing, so it runs when the window opens."}
 	inst.panes = []*paneEntry{registered, own}
@@ -138,9 +138,11 @@ func (inst *App) embed(e *paneEntry, build func() (*notebook.EmbeddedPane, error
 // tasks of this window's.
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
-	if inst.panes == nil {
-		// The instance's board, before the panes are handed it.
-		inst.problems = problems.Attach(ctx)
+	inst.problems = problems.Attach(ctx)
+	for _, e := range inst.panes {
+		if e.pane != nil {
+			e.pane.SetProblems(inst.problems, e.key)
+		}
 	}
 	inst.build()
 	for _, e := range inst.panes {
@@ -165,6 +167,13 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.build()
+	// Poll hidden panes so RunOnMount and off-tab run_pane calls land even
+	// while another pane is shown.
+	for i, pe := range inst.panes {
+		if i != inst.shown && pe.pane != nil && pe.pane.Poll() {
+			c.RequestRepaint()
+		}
+	}
 	c.Label("This window is a host. The row below is its own; the notebook under the line is a pane it embeds, " +
 		"drawn by the same constructor the notebook window and a notebooklet use, under this app's capabilities.").Wrap().Send()
 	for range c.HorizontalTop().KeepIter() {
@@ -206,7 +215,7 @@ func (inst *App) renderHostRead(e *paneEntry) {
 		row("runs attributed to", e.pane.Identity())
 		row("reading", st.Reading)
 		if !st.RunAt.IsZero() {
-			row("computed", st.RunAt.Format(time.DateTime)+" · "+strconv.Itoa(st.Records)+" records in "+strconv.FormatInt(st.TookMs, 10)+" ms")
+			row("computed", st.RunAt.Local().Format(time.DateTime)+" · "+strconv.Itoa(st.Records)+" queries in "+strconv.FormatInt(st.TookMs, 10)+" ms")
 		}
 		if st.LastErr != "" {
 			// The verbatim error is the board's, in the row above.

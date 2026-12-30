@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker/presets"
 )
 
@@ -80,6 +81,40 @@ func TestRegistryInsertionOrder(t *testing.T) {
 	for i := range got {
 		if got[i] != want[i] {
 			t.Errorf("position %d: got %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+// The two registries offer the same ranges under the same labels. The end of a
+// past period is spelt as the period's own end, where the SQL names the start
+// of the one after it.
+func TestDefaultWordsMeansTheSameRanges(t *testing.T) {
+	sameEnd := map[string]string{
+		"addDays(toStartOfDay(anchor_now - INTERVAL 1 DAY), 1)":       "toStartOfDay(anchor_now)",
+		"addDays(toStartOfDay(anchor_now - INTERVAL 2 DAY), 1)":       "toStartOfDay(anchor_now - INTERVAL 1 DAY)",
+		"addDays(toStartOfDay(anchor_now - INTERVAL 7 DAY), 1)":       "toStartOfDay(anchor_now - INTERVAL 6 DAY)",
+		"addDays(toStartOfWeek(anchor_now - INTERVAL 7 DAY), 7)":      "toStartOfWeek(anchor_now)",
+		"addMonths(toStartOfMonth(anchor_now - INTERVAL 1 MONTH), 1)": "toStartOfMonth(anchor_now)",
+		"addYears(toStartOfYear(anchor_now - INTERVAL 1 YEAR), 1)":    "toStartOfYear(anchor_now)",
+	}
+	sql, words := presets.DefaultGrafana75().All(), presets.DefaultWords().All()
+	if len(sql) != len(words) {
+		t.Fatalf("%d SQL presets, %d in words", len(sql), len(words))
+	}
+	for i, p := range words {
+		if p.Label() != sql[i].Label() {
+			t.Fatalf("preset %d is %q and %q", i, sql[i].Label(), p.Label())
+		}
+		from, ok := timerangepicker.ReadBound(p.FromSQL(), false)
+		if !ok || from != sql[i].FromSQL() {
+			t.Errorf("%s: from %q reads as %q, want %q", p.Label(), p.FromSQL(), from, sql[i].FromSQL())
+		}
+		to, ok := timerangepicker.ReadBound(p.ToSQL(), true)
+		if same, found := sameEnd[to]; found {
+			to = same
+		}
+		if !ok || to != sql[i].ToSQL() {
+			t.Errorf("%s: to %q reads as %q, want %q", p.Label(), p.ToSQL(), to, sql[i].ToSQL())
 		}
 	}
 }

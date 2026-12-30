@@ -60,7 +60,7 @@ func TestInProcess_TrivialQuery(t *testing.T) {
 
 func TestInProcess_RefusalIsAServerError(t *testing.T) {
 	c, _ := trivialClient(t)
-	status, body := post(t, c, "http://keelson.invalid/query", "SELECT name FROM system.tables")
+	status, body := post(t, c, "http://keelson.invalid/query", "SELECT count() FROM keelson('env') GROUP BY name")
 	// The chhttp envelope: plain text, and no engine code, since none exists
 	// to report.
 	assert.GreaterOrEqual(t, status, 400)

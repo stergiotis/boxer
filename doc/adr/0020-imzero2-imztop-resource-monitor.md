@@ -254,6 +254,14 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 
 ## Updates
 
+### 2026-12-24 — The window in two strips, with the vital figures on top
+
+The window is called *System monitor*; the id and the launch name stay `imztop`. The dock no longer has a narrow right column. The resources are one strip over the full width and the processes, with the process map, a second and taller one under it, so that neither the tab strip nor the table is cut at 900 points. The top row holds Freeze, Replay and the figures that hold on every tab (CPU, memory, swap, GPU, disk, network). The replay phase, the problems and the age of the sample are in a status row. Smoothing and the tree are in a *View* menu, and the commands over time in a *Time* menu (`App.RenderMenus`).
+
+- The process table starts with the name and spells its columns out. The tint stops at one full core, above which it showed the palette's out-of-range colour.
+- Under the light theme the heat colours run the other way (`cpuHeatmapPalette`), so that busy stands off the ground in both themes.
+- The disk total leaves out loop devices (`sumDiskIO`): a loop device's file is on another listed device, whose rate already holds the same traffic. The `disk_read` and `disk_write` series of `get_history` and the disk rates of `get_overview` change accordingly.
+
 ### 2026-12-18 — SlidingWindow moved to `public/containers/slidingwindow`
 
 The shared `Window[T]` buffer moved from the observability subtree to [`public/containers/slidingwindow`](../../public/containers/slidingwindow/slidingwindow.go), and `imztop`'s local alias wrapper was deleted so the samplers import `slidingwindow` directly. The path link in the 2026-05-21 entry below was updated accordingly; `status` and `reviewed-date` are not re-stamped.

@@ -25,6 +25,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/data/passreg"
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonsql"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryengine"
@@ -714,11 +715,16 @@ func (inst *Client) engineFor(dec dispatchDecision) (eng *chserver.Engine, err e
 	if err != nil {
 		return
 	}
+	var bearer string
+	if ep := introspect.LocalQueryEndpoint(); ep != "" && target == ep {
+		bearer = introspect.LocalQueryToken()
+	}
 	eng, err = chserver.New(chserver.Config{
-		Endpoint:   target,
-		User:       inst.cfg.User,
-		Password:   inst.cfg.Password,
-		HTTPClient: inst.http,
+		Endpoint:    target,
+		User:        inst.cfg.User,
+		Password:    inst.cfg.Password,
+		BearerToken: bearer,
+		HTTPClient:  inst.http,
 		// Two ways an endpoint may see sealed plaintext (ADR-0145 §SD5):
 		// it IS this process's plane — exempt by identity, since the string
 		// was minted by a server this process started, which is not the same

@@ -156,6 +156,18 @@ type Path struct {
 	Source int
 }
 
+// Open reports whether no barrier on the path is tested and effective: it has
+// none, or each is degraded, failed or untested. Nothing proven stands between
+// that threat and the top event, or between the top event and that consequence.
+func (inst Path) Open() bool {
+	for _, b := range inst.Barriers {
+		if b.Status == StatusEffective {
+			return false
+		}
+	}
+	return true
+}
+
 // Model is one bow-tie: the top event, the threats that lead to it and the
 // consequences that follow from it. It is the host's data and carries no UI
 // state.
@@ -171,6 +183,18 @@ func (inst *Model) Paths(side SideE) []Path {
 		return inst.Consequences
 	}
 	return inst.Threats
+}
+
+// OpenPaths counts the threats and consequences whose path is Open.
+func (inst *Model) OpenPaths() (n int) {
+	for _, paths := range [2][]Path{inst.Threats, inst.Consequences} {
+		for _, p := range paths {
+			if p.Open() {
+				n++
+			}
+		}
+	}
+	return
 }
 
 // Row is one element of a path, the shape a table of bow-tie data has: the

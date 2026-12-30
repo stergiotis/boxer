@@ -388,6 +388,12 @@ brings the strip back. Such a leaf has no strip to drag it by, so use it for
 views that stay where they are declared (the chat's transcript and composer).
 In a dock with such a tab the tabs' context menus are off.
 
+The dock draws each pane's frame, rounded and whole, and a gap between panes
+that turns into a line under the pointer (`interpreter/dock_frame.rs`). A tab
+body draws no frame of its own around everything in it. A panel inside a
+window (`PanelTopInside` and its siblings) has no fill: the window is the
+ground.
+
 A dock inside another dock's tab works (play's Schema tab, the chat's
 document): give the outer tab `TabNoScroll`, so the inner dock gets the leaf's
 height rather than a scroll area's.
@@ -967,6 +973,8 @@ APIs with `egui::Ui` callbacks (like `egui_table::TableDelegate`) use `WithDefer
 * **The Symptom:** In a toolbar of mixed controls the first ones, usually a caption, a combo box or a check box, stand a few pixels higher than the buttons after them. The layout check `row` reports it.
 * **The Cause:** egui centres each item of a horizontal layout in the height the row has *so far*, and starts that height at `interact_size.y`. The IDS spacing makes that less than a button is high, so the first taller item moved the centre line and the items before it stayed where they were.
 * **The Pattern:** **Use `c.Horizontal()`, and put the captions in it as they come.** The client starts the row, and sizes the combo boxes, check boxes and sliders in it, at a button's height (`style/row.rs` in `imzero2_egui`); the same holds for `c.HorizontalLeftToRight()` and `c.HorizontalWrapped()`. A column or a grid inside the row has its usual spacing again.
+  * **A row written without a row container is not a row.** Controls drawn one after another in a pane, or in a `c.HorizontalTop()` because it was there, do not share a centre line; a toolbar is always inside `c.Horizontal()` or, where it may need two lines, `c.HorizontalWrapped()`.
+  * In `c.HorizontalWrapped()` a `c.HoverText`, `c.AccessibleRegion`, `c.HoverUi` or `c.EnabledUi` scope and a badge go to the next line as one when the rest of the line is too short for them (`style::row::scope`). A scope taller or wider than a line still starts where the row is.
   * `c.HorizontalTop()` aligns the top edges. It is for columns of different heights beside each other. A label beside a button in it sits at the button's top edge, so it is not a way to straighten a toolbar.
   * A line of text in a box of fixed height, such as a two-line `endETable` row, is not a row of controls: started at a button's height it pushes what is under it out of the box, past the row's highlight. Use `c.HorizontalTop()` for a name with an icon and badges; they are all about a line of text high.
   * An item taller than a button (a multi-line editor, a picture) still moves the line for what follows it. Put it first in the row, or beside the row.
@@ -983,6 +991,21 @@ APIs with `egui::Ui` callbacks (like `egui_table::TableDelegate`) use `WithDefer
       c.Label("colour").Send()
       if c.Button(ids.PrepareStr("value"), c.Atoms().Text("value").Keep()).SendResp().HasPrimaryClicked() { ... }
   }
+  ```
+
+## Label Wider Than Its Pane (Text Cut at a Pane's Edge)
+* **The Symptom:** The end of a sentence, or the last columns of a grid, are missing at the right edge of a dock pane or a side panel. In a wide window everything is there. The layout check `cut` reports it as `past pane`.
+* **The Cause:** A label in a horizontal row, a `c.Grid` or an `.Extend()`ed text is as wide as its text, whatever the pane is. The pane clips it, and nothing scrolls.
+* **The Pattern:** Put prose on a line of its own, where it wraps, or in `c.HorizontalWrapped()`; `.Truncate()` with the whole text on hover for a name or a path; a `recordtable` for anything with columns, with `Input.PaneWidth` and `Column.From` where not all of them fit.
+
+## Dock Share That Depends on the Window (a Declared Fraction Is Read Once)
+* **The Symptom:** A side pane is a good width in a large window and too narrow to use in a small one, or the reverse.
+* **The Cause:** `dock.Split` takes a fraction, and the host builds the layout from it the first time it sees the dock. After that the person's drags hold, and another fraction in a later frame changes nothing.
+* **The Pattern:** Work the fraction out from the width the pane needs and the width of the window, before the dock is first drawn: hold the dock back for the one frame until `c.CapturePaneSize` has answered. Choose it for the smallest window the app supports if only one number is wanted.
+  ```go
+  // The list needs about 320 points, in a window of any width.
+  frac := min(0.5, 320/max(paneW, 1))
+  _ = dock.Split(root, c.DockLeft, frac, listID)
   ```
 
 ## Oversized, Off-Centre Glyph (Affordance Text Escaping to the Fallback Font)
@@ -1386,12 +1409,27 @@ c.PaintHitCircle(ids.PrepareSeq(uint64(i)), x, y, r+2).   // also PaintHitRect, 
 ```
 
 - **The host hit-tests, Go does not.** Of the regions under the pointer, the one declared **last** wins; the winner's tooltip shows at the pointer in egui's tooltip layer — above the page, not clipped by the canvas, no tooltip delay. Do not read the canvas cursor back and re-test geometry in Go, and do not paint a tooltip into the canvas: that was the pattern this replaced, and it was a frame late and cut off at the canvas edge.
+- **A tooltip's text may change under a resting pointer.** The tooltip follows it, wider or narrower, as long as the region keeps its id. An id made from the text or from a figure in it opens a new tooltip each time, which flickers over live data.
 - **Read-back is by the region's id**, like a widget: `SendResp()` returns last frame's `HasHovered` (the winner only), `HasPrimaryClicked` (a click on it, or Enter/Space while focused) and `HasFocus`. The id must be stable across frames — an ordinal under the view's own scope is fine.
 - **Rich body:** `.TooltipUi(func(){ … })` captures ordinary widgets (a `Grid`, `LabelAtoms`) as a deferred block, drawn under the label and text.
 - **Accessibility:** a labelled region is a node (role `unknown`, its label as name, bounds clipped to the canvas), so a scene can `{"do":"hover","name":…,"role":"unknown"}` a mark instead of aiming at pixels. `.Focusable()` makes it a Tab stop that shows its tooltip and a focus ring while focused; it is opt-in because a dot plot would otherwise add dozens of stops.
 - **Hover only.** A region never takes a click or a drag from the canvas or a `PaintSenseRegion` under it; no region wins while anything is being dragged. Inside a `paintAbsoluteOverlay` regions are dropped with a warning.
 - **ImPlot `Custom` items** declare regions from the closure with `d.Ids`, scoped per item: `c.PaintHitCircle(d.Ids.PrepareSeq(uint64(i)), d.T.PxX(x), d.T.PxY(y), r)`. No second `CustomUnclipped` closure redoing the geometry.
-- **When not to use it:** a widget that already picks in Go over its own registers for click and drag (graphview, `layeredgraph/view`, ADR-0228 §SD6) gains nothing for picking; a region still buys it a tooltip and an accessibility node — `layeredgraph/view` takes them per node through `RenderOpts.NodeRegion`, keeping its pick. Each region costs a few bytes on the wire, an r7 entry, and an egui widget when labelled — fine for hundreds of marks, not for a ten-thousand-point scatter.
+- **When not to use it:** a widget that already picks in Go over its own registers for click and drag (graphview, `layeredgraph/view`, ADR-0228 §SD6) gains nothing for picking; a region still buys it a tooltip and an accessibility node — both take them for the names of their nodes, up to a few hundred, keeping their pick (`layeredgraph/view` lets the host declare its own through `RenderOpts.NodeRegion`). Each region costs a few bytes on the wire, an r7 entry, and an egui widget when labelled — fine for hundreds of marks, not for a ten-thousand-point scatter.
+
+### 14.5 A painted widget, checked
+
+What egui does for a button nobody does for a mark that is painted. Before calling a painted widget done:
+
+- **Text is measured, not estimated by its length.** `textmetrics` (or `implot.Elide` for a caption in a plot) says how wide a text is in the face it is drawn in; `textmetrics.Elide` cuts it. Do not write another `shorten`. What was cut is in the tooltip.
+- **Numbers come from one place.** A default formatter is `humanfmt.Number`, `Compact`, `Percent`, `Share`, `Bytes` or `Span`. A widget whose numbers have a unit takes a `FormatValue func(float64) string` from its caller; an app that has the column passes the column's gloss (`gloss.NumberFormat`, ADR-0186).
+- **Every mark a person points at has a hit region** with a `Label` (§14.4), at most a few hundred of them, and an id made from what the mark stands for or its ordinal, never from text that changes.
+- **Hover changes nothing about the layout.** A readout has a line of its own that is there when nothing is hovered, and says what to do then.
+- **Data that is replaced while it is looked at** leaves the selection, the zoom and the tooltip where they were, keyed by what they stand for; see V6 in the keelson-ux skill.
+- **Keys, where the widget takes focus** (`Focusable`, `CaptureKeys`): arrows move, Home and End go to the ends (on a two-dimensional canvas Home shows everything), Enter does what a click does (Space alone where the app has a chord on Enter: a capture takes a key with any modifier), Escape goes back one step (clears the selection, leaves the drill), and is left to the window when there is nothing to go back from.
+- **Gestures**: a drag moves, Ctrl+scroll zooms, a double-click shows everything again. The plain wheel scrolls the page the widget is on, unless the widget owns its pane.
+- **One hint line** names the gestures that cannot be seen, in the words the other widgets use.
+- **Looked at** in the dark and the light theme, at a third of the width it was made for, with no data, one item and too many.
 
 ## 15. Binding an External egui Widget Library
 
@@ -1611,7 +1649,7 @@ Treat it as the canonical recipe for "rounded, padded, coloured text pill" — a
 | `Tone(badge.ToneE)`          | Semantic colour family — Neutral / Primary / Success / Warning / Error / Info |
 | `Variant(badge.VariantE)`    | Solid (filled) / Soft (translucent) / Outline (border) / Ghost (text-only). `Send` draws Solid and Outline as Soft: they share a button's colours, so they are for clickable badges ([ADR-0273](../../adr/0273-imzero2-ids-button-kinds.md) SD5). |
 | `Size(badge.SizeE)`          | Sm (default) / Md / Lg — adjusts inner padding, corner radius, font scale |
-| `Icon(string)`               | Prefixes label with a glyph (typically an `icons.Icon*` affordance glyph) |
+| `Icon(string)`               | Prefixes label with a glyph (typically an `icons.Icon*` affordance glyph). The accessibility tree reads the label without it, so a scene waits for the word alone. |
 | `Selected(bool)`             | Forces "pressed" look (Solid + tone stroke) regardless of Variant — `SendResp` only, for filter chips; `Send` ignores it |
 | `Strong()` / `Monospace()`   | Bold / monospace label. Monospace is recommended for numeric counts. |
 | `Pill()`                     | Forces full-rounding (corner = 100 px, egui clamps to half-height). Use for notification dots / status pills. |
@@ -1947,9 +1985,9 @@ What to know before using it:
   questions over the adjacency the derivation already builds — over the
   *universe*, so a hidden node is still a neighbour — each with its own
   scratch, so they are safe inside the `Style` hook and safe to combine
-  with `Opacity`: read `HoveredNode`, ask `Neighbours`, fade the rest, and
-  that is the neighbourhood highlight the widget deliberately does not
-  build in. The `scenetest` package beneath graphview is the shared
+  with `Opacity`: read `HoveredNode`, ask `Neighbours` and fade the rest
+  for a highlight on hover. For a selection the widget does it itself, over
+  the drawn edges; `Opts.NoSelectionFocus` turns that off. The `scenetest` package beneath graphview is the shared
   headless harness.
 - **Headless testing.** `Render` runs without a client under a fffi2
   channel that discards paint commands, and the state manager's `Script*`

@@ -92,6 +92,8 @@ type fileOpened struct {
 var sampleTips = map[string]string{
 	"minimal":   "Two queries, their results and a sentence with a figure from them.",
 	"report":    "A report that leads with its figures.",
+	"decisions": "What boxer's own decision records say about its history, read from the facts table.",
+	"wind":      "Forty-eight hours of global 10 m wind from a NOAA GFS forecast.",
 	"renderers": "Every way a result can be drawn.",
 }
 
@@ -350,7 +352,7 @@ func (inst *App) openInFile(p string) (err error) {
 	case f == nil:
 		return eh.Errorf("no file that holds several notebooks was opened")
 	case inst.collect.job.Running():
-		return eh.Errorf("a collection is running; switch when it has ended")
+		return eh.Errorf("the results are being stored; switch when that is done")
 	}
 	for _, have := range f.paths {
 		if have == p {
@@ -404,14 +406,16 @@ func doorCancelled(what string) string {
 // startDoor runs one round trip of the file door off the frame; a second
 // one waits for the first. run reports how far it came through report; a
 // round trip the person cancelled drops what it opened, and says so.
-func (inst *App) startDoor(what string, run tripRun[*fileOpened]) {
+func (inst *App) startDoor(what string, run tripRun[*fileOpened]) (started bool) {
 	if inst.bus == nil || inst.scope == nil {
 		inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Message: whyNoHostFiles})
-		return
+		return false
 	}
 	if !inst.doors.trip.start(inst.scope, what, doorCancelled, run) {
 		inst.setNote("the window is still reading or writing a file; try again when it is done")
+		return false
 	}
+	return true
 }
 
 // landDoors takes what the file door's last round trip came to.
@@ -431,6 +435,15 @@ func (inst *App) landDoors() {
 		return
 	}
 	reloaded := did == doorReloading
+	if reloaded {
+		switch {
+		case inst.doc == nil || inst.doc.handle != landed.handle:
+			return
+		case inst.doc.edited || inst.keptOfFile(inst.doc.file) || inst.cells.openKey() != 0 || inst.views.source.dirty():
+			inst.setNote(landed.name + " changed on disk; it was not read again, so your edits stay. Open file… takes the version on disk")
+			return
+		}
+	}
 	switch {
 	case landed.fsys == nil:
 		inst.dropOpening()
@@ -475,9 +488,12 @@ func (inst *App) landDoors() {
 func (inst *App) openFile() {
 	bus, ioCtx := inst.bus, inst.ioCtx
 	inst.startDoor(doorOpening, func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error) {
-		name, body, handle, cancelled, err := pickAndRead(ioCtx, bus, func(name string) { report(0, 0, "reading "+name) })
+		name, body, handle, cancelled, err := pickAndRead(ctx, bus, func(name string) { report(0, 0, "reading "+name) })
 		switch {
-		case cancelled:
+		case cancelled || ctx.Err() != nil:
+			if handle != "" {
+				teardownFollow(ioCtx, bus, handle, nil)
+			}
 			return nil, "", "", nil
 		case err != nil:
 			return nil, "", "The file was not read, so nothing was opened.", err
@@ -542,7 +558,7 @@ func readNotebookFile(ctx context.Context, name string, body []byte, report bgjo
 			return nil, eh.Errorf("read the text as a notebook: %w", rErr)
 		}
 		if !nb.HoldsRecord() {
-			return nil, eb.Build().Str("file", name).Errorf("the text holds no record, so it is not a notebook")
+			return nil, eb.Build().Str("file", name).Errorf("the text holds no query with a name, so it is not a notebook")
 		}
 		return &fileOpened{name: name, text: body}, nil
 	}
@@ -600,6 +616,27 @@ func SeedFile(ctx context.Context, name string, body []byte) (id app.AppIdT, err
 	return AppId, nil
 }
 
+// maxTabFileBytes bounds the notebook file a tab reads, at what the
+// desktop's file dialog hands a window in one read.
+const maxTabFileBytes = 64 << 20
+
+// LoadTabFile is a tab binary's prepare step for a notebook: it reads the
+// file [TabFile] names beside the page, with the tab host's read (such as
+// tabhost.ReadPageFile), and has the window open it. A tab has no file
+// dialog, so the file a notebook is opened from is one the bundle holds. The
+// id is empty when [TabFile] is unset.
+func LoadTabFile(ctx context.Context, base string, read func(ctx context.Context, base string, filePath string, maxBytes int64) (body []byte, err error)) (id app.AppIdT, err error) {
+	p := TabFile.Get()
+	if p == "" {
+		return
+	}
+	body, err := read(ctx, base, p, maxTabFileBytes)
+	if err != nil {
+		return
+	}
+	return SeedFile(ctx, path.Base(p), body)
+}
+
 // exportable says whether the notebook can be written to a file, and why
 // not.
 func (inst *App) exportable() (reason string) {
@@ -624,10 +661,10 @@ func (inst *App) exportFile() {
 		return
 	}
 	doc := inst.doc
-	missing := len(inst.cells.needed)
+	missing := len(inst.cells.needed) + len(inst.cells.blocked)
 	s := inst.sealing()
 	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
-	inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, stem+exportSuffix, "The notebook was not exported, and no file was written.",
+	if !inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, stem+exportSuffix, "The notebook was not exported, and no file was written.",
 		func(ctx context.Context, report bgjob.Reporter) (out saved, err error) {
 			report(0, 0, "writing "+doc.name+" and the files it names")
 			sealed, err := s.seal()
@@ -642,14 +679,16 @@ func (inst *App) exportFile() {
 			}
 			out.data, err = writeDump(ctx, files, mount)
 			out.note = func(name string) string {
-				note := "Exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + ". Open file… opens it."
+				note := "Exported " + doc.name + " and " + countOf(len(files)-1, "file", "files") + " beside it to " + name + ". Open file… opens it."
 				if missing > 0 {
 					note += " " + countOf(missing, "query was", "queries were") + " exported without a current result."
 				}
 				return note
 			}
 			return
-		}))
+		})) {
+		s.release()
+	}
 }
 
 // pickAndWrite opens the host's save dialog and writes data to the file the
@@ -670,6 +709,11 @@ func pickAndWrite(ctx context.Context, bus app.BusI, suggested string, data []by
 	if !dr.Granted {
 		return "", true, nil
 	}
+	defer func() {
+		if dr.HandleSubjectPrefix != "" && bus != nil {
+			_, _ = app.RequestWithin(context.WithoutCancel(ctx), bus, followTeardownTimeout, dr.HandleSubjectPrefix+opClose, nil)
+		}
+	}()
 	ack, err := app.RequestWithin(ctx, bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".write", data)
 	if err != nil {
 		return "", false, eh.Errorf("write the file: %w", err)

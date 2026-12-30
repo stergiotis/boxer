@@ -148,6 +148,11 @@ beside the result it produces.
   act on.
 - Don't: collect every command in one bar at the top because that is
   where bars go.
+- Do: show the result first and how it was computed last, in a fold: the
+  method, its caveats and the SQL. The reader who doubts a figure opens it.
+- Don't: end every pane with a section about the handover to the
+  playground. It is one button beside the view's question, *Open in play*,
+  and the rest is help.
 
 **J3 — A job with ordered, dependent steps is drawn as steps.** When a
 later step is invalid before an earlier one, show the sequence:
@@ -215,6 +220,7 @@ what the thing is:
 | a filter facet | a selectable chip, `badge.New(…).Selected(on)`; text filters per keelson-app F1 | a button per facet |
 | a switch between panes or views | the dock's tabs (`c.DockArea`), at every level of the window; a view the person opens and closes is in the declared layout always, passed to `Tab` only while open, closable from its tab (`Closable`, `CloseRequested`) and a checked item in a *View* menu; a pane alone in its leaf draws no strip (`HideTabBarWhenAlone`) | buttons, or a segmented bar, that swap a body; a pane header of your own |
 | picking an item to look at | selection: `recordtable` (`Result.Clicked`), `tree` and `fsbrowser` (`Activated` for Enter and double-click), with the detail beside it | an *Open* button on every row |
+| a place in a side pane's list: a view to open, a section to jump to | `listrow.New(id, label, marked)` in the caller's loop, inside `listrow.Rows()`; several rows or none can be marked | a small ghost button per row |
 | a command on one item among many | select the item, then act from the detail pane or one bar that says what is selected; or `c.ContextMenu` on the row; at most one `ButtonKindGhost` or `ButtonKindDangerGhost` icon per row for the row's dominant command | the same framed button on every row |
 | a command used rarely | the window's menu bar, which the host draws: implement `app.MenuBarAppI` and draw a `c.MenuButton` per menu in `RenderMenus`, each named for what it holds; the host's Window menu follows them. A menu lists every command of its subject, the ones that also have a button included | a place on the toolbar; a lone *More* button; a menu of the leftovers |
 | a command used constantly | a button and a key, with the key shown (`ButtonFluid.ShortcutText`; capture per [ADR-0177](../../adr/0177-imzero2-focus-scoped-keyboard-capture.md)) | a button only |
@@ -224,6 +230,13 @@ what the thing is:
 | a state | a `badge` with a tone, never framed like a button (keelson-app L2, [ADR-0273](../../adr/0273-imzero2-ids-button-kinds.md) SD5) | a coloured button |
 | an explanation | `c.HoverText`, or a tethered `inspector` | a *?* or *Info* button that opens a paragraph |
 | a question the person settles with a button | `decision.Render` (C7) | a label and two buttons laid out by hand |
+
+A list down the side of a window is one of four widgets. `listrow` is for a
+few dozen places at most, each a label with perhaps a state or a count,
+where other content can stand between the rows. `selector` is for a setting
+that has exactly one of its values and assigns it. `tree` is for a hierarchy
+the person folds. `recordtable` is for rows with columns, for sorting, and
+for more rows than fit a screen or two, since it draws only the visible ones.
 
 Whatever the control, the change goes through the same handler an agent's
 call would (`appops.Gesture`, keelson-app A3); choosing a check box over a
@@ -273,7 +286,9 @@ confirmed, and say so in the label.
 **C6 — Captions lead, units follow, everything pointable has a name.** A
 field's caption stands before or above its control, the unit after the
 value. An icon-only control carries a tooltip and an accessible name
-(keelson-app A5, A6); a slider or an unlabelled check box does too.
+(`ButtonFluid.HoverText`, `ButtonFluid.AccessibleName`; keelson-app A5, A6);
+a slider or an unlabelled check box does too. The name is the act ("Next
+match"), without the explanation the tooltip gives.
 
 - Don't: `[auto ▼] value`.
 
@@ -314,9 +329,9 @@ aloud before any workaround (ADR-0404 §SD8).
   it was wanted.
 - Don't: judge a composed control from a still capture in one theme;
   hover it, and look at it in the light theme too.
-- In a row that wraps, give a button its tooltip with `.HoverText()` and
-  keep its label whole with `.Extend()`; a `c.HoverText` scope around it
-  never moves to the next line.
+- In a row that wraps, keep a button's label whole with `.Extend()`. A
+  `c.HoverText` or `c.EnabledUi` scope and a badge move to the next line
+  as one.
 - A button that shows its frame only on hover or when selected takes
   `.ReserveFrame()`, or its neighbours move when the frame appears.
 
@@ -365,7 +380,9 @@ the person dismisses it.
   error that only reaches the log.
 
 **N6 — Numbers are for reading.** A unit, a precision the reader can use,
-a humanized duration and time.
+a humanized duration and time. A time axis shows dates, not the index of a
+month that a sentence explains. A clock time says its zone wherever it is
+not the reader's own ("21:36 UTC").
 
 - Don't: `16.899612ms`, sixteen-digit floats, timestamps with nine zeros.
 
@@ -380,6 +397,11 @@ controls above the figure is a prompt to move some into a fold or beside
 it; a side pane with nothing to say is closed until it has something
 (V2).
 
+- Do: size a picture from its pane (`c.CapturePaneSize`, one frame late,
+  with a constant for the first frame).
+- Don't: a fixed 900 by 360. It is cut in a small window and leaves most
+  of a large one empty.
+
 **V2 — Content fills its pane, or the pane gives the room back.** A pane
 that has one sentence to say is collapsed or narrow until it has more. A
 side pane opens when it has something the reader needs (a result, a
@@ -393,6 +415,12 @@ smallest size the app claims to support.** Labels, tab strips and the
 status line fit; data that must be cut carries the full text in a
 tooltip. A window is laid out for 900 points of width, the playground for
 1000. Run the layout matrix (§6, E4) before calling a screen done.
+
+- Do: leave whole columns out of a table as its pane narrows, the least
+  needed first (`recordtable.Column.From`, `Input.PaneWidth`), before the
+  text of the others is cut.
+- Don't: use a grid of labels as a table. It neither scrolls nor adapts, so
+  its last columns are outside a small window.
 
 **V4 — Selection on one side, its detail on the other, and the detail
 follows.** The empty detail says what to select (J5). One row is
@@ -409,6 +437,21 @@ encloses everything the row says, at every density.
 graph past the size where labels fit states its count and offers a
 filter, a focus or a table, in place of an unlabelled mass. A hint line
 names the gestures (N2).
+
+**V6 — Data that changes by itself does not move what the person is
+looking at.** A view that refreshes keeps the selection, the scroll
+position, the zoom, the order and an open tooltip, keyed by what they
+stand for and not by position. Figures change in place, in columns wide
+enough for the next value. A reading taken in motion can be stopped: the
+view says how old its data is and has a *Pause* where the reader has to
+compare.
+
+- Do: hold the sort order while the pointer is over the list, and re-sort
+  when it leaves.
+- Don't: clear the view for a spinner on each refresh. Keep the last
+  result and mark it as being replaced.
+- Don't: let a scale rescale to every new extreme; widen it at once and
+  narrow it late.
 
 ## 6. Checking a screen
 
@@ -493,6 +536,8 @@ unverified number.
       holds a sentence in a sixth of the window (V1, V2); nothing clipped
       or cut across the layout matrix (V3, E4)
 - [ ] One row is highlighted, and the highlight encloses its text (V4)
+- [ ] A refresh leaves the selection, the scroll, the zoom, the order and
+      an open tooltip where they were (V6)
 - [ ] A scene per top task, by widget name, with an assertion (E2)
 - [ ] Tested with a person of the role, or the overview says it was not
       (E5)
@@ -529,10 +574,9 @@ app. Each is the toolkit's or the host's, and its own ADR when taken up.
   switch views that C1 allows; dock tabs that cannot be dragged; a stroke
   on a button without borrowing a kind; a scene step that asserts
   something is absent; a scene that launches a widget demo; a tooltip
-  without a wrapping scope on widgets other than the button; an
-  accessible name on a button apart from its text, for icon-only
-  controls; a check box's checked state in the tree sidecar, without
-  which C1's check boxes are hard to assert in a scene; an accessibility
+  without a wrapping scope on widgets other than the button; a check box's
+  checked state in the tree sidecar, without which C1's check boxes are hard
+  to assert in a scene; an accessibility
   click that closes a menu as a pointer press does; an operation's display
   title reaching the window that reports a call to it.
 - One word for the rendered view of a document: *Read* in the editor,

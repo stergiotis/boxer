@@ -120,6 +120,8 @@ Starting set from the Symbols Nerd Font Mono FontAwesome / Octicons range. The e
 | `neutral` (queued / idle) | ◯ | `fa-circle-o` (≈ `\u{f10c}`) |
 | `neutral` (pending) | ◷ | `fa-clock-o` (≈ `\u{f017}`) |
 
+In Go, a phase chip (`widgets/fsmview`) takes its icon from its tone when the app names none (`fsmview.ToneIcon`), with the primary tone as work under way. `ChipIcon` replaces it per state; an empty string draws none, which leaves the state told by word and colour. The accessibility tree reads a badge's word without its icon.
+
 The loading spinner is the only intrinsically-animated status icon; its animation honours `Motion.Quick` (80 ms per rotation step) and resolves to a static glyph when reduced-motion is active ([ADR-0032 §SD5](../../adr/0032-imzero2-design-system-spacing-density-motion.md)). Other status icons are static.
 
 ### Status — transitions
@@ -173,6 +175,7 @@ diverging (vik):
 ```
 
 - **Bar dimensions**: 80 × 8 px horizontal, 8 × 80 px vertical (Standard density; scales).
+- **Least height with numbers**: a scale with its numbers under it needs about 26 points, a thin gradient, the tick marks and one line of numbers. `widgets/colorscale` raises a lower height to that rather than cutting the numbers off.
 - **Palette interpolation**: rendered from the active Crameri palette LUT ([ADR-0031 §SD3](../../adr/0031-imzero2-design-system-color.md)).
 - **Value labels**: `Caption.Mono.Numeric` at endpoints (and midpoint for diverging); `text.secondary` color.
 - **Unit suffix**: appended to one of the value labels or as a separate label below the bar.

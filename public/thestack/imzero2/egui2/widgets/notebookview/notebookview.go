@@ -5,13 +5,16 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/science/audio/peaks"
 	"github.com/stergiotis/boxer/public/science/audio/wavfile"
@@ -70,6 +73,16 @@ type Options struct {
 	// fills the box, not the rest of the window. A cell names its own
 	// ceiling in a `cell_opts` member: see [CellOptsMember].
 	ResultMaxHeight float32
+	// Controls says whether cell i's renderer offers its controls (a mark
+	// to pick, a layout, what is drawn), for a host in which a person is
+	// changing that cell. Nil, and false, draw the picture alone, which is
+	// what a reader is shown.
+	Controls func(i int) bool
+	// Picked takes what a person picked with cell i's controls, for a host
+	// that writes it into the cell: value is a string or a bool, for the
+	// column name of the cell's settings member. Nil leaves a pick with the
+	// renderer, which holds it until the notebook is closed.
+	Picked func(i int, member string, name string, value any)
 	// Recordings plays the notebook's recordings: with one, a recording's
 	// cell has a transport under its waveform and a playhead on it. Nil
 	// leaves a recording drawn and not heard; a click on it is still
@@ -148,6 +161,8 @@ const (
 	// CellOptHeight is the setting that bounds the cell's drawn result, in
 	// points, in place of [Options.ResultMaxHeight].
 	CellOptHeight = "height"
+	// CellOptCaption is a line of text under the cell's result.
+	CellOptCaption = "caption"
 )
 
 // preparedCell is what a cell needs that takes reading or computing.
@@ -160,6 +175,8 @@ type preparedCell struct {
 	fields []field
 	// maxHeight is the cell's own ceiling, 0 for the view's.
 	maxHeight float32
+	// caption is the line the cell's settings put under its result.
+	caption string
 
 	overview *peaks.Overview
 	// duration is a recording's length.
@@ -361,12 +378,8 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 	p.nb = nb
 	p.loaded.Glosses = cat
 	for _, prob := range mdnotebook.Problems(nb, p.loaded) {
-		if p.unrun && prob.Record != "" {
-			// A record nothing is stored for: every record of a text
-			// that was not run.
-			continue
-		}
-		if p.partial && prob.Record != "" {
+		if (p.unrun || p.partial) && prob.NotRun(nb, p.loaded) {
+			// A defined record cell nothing is stored/bound for yet.
 			continue
 		}
 		p.fault(prob)
@@ -399,8 +412,11 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 				pc.answer(cell, p.loaded.Records, cat)
 			}
 			if p.partial && pc.refusal != nil {
-				if waits := mdnotebook.WaitsFor(nb, cell.Body, p.loaded.Records); waits != "" {
-					pc.refusal = &waitsError{record: waits}
+				var refusal *mdnotebook.Refusal
+				if !errors.As(pc.refusal, &refusal) {
+					if waits := mdnotebook.WaitsFor(nb, cell.Body, p.loaded.Records); waits != "" {
+						pc.refusal = &waitsError{record: waits}
+					}
 				}
 			}
 			for _, text := range pc.problems {
@@ -463,6 +479,7 @@ func (inst *preparedCell) answer(cell *mdnotebook.Cell, records map[string]arrow
 		}
 	}
 	inst.maxHeight = cellHeight(inst.result)
+	inst.caption = cellCaption(inst.result)
 }
 
 // answered is the earlier answer to cell's statement, where it stands over
@@ -632,6 +649,9 @@ func (inst *View) ScrollToCell(i int) { inst.scrollCell, inst.scrollCellSet = i,
 // cells its own way builds them from: call it from inside [Options.Cell], in
 // place of that cell's draw.
 func (inst *View) Statement(i int) {
+	if inst.nb == nil || i < 0 || i >= len(inst.cells) {
+		return
+	}
 	for range c.IdScope(inst.ids.PrepareStr(inst.cells[i].foldKey)) {
 		inst.statementOf(&inst.nb.Cells[i], &inst.cells[i])
 	}
@@ -641,12 +661,15 @@ func (inst *View) Statement(i int) {
 // record's rows as a table where the notebook was prepared over records its
 // host holds. It draws nothing where [View.Refusal] has something to say.
 func (inst *View) Result(i int) {
+	if inst.nb == nil || i < 0 || i >= len(inst.cells) {
+		return
+	}
 	cell, cv := &inst.nb.Cells[i], &inst.cells[i]
 	for range c.IdScope(inst.ids.PrepareStr(cv.foldKey)) {
 		switch {
 		case cv.refusal != nil:
 		case cell.Kind == mdnotebook.CellKindPresentation:
-			inst.renderAnswer(cell, cv)
+			inst.renderAnswer(i, cell, cv)
 		case cell.Kind == mdnotebook.CellKindRecord && cv.cols != nil:
 			inst.renderGrid(cv, inst.loaded.Records[cell.Name])
 		case cell.Kind == mdnotebook.CellKindMedia && cv.mediaErr == "":
@@ -658,6 +681,9 @@ func (inst *View) Result(i int) {
 // Refusal is why cell i shows nothing, "" for a cell that does; waits says it
 // waits for a record that was not run, which is a state and not a fault.
 func (inst *View) Refusal(i int) (text string, waits bool) {
+	if inst.nb == nil || i < 0 || i >= len(inst.cells) {
+		return "", false
+	}
 	cv := &inst.cells[i]
 	switch {
 	case cv.refusal != nil:
@@ -673,6 +699,9 @@ func (inst *View) Refusal(i int) (text string, waits bool) {
 // answer was read from, or the one it waits for, and the ones the figures of
 // a prose cell name.
 func (inst *View) Reads(i int) (records []string) {
+	if inst.nb == nil || i < 0 || i >= len(inst.cells) {
+		return nil
+	}
 	cv := &inst.cells[i]
 	var waits *waitsError
 	switch {
@@ -831,7 +860,7 @@ func (inst *View) Set(p *Prepared) {
 			}
 		case mdnotebook.CellKindRecord:
 			cv.foldKey = unique("record:" + cell.Name)
-			cv.title = "record " + cell.Id
+			cv.title = "query " + cell.Id
 			cv.unrun = inst.unrun
 			if rec, found := inst.loaded.Records[cell.Name]; found {
 				cv.title += " — " + shape(rec)
@@ -848,9 +877,9 @@ func (inst *View) Set(p *Prepared) {
 			}
 			if edited, stale := inst.loaded.StaleSource(cell.Name); stale {
 				if edited == cell.Name {
-					cv.stale = "edited since collection; what is stored was computed from an earlier statement"
+					cv.stale = "edited since its result was stored; what is stored was computed from an earlier statement"
 				} else {
-					cv.stale = "reads " + edited + ", which was edited since collection; what is stored was computed from its earlier statement"
+					cv.stale = "reads " + edited + ", which was edited since its result was stored; what is stored was computed from its earlier statement"
 				}
 			}
 		case mdnotebook.CellKindPresentation:
@@ -869,9 +898,9 @@ func (inst *View) Set(p *Prepared) {
 					if !stale {
 						continue
 					}
-					cv.staleRead = "reads " + name + ", which was edited since collection"
+					cv.staleRead = "reads " + name + ", which was edited since the results were stored"
 					if edited != name {
-						cv.staleRead = "reads " + name + ", computed from " + edited + ", which was edited since collection"
+						cv.staleRead = "reads " + name + ", computed from " + edited + ", which was edited since the results were stored"
 					}
 					break
 				}
@@ -896,6 +925,9 @@ func (inst *View) Set(p *Prepared) {
 			cv.doc = kept.doc
 			if rec := p.relation(i); rec != nil && rec == kept.relation {
 				cv.grid, cv.gridFrames, cv.gridSeen = kept.grid, kept.gridFrames, kept.gridSeen
+				if cv.foldKey != kept.foldKey {
+					cv.gridSeen = 0
+				}
 			}
 		}
 		cv.relation = p.relation(i)
@@ -975,8 +1007,23 @@ func cellHeight(res *mdnotebook.Result) (height float32) {
 			if f.Name != CellOptHeight {
 				continue
 			}
-			if v, ok := (gloss.ArrowCell{Arr: m.Record.Column(i), Row: 0}).Float64(); ok && v > 0 {
+			if v, ok := (gloss.ArrowCell{Arr: m.Record.Column(i), Row: 0}).Float64(); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
 				height = float32(v)
+			}
+		}
+	}
+	return
+}
+
+// cellCaption reads the caption of a cell's settings member, "" for none.
+func cellCaption(res *mdnotebook.Result) (caption string) {
+	for _, m := range res.Members {
+		if m.Name != CellOptsMember || m.Record.NumRows() == 0 {
+			continue
+		}
+		for _, i := range m.Record.Schema().FieldIndices(CellOptCaption) {
+			if text, ok := chrows.String(m.Record.Column(i), 0); ok {
+				caption = strings.TrimSpace(text)
 			}
 		}
 	}
@@ -985,13 +1032,14 @@ func cellHeight(res *mdnotebook.Result) (height float32) {
 
 // columnsOf is a record's columns for the grid: a column that declares a
 // gloss is headed by its label and shows its values through the gloss, in
-// the tone the gloss gives them.
+// the tone the gloss gives them. What it was declared with is in the
+// header's hover, not under the header: a reader is shown the value, and
+// that names its unit. A time is written as [timeText] has it.
 func columnsOf(rec arrow.RecordBatch, cat *gloss.Catalog) (cols []recordtable.Column) {
 	for i, f := range rec.Schema().Fields() {
 		col := recordtable.Column{Arrow: i}
 		if d, declared := cat.ParseColumn(f.Name); declared {
 			col.Header = d.Label
-			col.Sub = []string{d.MediaType}
 			if d.Instance != nil {
 				arr := rec.Column(i)
 				if ok, _ := d.Instance.Accepts(gloss.KindOfArrow(arr.DataType())); ok {
@@ -1003,6 +1051,14 @@ func columnsOf(rec arrow.RecordBatch, cat *gloss.Catalog) (cols []recordtable.Co
 						return
 					}
 				}
+			}
+		} else if text, utc, isTime := timeText(rec.Column(i)); isTime {
+			col.Cell = func(row int64) (cell recordtable.Cell) {
+				cell.Text = text(row)
+				return
+			}
+			if utc {
+				col.Sub = []string{"UTC"}
 			}
 		}
 		cols = append(cols, col)
@@ -1029,7 +1085,7 @@ func overviewOf(a mdnotebook.Asset) (overview *peaks.Overview, duration time.Dur
 
 // errNotRun is the refusal of a presentation cell whose notebook's records
 // were not computed ([Source.Unrun]).
-var errNotRun = errors.New("the records were not run, so the cell has nothing to draw yet")
+var errNotRun = errors.New("the queries were not run, so the cell has nothing to draw yet")
 
 // waitsError is the refusal of a cell that reads a record without a result
 // ([Source.Partial]).
@@ -1051,7 +1107,7 @@ const kindNotRun = "not run"
 // refusalText is what a cell shows in place of a result it has not got.
 func refusalText(err error) (kind string, text string) {
 	if errors.Is(err, errNotRun) {
-		return kindNotRun, "The records were not run, so the cell has nothing to draw yet."
+		return kindNotRun, "The queries were not run, so the cell has nothing to draw yet."
 	}
 	var w *waitsError
 	if errors.As(err, &w) {

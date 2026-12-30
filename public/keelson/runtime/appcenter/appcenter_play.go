@@ -23,6 +23,10 @@ import (
 
 // Section keys, shared by the page's headers and playQuery.
 const (
+	secUse      = "use"
+	secCommands = "commands"
+	secLaunches = "launches"
+	secPartners = "partners"
 	secRuns     = "runs"
 	secLogs     = "logs"
 	secAudit    = "audit"
@@ -39,6 +43,7 @@ const (
 
 // playSections is every section that opens in play, in page order.
 var playSections = []string{
+	secUse, secLaunches, secCommands, secPartners,
 	secRuns, secLogs, secAudit, secRun, secCaps, secState, secCoverage,
 	secAdrs, secJobs, secDatasets, secLlm, secTasks,
 }
@@ -55,6 +60,24 @@ func playQuery(key string, appId string, adrDir string) (sql string, ok bool) {
 	id := sqlString(appId)
 	ok = true
 	switch key {
+	case secUse:
+		sql = "SELECT windows, unrecorded_windows, test_windows, person_windows, person_active_ms, person_commands,\n" +
+			"  fromUnixTimestamp64Milli(nullIf(person_last_ms, 0)) AS person_last,\n" +
+			"  agent_windows, agent_opened_windows, agent_calls, agent_calls_undone, agent_tasks,\n" +
+			"  fromUnixTimestamp64Milli(nullIf(agent_last_ms, 0)) AS agent_last\n" +
+			"FROM keelson('app_use')\nWHERE app_id = " + id
+	case secCommands:
+		sql = "SELECT operation, effect, person_runs, person_windows, agent_calls, agent_calls_undone, agent_tasks,\n" +
+			"  fromUnixTimestamp64Milli(nullIf(agent_last_ms, 0)) AS agent_last\n" +
+			"FROM keelson('app_commands')\nWHERE app_id = " + id + "\nORDER BY person_runs + agent_calls DESC, operation"
+	case secLaunches:
+		sql = "SELECT toDate(day) AS opened_on, opened_by, opener_app, launches,\n" +
+			"  fromUnixTimestamp64Milli(last_ms) AS last\n" +
+			"FROM keelson('app_launches')\nWHERE app_id = " + id + "\nORDER BY opened_on DESC, opened_by, opener_app"
+	case secPartners:
+		sql = "SELECT operator, with_app_id, sessions, app_sessions, round(sessions / app_sessions, 2) AS share_of_app,\n" +
+			"  fromUnixTimestamp64Milli(last_ms) AS last\n" +
+			"FROM keelson('app_pairs')\nWHERE app_id = " + id + " AND with_app_id != app_id\nORDER BY sessions DESC, operator, with_app_id"
 	case secRuns:
 		// One bar per window session, drawn on play's Timeline (playTab). No
 		// lane column, so sessions of two windows at once stack rather than

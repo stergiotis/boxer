@@ -501,6 +501,7 @@ func TestKanbanFoldTruncates(t *testing.T) {
 
 	assert.Len(t, d.model.Cards, kanbanMaxCards)
 	assert.Equal(t, int64(5), d.truncated)
+	assert.Contains(t, d.statusLine(), "2,000 cards · 1 lane ·")
 	assert.Contains(t, d.statusLine(), "5 more rows not shown", "the drop is surfaced, not silent")
 	assert.True(t, strings.Contains(d.statusLine(), "LIMIT"), "the status says what to do about it")
 }

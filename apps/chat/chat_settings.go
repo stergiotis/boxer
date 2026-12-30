@@ -102,11 +102,11 @@ func (inst permissions) ceiling(apps bool) (ceil agent.Ceiling) {
 	if !apps {
 		return
 	}
+	if inst.allow == allowRead {
+		return agent.Ceiling{Mode: agent.ModeObserve, Effect: app.OperationEffectNone, Reach: agent.ReachHost}
+	}
 	ceil = agent.Ceiling{Mode: agent.ModeObserve, Effect: app.OperationEffectNone, Launch: inst.launch, Desktop: inst.desktop, Reach: inst.reach,
 		Unpaced: inst.unpaced}
-	if inst.allow == allowRead {
-		return
-	}
 	ceil.Mode = agent.ModeSuggest
 	if inst.changes == changesApply {
 		ceil.Mode = agent.ModeAct
@@ -546,7 +546,8 @@ func (inst *App) renderHarnessSection() {
 			}
 		}
 		c.Checkbox(inst.ids.PrepareStr("advanced"), inst.advanced, "Show Analytics (flow, surface, token statistics)").SendRespVal(&inst.advanced)
-		lo, hi := roundRange()
+		p := inst.activeProfile()
+		lo, hi := p.RoundsMin, p.RoundsMax
 		for range c.HorizontalTop().KeepIter() {
 			for range c.HoverText(tipRounds).KeepIter() {
 				c.SliderF64(inst.ids.PrepareStr("rounds"), inst.rounds, float64(lo), float64(hi)).

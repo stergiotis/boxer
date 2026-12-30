@@ -13,7 +13,6 @@ package appstate
 import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/appstaterequest"
-	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 )
 
 // ServiceAppId is the identity the host's service holds on the bus, the
@@ -38,12 +37,11 @@ var (
 // Subject is the request subject for op.
 func Subject(op string) (subject string) { return SubjectPrefix + op }
 
-// ServiceCaps is what the host's service holds: the requests to serve and
-// the inboxes to answer on.
+// ServiceCaps is what the host's service holds: the requests to serve.
+// Replies travel through BusReplyI without an ambient _INBOX.> capability.
 func ServiceCaps() (caps []app.SubjectFilter) {
 	caps = []app.SubjectFilter{
 		{Pattern: SubjectAll, Direction: app.CapDirectionSub, Reason: "appstate: serve delete and forget requests"},
-		{Pattern: inprocbus.InboxPrefix + ">", Direction: app.CapDirectionPub, Reason: "appstate: reply to inboxes"},
 	}
 	return
 }

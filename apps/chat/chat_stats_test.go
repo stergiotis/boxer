@@ -101,7 +101,7 @@ func TestTheStatisticsTablesPassThePublishGate(t *testing.T) {
 }
 
 func TestNothingIsHandedOverBeforeATurn(t *testing.T) {
-	_, err := openStatsInPlay(t.Context(), nil, newStatsPublishers(), chatStats{}, nil, nil)
+	_, err := openStatsInPlay(t.Context(), nil, newStatsPublishers(), chatStats{}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no turn")
 }

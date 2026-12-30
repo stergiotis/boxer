@@ -113,6 +113,15 @@ func TestBowtieFoldAndRowIdentity(t *testing.T) {
 	assert.Equal(t, int64(1), bowtieRowOf(&m, bowtie.Element{Kind: bowtie.ElementBarrier, Side: bowtie.SidePrevention, Path: 0, Barrier: 0}))
 	assert.Equal(t, int64(2), bowtieRowOf(&m, bowtie.Element{Kind: bowtie.ElementPath, Side: bowtie.SideMitigation, Path: 0, Barrier: -1}))
 	assert.Equal(t, int64(-1), bowtieRowOf(&m, bowtie.Element{Kind: bowtie.ElementTopEvent, Path: -1, Barrier: -1}))
+
+	// And a selected row to its element: the barrier rather than the path
+	// it is the first row of.
+	for row := range int64(3) {
+		assert.Equal(t, row, bowtieRowOf(&m, bowtieElementOf(&m, row)), "row %d", row)
+	}
+	assert.Equal(t, bowtie.ElementBarrier, bowtieElementOf(&m, 0).Kind)
+	assert.Equal(t, bowtie.ElementNone, bowtieElementOf(&m, -1).Kind)
+	assert.Equal(t, bowtie.ElementNone, bowtieElementOf(&m, 9).Kind)
 }
 
 func TestBowtieFoldRejectsByRow(t *testing.T) {
@@ -144,5 +153,5 @@ func TestBowtieStatusLine(t *testing.T) {
 	d.rebuild(rec, rec.Schema(), k)
 	line, reject := d.paneStatus()
 	assert.Empty(t, reject)
-	assert.Equal(t, "1 threat · 1 consequence · 3 barriers · 1 failed · 1 untested", line)
+	assert.Equal(t, "1 threat · 1 consequence · 3 barriers · 1 failed · 1 untested · 1 path with no effective barrier", line)
 }

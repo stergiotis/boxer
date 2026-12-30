@@ -34,7 +34,7 @@
 # the pinned build from clickhouse_server.sh (a download of ~240 MB the first
 # time), on 127.0.0.1 at free ports from 18123 (HTTP) and 19000 (native), data
 # under the run's state directory beside the worktree — and points
-# CLICKHOUSE_ENDPOINT and CLICKHOUSE_URL at it (gate_lib.sh
+# CLICKHOUSE_ENDPOINT at it (gate_lib.sh
 # clickhouse_private), so both test lanes reach it and no other server. It is
 # stopped after the integration lane and on exit.
 #

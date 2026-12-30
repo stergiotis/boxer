@@ -21,9 +21,9 @@ var (
 
 func (inst *App) renderBatteryPanel(snap *PublishedSnapshot) {
 	if snap.LatestBattery == nil || len(snap.LatestBattery.Batteries) == 0 {
+		c.Label("No battery was found.").Send()
 		return
 	}
-	inst.sectionHeader("Battery")
 	bs := snap.LatestBattery
 
 	for i, b := range bs.Batteries {
@@ -35,7 +35,7 @@ func (inst *App) renderBatteryPanel(snap *PublishedSnapshot) {
 	if len(bs.ACAdapters) > 0 {
 		c.AddSpace(inst.spaceInner())
 		for range c.Horizontal().KeepIter() {
-			c.Label("AC").Send()
+			c.Label("Mains power").Send()
 			for i, ac := range bs.ACAdapters {
 				for range c.IdScope(inst.ids.PrepareSeq(uint64(0x380 + i))) {
 					state := "off"
@@ -43,7 +43,7 @@ func (inst *App) renderBatteryPanel(snap *PublishedSnapshot) {
 						state = "on"
 					}
 					c.AddSpace(inst.spaceItems())
-					c.Label(fmt.Sprintf("%s [%s]", ac.Name, state)).Send()
+					c.Label(ac.Name + " " + state).Send()
 				}
 			}
 		}

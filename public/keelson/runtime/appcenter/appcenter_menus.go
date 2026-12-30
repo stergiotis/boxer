@@ -58,10 +58,16 @@ func (inst *App) RenderMenus(ctx app.FrameContextI) {
 			if inst.menuItem("apps", "Apps", "The apps, and a page for each", "", inst.view == viewApps) {
 				inst.setViewGesture(viewApps)
 			}
+			if inst.menuItem("together", "Used together", "Which apps a person or an agent used in one session", "", inst.view == viewTogether) {
+				inst.setViewGesture(viewTogether)
+			}
 			c.Separator().Send()
 			why := ""
 			if inst.view == viewRunning && inst.runFilter == "" || inst.view == viewApps && inst.filter == "" {
 				why = "There is no filter."
+			}
+			if inst.view == viewTogether {
+				why = "This tab has no filter."
 			}
 			if inst.menuItem("clear", "Clear filter", "Shows everything the tab lists", why, false) {
 				inst.clearFilter()

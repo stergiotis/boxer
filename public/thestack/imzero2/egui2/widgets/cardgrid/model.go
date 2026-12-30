@@ -198,6 +198,8 @@ type State struct {
 	// both probes have answered, and every card is drawn until then.
 	viewTop, viewH, contentTop float32
 	haveView                   bool
+
+	fit map[fitKey]fitted // what a wrapped slot draws of its text
 }
 
 // Focused reports whether the grid held the keyboard focus last frame — when

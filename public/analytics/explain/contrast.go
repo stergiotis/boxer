@@ -6,7 +6,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/stergiotis/boxer/public/analytics/graph/algo"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -39,11 +39,14 @@ type Contrast struct {
 	Cells []Cell
 	// Rows is the member count per label.
 	Rows       []int32
-	Truncation algo.Truncation
+	Truncation limit.Truncation
 }
 
 // Cell returns the reading of feature under label.
 func (inst *Contrast) Cell(label, feature int32) Cell {
+	if label < 0 || int(label) >= inst.NumLabels || feature < 0 || int(feature) >= inst.NumFeatures {
+		panic("explain: Contrast.Cell index out of range")
+	}
 	return inst.Cells[int(label)*inst.NumFeatures+int(feature)]
 }
 
@@ -64,13 +67,20 @@ func (inst *Contrast) Ranked(label int32) (features []int32) {
 // Contrasts reads every label against the rest of the rows over the
 // row-major matrix x with d columns. Rows with a negative label belong to
 // no label and to every label's rest. Each feature is sorted once; ranks
-// tie by averaging. A cancelled context stops at a feature boundary, the
-// cells not yet computed stay zero, and the Truncation says so.
+// tie by averaging. NaN values are rejected. A cancelled context stops at
+// a feature boundary, cells not yet computed retain AUC = NaN (Effect == 0),
+// and the Truncation says so.
 func Contrasts(ctx context.Context, x []float64, d int, labels []int32) (c *Contrast, err error) {
 	n := len(labels)
 	if d <= 0 || len(x) != n*d {
 		err = eb.Build().Int("rows", n).Int("cols", d).Int("len", len(x)).Errorf("explain: the matrix does not have rows × cols values")
 		return
+	}
+	for i, v := range x {
+		if math.IsNaN(v) {
+			err = eb.Build().Int("row", i/d).Int("feature", i%d).Errorf("explain: matrix contains NaN")
+			return
+		}
 	}
 	k := 0
 	for _, lb := range labels {
@@ -80,11 +90,20 @@ func Contrasts(ctx context.Context, x []float64, d int, labels []int32) (c *Cont
 		err = eb.Build().Int("rows", n).Errorf("explain: no row carries a label")
 		return
 	}
+	if k > max(n, 65536) {
+		err = eb.Build().Int("numLabels", k).Int("rows", n).Errorf("explain: label IDs must be dense non-negative integers")
+		return
+	}
 	c = &Contrast{
 		NumLabels:   k,
 		NumFeatures: d,
 		Cells:       make([]Cell, k*d),
 		Rows:        make([]int32, k),
+	}
+	nan32 := float32(math.NaN())
+	nan64 := math.NaN()
+	for i := range c.Cells {
+		c.Cells[i] = Cell{AUC: nan32, Q1: nan64, Median: nan64, Q3: nan64, MedianRest: nan64}
 	}
 	for _, lb := range labels {
 		if lb >= 0 {
@@ -98,7 +117,7 @@ func Contrasts(ctx context.Context, x []float64, d int, labels []int32) (c *Cont
 	rankSum := make([]float64, k)
 	for f := range d {
 		if ctx.Err() != nil {
-			c.Truncation = algo.Truncation{Truncated: true, By: algo.LimitContext}
+			c.Truncation = limit.TruncatedBy(limit.LimitContext)
 			return
 		}
 		col := func(r int32) float64 { return x[int(r)*d+f] }
@@ -136,7 +155,7 @@ func Contrasts(ctx context.Context, x []float64, d int, labels []int32) (c *Cont
 			others := float64(n) - m
 			cell := &c.Cells[lb*d+f]
 			if m == 0 || others == 0 {
-				cell.AUC = float32(math.NaN())
+				cell.AUC = nan32
 			} else {
 				u := rankSum[lb] - m*(m+1)/2
 				cell.AUC = float32(u / (m * others))
@@ -175,5 +194,8 @@ func quantile(sorted []float64, q float64) float64 {
 	lo := int(math.Floor(pos))
 	hi := min(lo+1, m-1)
 	frac := pos - float64(lo)
+	if lo == hi || frac == 0 || sorted[lo] == sorted[hi] {
+		return sorted[lo]
+	}
 	return sorted[lo] + frac*(sorted[hi]-sorted[lo])
 }

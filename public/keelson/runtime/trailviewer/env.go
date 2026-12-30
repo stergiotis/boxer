@@ -30,6 +30,14 @@ var LookbackEnv = env.NewDuration(env.Spec{
 	Category:    env.CategoryObservability,
 })
 
+var PrincipalKeyEnv = env.NewString(env.Spec{
+	Name:        "BOXER_TRAILVIEWER_PRINCIPAL_KEY",
+	Default:     "",
+	Sensitive:   true,
+	Description: "optional deployment secret key mixed into the trail viewer's pseudonymous reviewer principal hash; without it, the principal is unkeyed and confirmable by guessing the OS user and host name",
+	Category:    env.CategoryObservability,
+})
+
 const (
 	minRefresh  = time.Second
 	minRows     = 100

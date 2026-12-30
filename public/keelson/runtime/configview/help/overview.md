@@ -2,70 +2,79 @@
 type: explanation
 audience: operator
 status: draft
-title: Reading the config inspector
+title: Reading the configuration
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
 
-# Reading the config inspector
+# Reading the configuration
 
-The inspector lists every environment variable this process declares in its
-registry, with the value in force. It changes nothing: there is no way to
-set a variable from here. A variable is set before the process starts, in
-its environment or through the command-line flag the row names.
+For someone who runs the program and wants to know why it behaves as it does:
+which settings somebody made, where each came from, and which variable changes
+something else. It assumes you know what an environment variable is, not which
+ones this program has.
 
-A variable the process reads without declaring it does not appear. The
-registry is the list, not the environment.
+The program is configured by variables, which it reads when it starts. This
+window lists every one it declares, with the value in use. It changes nothing: a
+variable is set where the program is started, and takes effect at the next start.
 
-## Filter row
+## Finding a variable
 
-- **Search** — narrows to the variables whose name or description contains
-  the text, without regard to case. A section with no match is left out.
-- **Only set** — keeps the variables that are set.
-- **Reveal sensitive** — shows the values of sensitive variables in this
-  window. See *Sensitive values* below before switching it on.
+The list is at the left, in sections.
 
-When nothing matches, the list says so in one line.
+- **Set** has the variables that something sets. The window opens on these, since
+  they are what makes this program differ from one started with nothing.
+- **All** adds the ones that have their default. Their names are weaker, and the
+  sections start closed; click one to open it.
+- **Search** takes regular expressions separated by spaces. Each has to match the
+  name, the description or the flag of a variable; upper and lower case are the
+  same. The numbers on **Set** and **All** follow the search.
 
-## Sections
+The value beside a name is the one in use. *not set* means that the variable has
+neither a value nor a default. Point at a row to read what is cut.
 
-Variables are grouped by category. A section's row carries its name and how
-many of its variables are set, as `(set / total)`, so a closed section still
-says whether anything in it was changed. The counts follow the filter: with
-a search active, the total is the number of matches in that section.
+The **List** menu opens or closes every section at once.
 
-## A variable's row
+## Reading a variable
 
-From left to right:
+Select a variable to open its page:
 
-- **A dot** — filled in the accent colour when the variable is set, muted
-  when it is not.
-- **A type chip** — string, bool, number, duration, path or one of a fixed
-  set of words. Hover it for the full type name.
-- **A lock** — the variable is sensitive.
-- **The name.**
-- **The value** — as the process reads it. `<unset>` means the variable is
-  not set, which is not the same as set to an empty string. A long value is
-  cut, with its full length in characters after the cut. Hover the value for
-  the default and the package that declares the variable.
-- **A flag name**, after the value, when a command-line flag sets the same
-  variable.
-- **The description** — cut to its column, in full on hover.
+- what it does, and what kind of value it takes;
+- **In use** — the value the program works with;
+- **Comes from** — what supplied it. When there are several, the first of these
+  counts: the program itself while it runs, the command line, the environment, the
+  file a secret is read from, the default;
+- **Default** and, for a variable that accepts only some words, all of them;
+- **How to set it** — a line for the environment, the command-line flag where
+  there is one, and the variable that names a file, for a secret.
 
-## Sensitive values
+## Settings without effect
 
-A sensitive variable's value shows as `********`, always eight characters,
-so the mask does not give the length away. **Reveal sensitive** shows the
-values in this window only, until it is switched off or the window closes.
-It also reveals a sensitive default in the hover text. Switch it off before
-sharing the screen or taking a screenshot.
+A line with a warning stands above the list while something is set to no effect.
+Click it to read all of them:
 
-An agent never receives a sensitive value, whatever this window shows.
+- a value of the wrong kind, such as a word where a number belongs. The program
+  uses the default without saying so;
+- a name nothing reads, which is usually a spelling mistake;
+- a name that is no longer read, with the one that replaced it.
+
+Only names that begin with `BOXER_` or `IMZERO2_` are checked for the last two.
+
+## Secrets
+
+The value of a secret shows as eight asterisks whatever its length, and the
+password inside an address is replaced. **Show what is hidden** on the variable's
+page shows it, there and only until you select another variable. The list never
+shows it.
+
+An agent never receives a secret, whatever this window shows.
 
 ## What an agent can do here
 
-The window offers operations to a chat's model. It can list the variables
-matching a search, read one variable, and read which sections are open. It
-can set the search and **Only set**, highlight a variable's row, and open or
-close a section, which you see happen. It cannot reveal sensitive values and
-it cannot set a variable.
+It can search the variables and read them, and it can set the search, switch
+between **Set** and **All**, select a variable and open a section, which you see
+happen. It can neither set a variable nor see a secret. [Operations](operations.md)
+has the details.
+
+This window has not been tried with someone who runs the program but did not
+build it.

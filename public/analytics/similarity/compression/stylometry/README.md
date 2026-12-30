@@ -1,25 +1,46 @@
 ---
 type: reference
-audience: analytics consumer
+audience: contributor
 status: draft
 ---
 
 > **Status: draft — pre-human-review.** Not yet verified against the current documentation standard. Do not cite as authoritative.
 
-# stylometry — Compression-Based Authorship Analysis
+# stylometry — Compression-Based Authorship and Text Analysis
 
-Streaming authorship analysis built on top of the `compression` similarity package. Compares a fixed reference author's text against candidate texts using NCD/CCC metrics with automatic convergence detection.
+Streaming text-similarity analysis built on [`compression`](../) and
+[`stats`](../../../stats/). Compares a fixed reference text against candidate
+text streams in two modes.
 
 ## Measurement modes
 
-- **Instance**: computes per-text NCD/CCC against the reference, collecting streaming statistics (mean, stddev, min, max). Stops early when the convergence detector determines the metric has stabilized.
-- **Profile**: concatenates candidate texts to match the reference length, then computes a single NCD/CCC value. Useful when individual texts are too short for meaningful per-text measurement.
+- **Instance mode** (`MeasureNcdInstance`, `MeasureCccInstance`): computes
+  per-text NCD, CCC, relative compression, and length-normalized cross-entropy
+  rate against the reference, accumulating `StreamStats` and stopping early once
+  `ConvergenceDetector` signals variance convergence or `ctx` is cancelled.
+  Returns a structured `InstanceResult` (or `ErrEmptyInput` when no non-empty
+  candidates are yielded).
+- **Profile mode** (`MeasureNcdProfile`, `MeasureCccProfile`): concatenates
+  candidate texts (separated by `Options.Separator`, default `"\n"`) up to the
+  reference byte length with UTF-8-safe rune-boundary truncation, then computes
+  a single `ProfileResult`.
 
 ## Usage
 
 ```go
-analyzer, _ := stylometry.NewAnalyzer(referenceText, convergenceDetector, compressor)
-_, _, _, meanNcd, _, _, converged, _ := analyzer.MeasureNcdInstance(candidateTexts)
+measurer, err := compression.NewMeasurer(compressor)
+if err != nil {
+    return err
+}
+analyzer, err := stylometry.NewAnalyzer(referenceText, stylometry.Options{
+    Measurer:            measurer,
+    ConvergenceDetector: detector, // optional; nil scans the full stream
+})
+if err != nil {
+    return err
+}
+res, err := analyzer.MeasureNcdInstance(ctx, candidateTexts)
 ```
 
-The `Analyzer` embeds `compression.Similarity`, so all low-level measurement methods (`MeasureCompressedLength`, `MeasureJointCompressedLength`, etc.) are directly accessible.
+`Analyzer` is single-goroutine confined; construct one per worker when
+analysing multiple texts concurrently.

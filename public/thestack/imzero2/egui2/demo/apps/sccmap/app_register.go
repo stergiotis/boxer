@@ -1,29 +1,36 @@
 package sccmap
 
 import (
+	"embed"
+
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	runtimeapp "github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 )
 
-// manifest is the static AppI descriptor every instance returns. Each
-// Open yields a fresh *App with its own *treemap.Treemap, so two open
-// windows have independent zoom / animation state but share the
-// process-static scc tree.
+//go:embed help
+var helpFS embed.FS
+
+const manifestId runtimeapp.AppIdT = "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/sccmap"
+
+// manifest is the static AppI descriptor every instance returns. Each Open
+// yields a fresh *App with its own scan and its own place in the map.
 var manifest = runtimeapp.Manifest{
-	Id:       "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/sccmap",
+	Id:       manifestId,
 	Version:  "0.1.0",
 	Display:  "Repo code exploration",
 	Title:    "Repo code exploration",
-	Summary:  "Explore package imports, cycles and code volume",
+	Summary:  "See where a repository's code is, and where it is complex",
 	Icon:     icons.PhGridNine,
 	Topics:   []runtimeapp.TopicT{runtimeapp.TopicCode},
-	Keywords: []string{"packages", "imports", "scc", "dependencies", "cycles"},
+	Keywords: []string{"scc", "treemap", "code", "lines", "loc", "complexity", "languages", "files", "repository"},
 	Surface:  runtimeapp.SurfaceWindowed,
 	SurfaceHints: runtimeapp.SurfaceHints{
 		PreferredWidth:  styletokens.SurfaceWorkspace.W,
 		PreferredHeight: styletokens.SurfaceWorkspace.H,
 	},
+	Help: help.MustSub(helpFS, "help"),
 }
 
 func init() {

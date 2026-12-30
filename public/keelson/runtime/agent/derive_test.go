@@ -63,8 +63,11 @@ func TestADerivedTaskOnlyNarrowsItsParent(t *testing.T) {
 	}
 	_, err = r.cli.Request(ctx, GrantRequest{Handle: child.Handle, Plan: "more", Destinations: []string{"llm"}})
 	assert.ErrorContains(t, err, "reads only")
-	_, err = r.cli.Derive(ctx, DeriveRequest{Handle: child.Handle})
-	assert.Error(t, err, "depth is one: a sub-run derives nothing")
+	_, err = r.cli.Derive(ctx, DeriveRequest{Handle: child.Handle, Windows: true})
+	assert.ErrorContains(t, err, "cannot widen", "a read-only child cannot derive a window-launching grandchild")
+	grand, err := r.cli.Derive(ctx, DeriveRequest{Handle: child.Handle, Plan: "narrower", Calls: 1})
+	require.NoError(t, err, "arbitrary-depth monotonic derivation succeeds")
+	require.NoError(t, r.cli.Stop(ctx, grand.Handle))
 
 	// The grant row names the parent; calls count against both.
 	var parentUsed, childUsed int32
@@ -179,8 +182,9 @@ func TestADerivedTaskOpensWindowsWithinItsParentsLaunches(t *testing.T) {
 	// Still no capture and no widening.
 	_, err = r.cli.Request(ctx, GrantRequest{Handle: child.Handle, Plan: "more", Destinations: []string{"llm"}})
 	assert.ErrorContains(t, err, "opens windows and works in them")
-	_, err = r.cli.Derive(ctx, DeriveRequest{Handle: child.Handle, Windows: true})
-	assert.Error(t, err, "depth is one")
+	grand, err := r.cli.Derive(ctx, DeriveRequest{Handle: child.Handle, Plan: "nested-work", Windows: true})
+	require.NoError(t, err, "a window-capable child can derive a window-capable grandchild")
+	require.NoError(t, r.cli.Stop(ctx, grand.Handle))
 
 	// The launches are the parent's count: two in all, whoever opens.
 	_, err = r.cli.Launch(ctx, g.Handle, "p1", "doc", "", nil)

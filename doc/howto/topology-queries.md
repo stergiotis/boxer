@@ -239,8 +239,8 @@ SELECT * FROM edges
 ```
 
 Point play at the introspection endpoint first (the toolbar's Endpoint →
-"Keelson introspection" preset, or launch with `CLICKHOUSE_URL` set to the
-`/query` URL — that is the variable play reads, not `CLICKHOUSE_ENDPOINT`).
+"Keelson introspection" preset, or launch with `CLICKHOUSE_ENDPOINT` set to the
+`/query` URL).
 The panel caps at a few hundred vertices, so keep raw `proc` nodes out of
 the drawing on a busy box — the query above deliberately collapses
 processes away, walking listeners straight to their component.

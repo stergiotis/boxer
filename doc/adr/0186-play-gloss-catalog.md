@@ -916,6 +916,38 @@ The decimals of `full` are two for every currency. A table of minor units
 per code would say what a currency has; it is left out until a column
 needs another number, and `whole` covers the currencies that have none.
 
+### 2026-12-25 — `gloss/percent`, and charts that read the gloss
+
+SD8 deferred `percent`. It is `gloss/percent` with a required `unit`: `share`
+where 1 is all of it, `percent` where 100 is. Like the quantities of SD3, the
+stored unit is the author's to declare, because the value cannot show it: a
+default would be wrong by a factor of 100 for one of the two conventions, and
+both are common.
+
+The text is `humanfmt.Percent`. The plain formats of a percentage, of a number
+with four digits (`Number`) and of one with three digits and an SI prefix
+(`Compact`) are functions of `public/hmi/humanfmt`, not of the gloss package:
+widgets that have no column to read a gloss from use them for their defaults,
+and do so without the catalog's dependencies. Before, seven widgets and panes
+each had their own, and they disagreed on the decimals and on whether 1024 is a
+kilo.
+
+A pane that draws a numeric column writes its amounts with the column's gloss,
+found by the resolution the Table pane uses: alias, directive, rule set,
+affinity (`amountGlossOf`). These are Treemap, Icicle, Sankey and Distribution;
+the risk panes had it for the alias. Where the result also has the pane's own
+`unit` column the gloss wins. It says what the number is, while `unit` is only
+a text to set after it, and with `value@gloss/bytes` the unit's "bytes" would
+come after the "GiB". Three limits:
+
+- `gloss/epoch` is a moment. Distribution writes its values with it and the
+  distance between two of them as a duration; an area or a width of moments
+  means nothing, so the other panes write the plain number.
+- An axis needs ticks that are round in the unit it is written in, which only
+  some notations of `finddivisions` give. The axis of values is written in
+  bytes, percent and seconds, and stays in bare numbers for the other glosses.
+- Chart and Series keep their own number formats.
+
 ## References
 
 - [ADR-0123](./0123-play-content-typed-detail-cells.md) — content-typed detail cells; the gate this ADR keeps.

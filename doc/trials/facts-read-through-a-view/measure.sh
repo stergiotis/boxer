@@ -8,10 +8,10 @@
 # the logbook's runs used.
 #
 # Usage:
-#   CLICKHOUSE_URL=http://127.0.0.1:18123/ doc/trials/facts-read-through-a-view/measure.sh <run-slug>
+#   CLICKHOUSE_ENDPOINT=http://127.0.0.1:18123/ doc/trials/facts-read-through-a-view/measure.sh <run-slug>
 #
 # Environment:
-#   CLICKHOUSE_URL   the server; required, so that a run never lands on a
+#   CLICKHOUSE_ENDPOINT   the server; required, so that a run never lands on a
 #                    default server by omission
 #   FRV_ROWS         2000000   log rows written to the facts table
 #   FRV_REPS         5         repetitions of each read on each arm
@@ -22,7 +22,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 slug=${1:?usage: measure.sh <run-slug>}
-ch=${CLICKHOUSE_URL:?set CLICKHOUSE_URL to the server the run may load}
+ch=${CLICKHOUSE_ENDPOINT:?set CLICKHOUSE_ENDPOINT to the server the run may load}
 out="$here/runs/$slug"
 mkdir -p "$out"
 

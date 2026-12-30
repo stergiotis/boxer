@@ -220,6 +220,18 @@ func (inst *cellStack) accepted(call app.OperationCall) bool {
 	})
 }
 
+func (inst *App) acceptedCall(call app.OperationCall) bool {
+	if inst.cells.accepted(call) {
+		return true
+	}
+	if inst.suggestedTo == nil {
+		return false
+	}
+	return slices.ContainsFunc(inst.suggestedTo.List(), func(ch suggestions.Change) bool {
+		return ch.State == suggestions.StateRunning && ch.Writer == call.Writer && ch.Key == call.Key
+	})
+}
+
 // titleOf says who suggests what.
 func (inst *suggestedChange) titleOf() string {
 	n := len(inst.changes)

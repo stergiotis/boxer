@@ -1,7 +1,6 @@
 package imztop
 
 import (
-	"fmt"
 	"image/color"
 	"math"
 	"time"
@@ -94,6 +93,15 @@ func cpuCellBgAlpha(theme styletokens.ThemeE) uint32 {
 	return cpuHeatmapCellBgAlpha
 }
 
+// busierLooks says which end of the palette is the busy one: the end that
+// stands off the theme's ground, so that idle recedes and busy is seen.
+func busierLooks() string {
+	if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+		return "the darker, the busier"
+	}
+	return "the brighter, the busier"
+}
+
 // cpuHeatmapPaletteStops is the resolution at which the global IDS
 // sequential LUT is resampled into the []uint32 0xRRGGBBAA stop list
 // colormap.NewConfig consumes. 256 matches the underlying LUT width
@@ -114,6 +122,9 @@ func cpuHeatmapPalette() (palette []uint32) {
 	palette = make([]uint32, cpuHeatmapPaletteStops)
 	for i := range palette {
 		t := float32(i) / float32(cpuHeatmapPaletteStops-1)
+		if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+			t = 1 - t
+		}
 		rgba := styletokens.Sequential(s, t)
 		// colormap.Config expects 0xRRGGBBAA per palettes.go header
 		// comment; Sequential always returns A=0xFF.
@@ -324,7 +335,9 @@ func (inst *App) cpuPercentBgColor(pct float32) (col egcolor.Color) {
 	}
 	var src [1]float32
 	var dst [1]uint32
-	src[0] = pct
+	// One full core is the top of the scale; a process on several is there
+	// too, and not in the colour that marks a value out of range.
+	src[0] = min(pct, 100)
 	st.cfg.Map(src[:], dst[:])
 	// Palette stops ship with alpha 0xff; substitute our semi-opaque
 	// alpha so the theme's text still reads against the tint.
@@ -350,7 +363,7 @@ func (st *cpuHeatmapState) renderCPUHeatmapCursor(inst *App, w float32) {
 		tickInterval = inst.frameSampler.Interval()
 	}
 
-	label := "—"
+	label := "Point at the picture to read a time"
 	var pxCursor float32
 	if hovered {
 		// age = ticks since the newest column; independent of scroll
@@ -383,7 +396,9 @@ func (st *cpuHeatmapState) renderCPUHeatmapCursor(inst *App, w float32) {
 	).Background(egcolor.Transparent).Send()
 
 	c.AddSpace(inst.spaceHair())
-	c.Label(fmt.Sprintf("hover: %s", label)).Send()
+	for rt := range c.RichTextLabel(label) {
+		rt.Small().Weak()
+	}
 }
 
 // renderCPUHeatmapXTicks paints calendar-aware time labels under the heatmap,

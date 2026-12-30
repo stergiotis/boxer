@@ -1,6 +1,8 @@
 package mdnotebook
 
 import (
+	"strings"
+
 	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/stergiotis/boxer/public/hmi/gloss"
@@ -14,6 +16,23 @@ type Value struct {
 	Face gloss.Inline
 	// ColumnName is the column's full name, gloss token included.
 	ColumnName string
+}
+
+// emptyFigure is what a figure of an empty value reads as: a sentence with
+// nothing where its number belongs says less than one that says so.
+const emptyFigure = "(empty)"
+
+// FigureText is the value as a sentence shows it: on one line, and never
+// nothing.
+func (inst Value) FigureText() (text string) {
+	text = inst.Face.Text
+	if strings.ContainsAny(text, "\n\r") {
+		text = strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " ")
+	}
+	if strings.TrimSpace(text) == "" {
+		text = emptyFigure
+	}
+	return
 }
 
 // ValueOf reads the value a `val:` link names: the column of a record of

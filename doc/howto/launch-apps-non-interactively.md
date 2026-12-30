@@ -246,7 +246,7 @@ pointer click (its position from a `capture` step, here 318,149 at
 
 ```sh
 printf '%s
-' '{"do":"click","x":318,"y":149,"settleMs":600}'                '{"do":"click","name":"Capture Heap","settleMs":600}' > "$S/e.jsonl"
+' '{"do":"click","x":318,"y":149,"settleMs":600}'                '{"do":"click","name":"Capture heap","settleMs":600}' > "$S/e.jsonl"
 "$S/main_go" imzero2 drive --url "ws://127.0.0.1:$PORT/" --trace "$S/e.jsonl" --settle 200
 ```
 
@@ -256,7 +256,7 @@ applet mounted 22:33:26, dataset published 22:33:30, the notice stayed for
 `sqlapplet: dataset alias bound after open` line in `host.log` giving the
 instant. The control run with `BOXER_SQLAPPLET_DATASET_EVENTS=on` bound in
 the same second as the publish (22:34:47 → 22:34:47), and a second
-`Capture Heap` bumped `keelson('adhoc').revision` to 2, which the applet
+`Capture heap` bumped `keelson('adhoc').revision` to 2, which the applet
 takes as a re-run hint. Two earlier attempts landed the publish within a
 second of a tick boundary and proved nothing — pick an interval long enough
 that the tick is unmistakable.

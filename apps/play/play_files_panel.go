@@ -16,6 +16,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsbrowser"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // play_files_panel.go is the Files dock tab (ADR-0200 Update 2026-08-21): the
@@ -64,6 +65,9 @@ type filesDriver struct {
 	pendingExecuted time.Time
 	density         styletokens.DensityE
 	widths          *colwidth.Resolver
+	static          bool
+	// noFilter leaves out the filter field, for a picture nobody can type in.
+	noFilter bool
 
 	// emitted is the path last published, so a cursor that lands where it
 	// already was does not re-emit every frame.
@@ -176,14 +180,10 @@ func (inst *filesDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k p
 		Widths:     inst.widths,
 		WidthTag:   "files",
 		MaxHeight:  inst.paneH,
+		HideFilter: inst.noFilter,
 	})
 	inst.flushWidths()
 	inst.routeBrowser(res, dirBefore, byBefore, descBefore)
-	if res.Err != nil {
-		for rt := range c.RichTextLabel(res.Err.Error()) {
-			rt.Small().Weak()
-		}
-	}
 	// A new result was keyed by the browser just now, which cleared its
 	// selection; a row that moved on the same frame is followed here and
 	// drawn next frame.
@@ -266,15 +266,22 @@ func (inst *filesDriver) rebuild(rec arrow.RecordBatch, schema *arrow.Schema, k 
 // renderStrip is the panel's own chrome: the two modes, hidden names, and what
 // the interning made of the result.
 func (inst *filesDriver) renderStrip() {
-	for range c.HorizontalTop().KeepIter() {
-		if c.Button(inst.ids.PrepareStr("files-list"), c.Atoms().Text(icons.PhListBullets+" List").Keep()).
-			Selected(inst.mode == fsbrowser.ModeList).SendResp().HasPrimaryClicked() {
-			mode := filesModeNames[fsbrowser.ModeList]
-			inst.requestOptions(SetFilesOptionsArgs{Mode: &mode})
+	if inst.static {
+		if inst.fsys != nil && inst.fsys.dropped > 0 {
+			for rt := range c.RichTextLabel(inst.statusLine()) {
+				rt.Small().Weak()
+			}
 		}
-		if c.Button(inst.ids.PrepareStr("files-outline"), c.Atoms().Text(icons.PhTreeStructure+" Outline").Keep()).
-			Selected(inst.mode == fsbrowser.ModeOutline).SendResp().HasPrimaryClicked() {
-			mode := filesModeNames[fsbrowser.ModeOutline]
+		return
+	}
+	for range c.Horizontal().KeepIter() {
+		// The bar writes a copy: the mode changes through set_files_options.
+		picked := inst.mode
+		if selector.Segmented(inst.ids, "files-mode", &picked).
+			OptionIcon(fsbrowser.ModeList, icons.PhListBullets, "List", "One directory at a time, sorted by any column").
+			OptionIcon(fsbrowser.ModeOutline, icons.PhTreeStructure, "Outline", "The tree below the directory, opened branch by branch").
+			SendResp() {
+			mode := nameAt(filesModeNames, int(picked))
 			inst.requestOptions(SetFilesOptionsArgs{Mode: &mode})
 		}
 		c.AddSpace(styletokens.GapInline(inst.density))

@@ -15,7 +15,6 @@ package play
 
 import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
-	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlcomplete"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -265,9 +264,8 @@ func (inst *PlayApp) caretSubqueryRange() (r nanopass.SourceRange) {
 	}
 }
 
-// resolvedTokenSection is the editor half of the two-way match report
-// (ADR-0190 §SD9): an underline in the resolved tone over the token the
-// completion engine matched exactly.
+// resolvedTokenSection underlines the token at the caret in the resolved tone
+// where the completion engine matched it exactly (ADR-0190 §SD9).
 //
 // It is deliberately outside editorStyledSections' quiescence gate in spirit
 // but inside it in fact — the gate is applied by the caller, and the
@@ -276,46 +274,11 @@ func (inst *PlayApp) caretSubqueryRange() (r nanopass.SourceRange) {
 // costs a tint during a burst of typing and buys one rule about when overlays
 // are trustworthy instead of two.
 func (inst *PlayApp) resolvedTokenSection() (sec codeview.StyledSection, ok bool) {
-	res := inst.completion.result
-	if res.Match != sqlcomplete.MatchExact {
-		return
-	}
-	r := res.Partial
-	if r.Stop <= r.Start || r.Stop > len(inst.sql) {
-		return
-	}
-	sec = codeview.StyledSection{
-		Start: uint32(r.Start), Stop: uint32(r.Stop),
-		Flags: codeview.StyleUnderline,
-		Color: sqleditor.ToneResolved,
-	}
-	ok = true
-	return
+	return inst.completion.resolvedToken(inst.sql)
 }
 
 // completionFindingSections tints the literals the completion engine could
-// check (ADR-0190 §SD9). Ranges that no longer index the buffer are dropped
-// rather than clamped: a tint in the wrong place is worse than none.
-func (inst *PlayApp) completionFindingSections() (out []codeview.StyledSection) {
-	findings := inst.completion.findings
-	if len(findings) == 0 {
-		return
-	}
-	out = make([]codeview.StyledSection, 0, len(findings))
-	for i := range findings {
-		r := findings[i].Range
-		if r.Stop <= r.Start || r.Stop > len(inst.sql) {
-			continue
-		}
-		tone := styleErrorTone
-		if findings[i].Resolved {
-			tone = sqleditor.ToneResolved
-		}
-		out = append(out, codeview.StyledSection{
-			Start: uint32(r.Start), Stop: uint32(r.Stop),
-			Flags: codeview.StyleUnderline,
-			Color: tone,
-		})
-	}
-	return
+// check.
+func (inst *PlayApp) completionFindingSections() []codeview.StyledSection {
+	return inst.completion.findingSections(inst.sql)
 }

@@ -29,6 +29,9 @@ const Kind = "mdeditLaunch"
 // grammar — a heading slug, `^id` for a block id, `L<n>` for a line — or
 // empty for the top. A location that resolves to nothing opens at the top
 // and says so; it never refuses the open.
+// Book, when set alongside Path, names the registered appbook a committed
+// notebook belongs to so handing it back to the notebook window keeps its
+// book and stored blobs intact.
 type MdeditLaunch struct {
 	_ struct{} `kind:"mdeditLaunch"`
 
@@ -45,4 +48,5 @@ type MdeditLaunch struct {
 
 	Mode     string `lw:"mdeditLaunchMode,stringArray"`
 	Location string `lw:"mdeditLaunchLocation,stringArray"`
+	Book     string `lw:"mdeditLaunchBook,stringArray"`
 }

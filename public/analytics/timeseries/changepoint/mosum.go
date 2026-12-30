@@ -155,9 +155,16 @@ func Mosum(vals []float64, cfg MosumConfig) (res MosumResult, err error) {
 
 // MosumCritical returns the asymptotic critical value of the symmetric MOSUM
 // statistic for a series of n samples at bandwidth g and level alpha: the
-// Gumbel-type limit of Eichinger and Kirch (2018), Theorem 2.1.
+// Gumbel-type limit of Eichinger and Kirch (2018), Theorem 2.1. Returns NaN
+// when g <= 0, n <= g, or alpha is outside (0, 1).
 func MosumCritical(n int, g int, alpha float64) (critical float64) {
+	if g <= 0 || n <= g || !(alpha > 0 && alpha < 1) {
+		return math.NaN()
+	}
 	ratio := math.Log(float64(n) / float64(g))
+	if !(ratio > 0) {
+		return math.NaN()
+	}
 	a := math.Sqrt(2 * ratio)
 	b := 2*ratio + 0.5*math.Log(ratio) + math.Log(1.5) - 0.5*math.Log(math.Pi)
 	c := -math.Log(math.Log(1 / math.Sqrt(1-alpha)))

@@ -129,7 +129,7 @@ this box is x86_64, a Hetzner CPX/CX, not ARM).
 - **`imzero2_install_clickhouse_server: true`** installs a `clickhouse-server`
   daemon **bound to loopback only** (`127.0.0.1` + `::1`), default user, empty
   password — safe precisely because it is not routable. It backs the
-  HTTP-endpoint path (`CLICKHOUSE_ENDPOINT` / `CLICKHOUSE_URL`, default
+  HTTP-endpoint path (`CLICKHOUSE_ENDPOINT`, default
   `http://localhost:8123/`); nothing in the stock demo dials it yet, so enable it
   only when an app is wired to it. Server memory is capped at
   `imzero2_clickhouse_max_memory_bytes` (2 GiB default) so it coexists with the

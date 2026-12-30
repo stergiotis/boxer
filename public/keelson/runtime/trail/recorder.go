@@ -232,8 +232,8 @@ func WithNoBackendReason(why string) RecorderOption {
 const DefaultForwardQueue = auditrec.DefaultForwardQueue
 
 // TrailSealScheme is the scheme the recorder's seals and row digests are
-// under.
-var TrailSealScheme = evidence.NewScheme("trail-seal/v1")
+// under (cSHAKE256, ADR-0443 §SD5, proposed).
+var TrailSealScheme = evidence.NewCShake256Scheme("trail-seal/v2")
 
 // SealScope is the anchor scope of a run's seal stream (ADR-0327 §SD7):
 // the n-th durable seal is the scope's head at ordinal n.
@@ -546,6 +546,15 @@ func (inst *Recorder) LadingPublish(ctx context.Context, at time.Time, c Context
 	return inst.write(ctx, key, at, c, func(b *TrailEntityBuilder, id uint64) {
 		row.Id, row.Kind = id, "ladingPublish"
 		b.AddLadingPublish(row)
+	})
+}
+
+// WindowUse buffers what the person did with one window (ADR-0444).
+func (inst *Recorder) WindowUse(ctx context.Context, at time.Time, c Context, row WindowUse) (err error) {
+	key := "windowuse|" + inst.unique(at)
+	return inst.write(ctx, key, at, c, func(b *TrailEntityBuilder, id uint64) {
+		row.Id, row.Kind = id, "windowUse"
+		b.AddWindowUse(row)
 	})
 }
 

@@ -148,8 +148,11 @@ type Fixture struct {
 	Ranges Ranges
 }
 
-// AnomalyFraction returns the share of positions marked anomalous.
+// AnomalyFraction returns the share of positions marked anomalous, or 0 for an empty fixture.
 func (inst *Fixture) AnomalyFraction() (frac float64) {
+	if inst == nil || len(inst.Labels) == 0 {
+		return 0
+	}
 	var count int
 	for _, l := range inst.Labels {
 		if l {
@@ -164,24 +167,32 @@ func (inst *Fixture) AnomalyFraction() (frac float64) {
 // function of spec, including its Seed.
 func Generate(spec FixtureSpec) (inst *Fixture, err error) {
 	if spec.Length < 16 {
-		err = eb.Build().Int32("length", spec.Length).Errorf("series too short")
+		err = eb.Build().Int32("length", spec.Length).Errorf("series too short: %w", ErrInvalidConfig)
 		return
 	}
-	if spec.Period <= 1.0 {
-		err = eb.Build().Float64("period", spec.Period).Errorf("period must exceed 1")
+	if !(spec.Period > 1.0) || math.IsInf(spec.Period, 0) {
+		err = eb.Build().Float64("period", spec.Period).Errorf("period must be finite and exceed 1: %w", ErrInvalidConfig)
+		return
+	}
+	if spec.NoiseStdDev < 0.0 || math.IsNaN(spec.NoiseStdDev) || math.IsInf(spec.NoiseStdDev, 0) {
+		err = eb.Build().Float64("noiseStdDev", spec.NoiseStdDev).Errorf("noiseStdDev must be finite and non-negative: %w", ErrInvalidConfig)
 		return
 	}
 	if spec.AnomalyLength < 2 {
-		err = eb.Build().Int32("anomalyLength", spec.AnomalyLength).Errorf("anomaly length must be at least 2")
+		err = eb.Build().Int32("anomalyLength", spec.AnomalyLength).Errorf("anomaly length must be at least 2: %w", ErrInvalidConfig)
 		return
 	}
 	if spec.AnomalyCount < 1 {
-		err = eb.Build().Int32("anomalyCount", spec.AnomalyCount).Errorf("need at least one anomaly")
+		err = eb.Build().Int32("anomalyCount", spec.AnomalyCount).Errorf("need at least one anomaly: %w", ErrInvalidConfig)
 		return
 	}
-	if spec.TailExclusionFrac < 0.0 || spec.TailExclusionFrac >= 1.0 {
+	if !(spec.TailExclusionFrac >= 0.0 && spec.TailExclusionFrac < 1.0) {
 		err = eb.Build().Float64("tailExclusionFrac", spec.TailExclusionFrac).
-			Errorf("tail exclusion must be in [0,1)")
+			Errorf("tail exclusion must be in [0,1): %w", ErrInvalidConfig)
+		return
+	}
+	if spec.Kind > AnomalyKindFrequencyShift {
+		err = eb.Build().Uint8("kind", uint8(spec.Kind)).Errorf("unknown anomaly kind: %w", ErrInvalidConfig)
 		return
 	}
 
@@ -195,7 +206,7 @@ func Generate(spec FixtureSpec) (inst *Fixture, err error) {
 	if hi <= lo {
 		err = eb.Build().Int32("length", n).Int32("anomalyLength", spec.AnomalyLength).
 			Float64("tailExclusionFrac", spec.TailExclusionFrac).
-			Errorf("no room to place anomalies clear of the boundaries and the excluded tail")
+			Errorf("no room to place anomalies clear of the boundaries and the excluded tail: %w", ErrInvalidConfig)
 		return
 	}
 
@@ -204,7 +215,7 @@ func Generate(spec FixtureSpec) (inst *Fixture, err error) {
 	slots := spec.AnomalyCount
 	if (hi-lo)/slots < spec.AnomalyLength*2 {
 		err = eb.Build().Int32("anomalyCount", spec.AnomalyCount).Int32("length", n).
-			Errorf("too many anomalies for the usable span")
+			Errorf("too many anomalies for the usable span: %w", ErrInvalidConfig)
 		return
 	}
 
@@ -448,6 +459,9 @@ var AllBaselines = [...]BaselineE{
 func BaselineScores(values []float64, baseline BaselineE, window int32) (scores []float64) {
 	n := len(values)
 	scores = make([]float64, n)
+	if n == 0 {
+		return
+	}
 	switch baseline {
 	case BaselineAbsValue:
 		mean := meanOfPresent(values)
@@ -476,17 +490,20 @@ func BaselineScores(values []float64, baseline BaselineE, window int32) (scores 
 }
 
 // meanOfPresent is the mean of the values that are not NaN, and NaN when there
-// are none.
+// are none. Uses Welford's update so large finite values do not overflow sum.
 func meanOfPresent(values []float64) float64 {
-	var sum float64
+	var mean float64
 	var n int
 	for _, v := range values {
 		if !math.IsNaN(v) {
-			sum += v
 			n++
+			mean += (v - mean) / float64(n)
 		}
 	}
-	return sum / float64(n)
+	if n == 0 {
+		return math.NaN()
+	}
+	return mean
 }
 
 // BaselineResult pairs a baseline with how well it did.
@@ -505,6 +522,10 @@ type BaselineResult struct {
 //
 // The bar is a judgement call, not a derivation — see [TrivialityThreshold].
 func Triviality(fixture *Fixture, maxBuffer int32) (results []BaselineResult, worstVUSPR float64, err error) {
+	if fixture == nil {
+		err = eb.Build().Errorf("nil fixture: %w", ErrInvalidInput)
+		return
+	}
 	window := int32(16)
 	if fixture.Ranges.Len() > 0 {
 		window = DefaultMaxBuffer(fixture.Ranges)

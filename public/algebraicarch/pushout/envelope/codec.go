@@ -75,7 +75,8 @@ func Unframe(framed []byte) (codecName string, payload []byte, err error) {
 		return
 	}
 	codecName = string(rest[used : used+int(n)])
-	if err = checkCodecName(codecName); err != nil {
+	if cerr := checkCodecName(codecName); cerr != nil {
+		err = eh.Errorf("invalid codec name in frame: %w", errors.Join(ErrBadFrame, cerr))
 		return
 	}
 	payload = rest[used+int(n):]
@@ -107,6 +108,10 @@ type Registry struct {
 func NewRegistry(codecs ...CodecI) (reg *Registry, err error) {
 	r := &Registry{codecs: make(map[string]CodecI, len(codecs))}
 	for _, c := range codecs {
+		if c == nil {
+			err = eh.Errorf("nil codec: %w", ErrCodecName)
+			return
+		}
 		name := c.Name()
 		if err = checkCodecName(name); err != nil {
 			return

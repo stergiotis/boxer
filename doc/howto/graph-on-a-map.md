@@ -53,7 +53,8 @@ drag, box zoom or double-click zoom; a gesture already in flight finishes, and
 the wheel, the pinch and the keyboard stay the map's in every case.
 
 The guest emits no canvas, no sense region and no background, so the graph over
-the tiles is transparent by construction.
+the tiles is transparent by construction. It also declares no accessible names,
+no tooltips and no keys: those belong to the canvas, and so to the host.
 
 ## 2 Pick the right world, and it is not always the same one
 

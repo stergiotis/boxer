@@ -272,7 +272,7 @@ type auraField struct {
 
 // compute accumulates every visible member's ramp into its auras' grids
 // and, without overlap, assigns each cell to its strongest aura.
-func (f *auraField) compute(g *graph, cm cam.Camera, set *auraSet, hidden map[string]struct{}, defaultRadius, w, h float32, p AuraParams) {
+func (f *auraField) compute(g *graph, cm cam.Camera, markZoom float32, set *auraSet, hidden map[string]struct{}, defaultRadius, w, h float32, p AuraParams) {
 	f.cs = p.CellSize
 	f.gw = int32(math.Ceil(float64(w / f.cs)))
 	f.gh = int32(math.Ceil(float64(h / f.cs)))
@@ -302,7 +302,7 @@ func (f *auraField) compute(g *graph, cm cam.Camera, set *auraSet, hidden map[st
 			r = defaultRadius
 		}
 		sx, sy := cm.ToScreen(g.x[s], g.y[s])
-		kern := kernelFor(r*cm.Zoom, p)
+		kern := kernelFor(r*markZoom, p)
 		R := kern.R
 		R2, d02, ramp := R*R, kern.d0*kern.d0, 1/(R-kern.d0)
 		if sx+R < 0 || sy+R < 0 || sx-R > w || sy-R > h {

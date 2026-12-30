@@ -86,6 +86,7 @@ Build a viewer bound to the given machine. Panics on nil `ids` or nil `m` — pr
 | `Renderer RendererE` | `RendererTable` | The level-2 view a fresh View opens on; read once at `New`. |
 | `Provenance inspector.Provenance` | zero (no chip) | The source value's identity card, drawn in the popup header. |
 | `BadgeTone func(T) badge.ToneE` | `nil` (TonePrimary) | Colour the level-1 badge by state severity. |
+| `ChipIcon func(T) string` | `nil` (no glyph) | The glyph before the level-1 badge's label, so the state is not told by the tone alone. |
 | `Summary func()` | `nil` | Caller-drawn addendum right of the badge in tethered mode; inline widgets only. |
 | `HistoryFooter func()` | `nil` (no footer, no separator) | Caller-owned action row under the History tab's table — the seam for exporting the log (publish it, copy it, hand it to a playground). Runs inside a `c.Horizontal`, so emit inline widgets only. The widget supplies no action of its own: what a log is worth exporting *to* depends on the host's capabilities, which a widget cannot know. |
 

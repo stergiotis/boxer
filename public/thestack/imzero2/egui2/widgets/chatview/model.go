@@ -238,6 +238,11 @@ type State struct {
 	seekAlign uint8
 	seekLeft  int
 	seekErr   float32
+	// seenKey is the newest message's key when the view last followed the
+	// tail, and unseen how many messages have come after it since, as of the
+	// last frame.
+	seenKey uint64
+	unseen  int
 	// virt is the height cache and the viewport readback (virt.go); its
 	// zero value has measured nothing.
 	virt virt

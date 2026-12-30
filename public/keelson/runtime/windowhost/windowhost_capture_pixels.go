@@ -220,9 +220,17 @@ func (inst *Inst) pixelFrameEnd() {
 	rec := f.EndRecording()
 	p := j.pixel
 	p.recordedAt = time.Now()
-	if p.recheck != nil && !p.recheck() {
-		inst.failPixelJobLocked(j, "the grant no longer covers the windows")
-		return
+	if recheck := p.recheck; recheck != nil {
+		inst.caps.mu.Unlock()
+		ok := recheck()
+		inst.caps.mu.Lock()
+		if inst.caps.pixelActive != j || j.pixel.phase != pixelPhaseRecording {
+			return
+		}
+		if !ok {
+			inst.failPixelJobLocked(j, "the grant no longer covers the windows")
+			return
+		}
 	}
 	if len(p.spans) == 0 {
 		inst.failPixelJobLocked(j, "none of the windows was drawn")

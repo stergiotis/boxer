@@ -14,7 +14,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/stergiotis/boxer/apps/play"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
+	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -180,6 +180,9 @@ type App struct {
 	// another document.
 	externalEdit externaledit.Editing
 
+	// drafts is the notebooks closed windows left (notebook_drafts.go).
+	drafts draftsState
+
 	// handed is a text a launch carried for the snapshot being opened: put
 	// in place of the snapshot's when it lands, as an edit of it.
 	handed     string
@@ -251,8 +254,13 @@ var _ app.WorkingsetComposerI = (*App)(nil)
 
 func newApp() (inst *App) {
 	inst = &App{ids: c.NewWidgetIdStack(), phaseMachine: newPhaseMachine(), destination: RunDestination, views: newViews()}
+	inst.open.SetDispose(func(o *opened) {
+		if o != nil && o.store != nil {
+			o.store.close()
+		}
+	})
 	inst.collect.tier = defaultTier()
-	inst.setCells(newCellStack(inst.ids))
+	inst.setCells(newCellStack(inst.ids, nil))
 	// A window that is not mounted (a test) still has a board; Mount
 	// replaces it with the instance's.
 	inst.setBoard(problems.NewBoard(AppId, 0, zerolog.Nop()))
@@ -270,7 +278,7 @@ func (inst *App) setCells(cells *cellStack) {
 		if inst.run != nil {
 			return inst.run, inst.rewrite
 		}
-		return runOnServer()
+		return serverSend(chclient.ConfigFromEnv(), string(AppId), inst.runId, inst.instanceKey, LiveMaxBytes)
 	}
 	cells.desk.changed = func(changed map[uint64]bool) {
 		cells.cellsChanged(changed)
@@ -315,6 +323,7 @@ const (
 	codeMountFailed        = "mount_failed"
 	codeStoreUnreadable    = "store_unreadable"
 	codeBookUnreadable     = "book_unreadable"
+	codeDraftUnreadable    = "draft_unreadable"
 	codeTypingLost         = "typing_lost"
 	codeFileNotOpened      = "file_not_opened"
 	codeNotExported        = "not_exported"
@@ -362,9 +371,14 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.instanceKey = ctx.InstanceKey()
 	inst.tasks = task.ForApp(ctx)
 	// The cells draw with the host's id stack.
-	inst.setCells(newCellStack(inst.ids))
+	inst.setCells(newCellStack(inst.ids, inst.newClient()))
 	inst.setBoard(problems.Attach(ctx))
 	inst.suggestedTo = suggestions.Attach(ctx)
+	if storage := ctx.Storage(); storage != nil {
+		if _, none := storage.(*app.NoopStorage); !none {
+			inst.drafts.storage = storage
+		}
+	}
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		// A host without a lifetime scope (a bare test context).
 		inst.scope, inst.ownScope = lifetime.New(nil), true
@@ -400,12 +414,14 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.stopFollow()
 	inst.externalEdit.End()
+	inst.drafts.release()
 	if inst.player != nil {
 		inst.player.Stop()
 	}
 	inst.collect.job.Cancel()
 	inst.browse.list.Close()
 	inst.open.Close()
+	inst.pageSeal.Close()
 	inst.cells.close()
 	inst.page.close()
 	if inst.inner != nil {
@@ -437,7 +453,7 @@ func sampleFile(name string) (file string, found bool) {
 func (inst *App) openSample(name string) (err error) {
 	file, found := sampleFile(name)
 	if !found {
-		return eb.Build().Str("sample", name).Errorf("no sample of that name: the samples are minimal, report and renderers")
+		return eb.Build().Str("sample", name).Errorf("no sample of that name: the samples are minimal, report, decisions, wind and renderers")
 	}
 	text, err := fs.ReadFile(samples.FS(), file)
 	if err != nil {
@@ -555,6 +571,11 @@ func (inst *App) settleTyping() (err error) {
 			err = cErr
 		}
 	}
+	if inst.nb != nil {
+		if cErr := inst.cells.settleConstant(); err == nil {
+			err = cErr
+		}
+	}
 	return
 }
 
@@ -562,8 +583,10 @@ func (inst *App) settleTyping() (err error) {
 func (inst *App) show(doc *document) {
 	if inst.doc != nil && inst.doc.id != doc.id {
 		// A text handed to the editor was the other document's, and so was
-		// a recording that plays.
+		// a recording that plays, and any mount the earlier document stored to.
 		inst.externalEdit.End()
+		inst.collect.mount = 0
+		inst.views.changes = changesView{}
 		if inst.player != nil {
 			inst.player.Stop()
 		}
@@ -606,6 +629,15 @@ func (inst *App) setRecords(w writer, sql string, sink string) (changed bool, er
 	return inst.setText(w, text, "")
 }
 
+// newClient is a client of the window's server, its statements marked as the
+// window's.
+func (inst *App) newClient() (client *play.Client) {
+	c := chclient.ConfigFromEnv()
+	client = play.NewClient(play.ClientConfig{URL: c.URL, User: c.User, Password: c.Password}, nil)
+	client.SetStampIdentity(inst.runId, string(AppId), inst.instanceKey)
+	return
+}
+
 // ensurePlay builds the embedded play at its first use and gives it the
 // notebook's records as its buffer whenever the text changed.
 func (inst *App) ensurePlay() {
@@ -613,15 +645,10 @@ func (inst *App) ensurePlay() {
 		return
 	}
 	if inst.inner == nil && inst.innerFailedOf != inst.textKey {
-		client := play.NewClient(play.ClientConfig{
-			URL:      clickhouseenv.URL.Get(),
-			User:     clickhouseenv.User.Get(),
-			Password: clickhouseenv.Password.Get(),
-		}, nil)
-		client.SetStampIdentity(inst.runId, string(AppId), inst.instanceKey)
+		client := inst.newClient()
 		sql, err := mdnotebook.Buffer(inst.nb)
 		inst.problems.Check(sourceRecords, err, problems.Problem{Code: codeNoBuffer,
-			Message: "The notebook's queries cannot be read as one buffer, so Queries in play has nothing to show. Change the query the cause names."})
+			Message: "Queries in play has nothing to show: it needs every query of the notebook to be readable. Mend the query the cause names."})
 		if err != nil {
 			inst.innerFailedOf = inst.textKey
 			return
@@ -641,7 +668,10 @@ func (inst *App) ensurePlay() {
 	}
 	if inst.inner != nil && inst.innerOf != inst.textKey {
 		inst.innerOf = inst.textKey
-		if sql, err := mdnotebook.Buffer(inst.nb); err == nil && sql != inst.inner.BufferSql() {
+		sql, err := mdnotebook.Buffer(inst.nb)
+		inst.problems.Check(sourceRecords, err, problems.Problem{Code: codeNoBuffer,
+			Message: "Queries in play shows the queries as they were: it needs every query of the notebook to be readable. Mend the query the cause names."})
+		if err == nil && sql != inst.inner.BufferSql() {
 			inst.inner.ReplaceSql(sql)
 		}
 	}
@@ -669,11 +699,12 @@ func (inst *App) poll() (busy bool) {
 			return true
 		case err != nil || o == nil:
 			inst.opening = nil
+			inst.open.Invalidate()
 			if inst.handed != "" {
 				// The text that was handed over is still the document: it
 				// is shown with no stored result.
-				inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}, handed: true})
-				inst.handed = ""
+				inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}, handed: true, history: inst.handedHistory})
+				inst.handed, inst.handedHistory = "", ""
 			}
 			// What was open stays open.
 			if err != nil {
@@ -682,21 +713,25 @@ func (inst *App) poll() (busy bool) {
 			}
 		default:
 			inst.opening = nil
-			inst.stores = append(inst.stores, o.store)
-			inst.setDocument(o.doc)
+			doc, sc := o.doc, o.store
+			o.store = nil
+			inst.open.Invalidate()
+			if sc != nil {
+				inst.stores = append(inst.stores, sc)
+			}
+			inst.setDocument(doc)
 			inst.releaseStores()
 			if inst.handed != "" {
-				text := inst.handed
-				inst.handed = ""
-				if inst.handedHistory != "" && inst.nb != nil {
+				text, hist := inst.handed, inst.handedHistory
+				inst.handed, inst.handedHistory = "", ""
+				if hist != "" && inst.nb != nil {
 					// The changes are of the text that was handed over: the
 					// document is read as that one, over the snapshot's files.
 					doc := *inst.doc
-					doc.text, doc.edited, doc.history = []byte(text), text != string(doc.base), inst.handedHistory
-					inst.handedHistory = ""
+					doc.text, doc.edited, doc.history = []byte(text), text != string(doc.base), hist
 					inst.show(&doc)
 				} else if changed, tErr := inst.setText(thePerson, []byte(text), "handed over"); tErr != nil {
-					inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(text), fsys: emptyFS{}, handed: true})
+					inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(text), fsys: emptyFS{}, handed: true, history: hist})
 				} else if changed {
 					inst.setNote("The text that was handed over is shown over the snapshot's stored results.")
 				}
@@ -707,11 +742,38 @@ func (inst *App) poll() (busy bool) {
 	working := func() bool { return inst.nb != nil && (inst.cells.runBusy() || inst.cells.next != nil) }
 	was := working()
 	busy = inst.cells.poll()
+	busy = inst.pollDrafts() || busy
 	if was || working() {
 		inst.agents.busyAt = inst.agents.polls
 	}
 	inst.tellBoard()
 	return busy
+}
+
+// applyExternalSave commits a save returned from an external editor into the
+// notebook text.
+func (inst *App) applyExternalSave(text string) {
+	changed, err := inst.setText(thePerson, []byte(text), "saved in the editor")
+	switch {
+	case err != nil:
+		inst.setNote("The editor's save was not taken: " + errorBrief(err) + ".")
+	case changed:
+		inst.setNote("The editor's save is the notebook's text now.")
+	}
+}
+
+// pollExternalEdit drains saves arriving from an active external editor session
+// every frame, even when the Edit menu is closed.
+func (inst *App) pollExternalEdit() {
+	if inst.doc == nil || !inst.externalEdit.Active() {
+		return
+	}
+	if text, replace := inst.externalEdit.Poll(string(inst.doc.text)); replace {
+		inst.applyExternalSave(text)
+	}
+	if inst.externalEdit.Busy() {
+		c.RequestRepaintAfter(0.5)
+	}
 }
 
 // saidOfNotebook is what the board was told of the notebook, to tell it
@@ -781,14 +843,16 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	defer func() { inst.frame = nil }()
 	inst.landCollect()
 	inst.landHandOver()
+	inst.pollExternalEdit()
 	// Asked before the outcome is taken, so that a door that ends between the
 	// two gets the frame that takes it.
 	door := inst.doorBusy() != ""
 	inst.landDoors()
 	following := inst.drainFollow()
 	inst.landPage(ctx)
+	pollBusy := inst.poll()
 	inst.mirrorPhase()
-	if inst.poll() || inst.collect.job.Running() || door || inst.doorBusy() != "" || inst.page.busy() {
+	if pollBusy || inst.cells.assist.Busy() || inst.collect.job.Running() || door || inst.doorBusy() != "" || inst.page.busy() || inst.isHandBusy() {
 		c.RequestRepaint()
 	} else if following {
 		// A change on disk arrives with no input to wake the window.
@@ -930,9 +994,9 @@ func (inst *App) renderStored(ctx app.FrameContextI) {
 	case err != nil:
 		c.Label("The lading store could not be read; the badge above says why. Refresh tries again.").Wrap().Send()
 	case l == nil || len(l.files) == 0:
-		c.Label("The lading store holds no markdown file. Collecting a notebook puts it there, and so does taking a folder of notebooks into the store.").Wrap().Send()
+		c.Label("The lading store holds no markdown file. Storing the results of a notebook puts it there, and so does taking a folder of notebooks into the store.").Wrap().Send()
 	default:
-		line := itoa(uint64(len(l.files))) + " markdown files, the newest snapshot of each mount; one that holds a record is a notebook, and a click opens it"
+		line := itoa(uint64(len(l.files))) + " markdown files, the newest snapshot of each mount; one that holds a query is a notebook, and a click opens it"
 		if l.truncated {
 			line = "the first " + line + " (the store holds more)"
 		}

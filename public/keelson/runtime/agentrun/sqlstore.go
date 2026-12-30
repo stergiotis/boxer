@@ -431,14 +431,21 @@ func (inst *SqlStore) repairLocked(ctx context.Context, r Run) (repaired Run, er
 }
 
 // chained is the prefix of tail that continues the run's chain from its
-// head: contiguous ordinals, each entry's digest over its predecessor's.
+// head: contiguous ordinals, each entry's digest over its predecessor's
+// under the scheme the entry records, so a tail written before a scheme cut
+// is adopted after it. An entry of a scheme the lineage does not know ends
+// the prefix.
 // A row that does not chain — a stale writer's — ends the prefix and is
 // never adopted (ADR-0319 §SD7).
 func chained(r Run, tail []Entry) (prefix []Entry) {
 	prevOrd, prevDigest := r.LastOrdinal, r.Head
 	for _, e := range tail {
 		form, ferr := e.CanonicalForm()
-		if ferr != nil || e.Ordinal != prevOrd+1 || e.Prev != prevOrd || e.Digest != ChainDigest(prevDigest, form) {
+		if ferr != nil || e.Ordinal != prevOrd+1 || e.Prev != prevOrd {
+			return
+		}
+		scheme, known := agentrunstore.ChainLineage.ResolveScheme(e.KeyId)
+		if !known || e.Digest != scheme.ChainDigest(prevDigest, form) {
 			return
 		}
 		prefix = append(prefix, e)

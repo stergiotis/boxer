@@ -6,7 +6,7 @@ package tally
 // ClickHouse; the tour draws the same pane over an in-memory io/fs tree, the
 // seam the Results pane's tests already use (tally_resultfs_test.go), so
 // the scene is deterministic and needs no server. Screenshot scaffolding
-// only: the lower tabs are store queries and are not drawn here.
+// only: the other tabs are store queries and are not drawn here.
 
 import (
 	"testing/fstest"

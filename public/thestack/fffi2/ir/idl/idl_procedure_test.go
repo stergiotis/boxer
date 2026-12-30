@@ -15,9 +15,6 @@ func TestNewProceduralNode_ValidName_SetsDefaults(t *testing.T) {
 	if node.IdentityArguments.HasId || node.IdentityArguments.IsReference {
 		t.Errorf("IdentityArguments default: got %+v", node.IdentityArguments)
 	}
-	if node.Settings.BlockIterator {
-		t.Error("Settings.BlockIterator default: got true want false")
-	}
 	if node.ApplyCode.CodeClientRust != ir.DefaultCode {
 		t.Error("ApplyCode.CodeClientRust default: should be DefaultCode")
 	}
@@ -56,25 +53,6 @@ func TestProceduralNode_WithIdentityIdReference_SetsBothFields(t *testing.T) {
 	}
 }
 
-func TestProceduralNode_WithSettingBlockIterator(t *testing.T) {
-	node := NewProceduralNode(naming.StylableName("loop")).
-		WithSettingBlockIterator(true).
-		Build()
-	if !node.Settings.BlockIterator {
-		t.Error("WithSettingBlockIterator(true) did not flip the flag")
-	}
-}
-
-func TestProceduralNode_WithReturnType(t *testing.T) {
-	at := ir.NewAbstractType(naming.StylableName("Resp"))
-	node := NewProceduralNode(naming.StylableName("op")).
-		WithReturnType(at).
-		Build()
-	if node.ReturnType == nil || node.ReturnType.GetName() != "Resp" {
-		t.Errorf("ReturnType: got %+v", node.ReturnType)
-	}
-}
-
 func TestProceduralNode_CodeSetters(t *testing.T) {
 	rust := &ir.StringVerbatimCode{VerbatimCode: "rust apply"}
 	gos := &ir.StringVerbatimCode{VerbatimCode: "go apply"}
@@ -93,14 +71,14 @@ func TestProceduralNode_CodeSetters(t *testing.T) {
 func TestProceduralNode_AddArguments_PlainNameClash_Panics(t *testing.T) {
 	spec1 := ir.ArgumentSpec{
 		PlainArguments: ir.PlainArgumentSpec{
-			Names:         []naming.StylableName{"dup"},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Names:       []naming.StylableName{"dup"},
+			Annotations: []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	spec2 := ir.ArgumentSpec{
 		PlainArguments: ir.PlainArgumentSpec{
-			Names:         []naming.StylableName{"dup"},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Names:       []naming.StylableName{"dup"},
+			Annotations: []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	if expectPanic(func() {
@@ -116,13 +94,13 @@ func TestProceduralNode_AddArguments_AccumulatesPlainAndEvaluated(t *testing.T) 
 	typ := ir.NewAbstractType(naming.StylableName("T"))
 	spec := ir.ArgumentSpec{
 		PlainArguments: ir.PlainArgumentSpec{
-			Names:         []naming.StylableName{"a", "b"},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone, ir.ColorArgKindScalar},
+			Names:       []naming.StylableName{"a", "b"},
+			Annotations: []ir.ArgAnnotation{ir.ArgAnnotationNone, ir.ArgAnnotation("color")},
 		},
 		EvaluatedArguments: ir.EvaluatedArgumentSpec{
 			Names:         []naming.StylableName{"x"},
 			AcceptedTypes: []ir.TypeI{typ},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Annotations:   []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	node := NewProceduralNode(naming.StylableName("op")).AddArguments(spec).Build()
@@ -133,8 +111,8 @@ func TestProceduralNode_AddArguments_AccumulatesPlainAndEvaluated(t *testing.T) 
 	if node.Arguments.EvaluatedArguments.Len() != 1 {
 		t.Errorf("evaluated args: got %d want 1", node.Arguments.EvaluatedArguments.Len())
 	}
-	if node.Arguments.PlainArguments.ColorArgKinds[1] != ir.ColorArgKindScalar {
-		t.Error("color-arg-kinds were not carried through")
+	if node.Arguments.PlainArguments.Annotations[1] != ir.ArgAnnotation("color") {
+		t.Error("annotations were not carried through")
 	}
 }
 

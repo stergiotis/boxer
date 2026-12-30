@@ -80,16 +80,17 @@ type PaneView struct {
 	Dir          string `desc:"the directory the pane lists, as an io/fs path; . is the root"`
 	Selected     string `desc:"the selected file's path; empty when none, or when a directory is selected"`
 	Entries      int    `desc:"entries in the pane's last listing"`
+	Closed       bool   `json:",omitzero" desc:"the pane is not on screen: B until set_location or show_tab opens it, its place then being what the diff tab compares A with"`
 }
 
 // PanesValue is the panes resource: both browse panes, the Results pane,
-// which one the Mounts clicks address and which one the lower tabs describe.
+// which one the Mounts clicks address and which one the file's tabs describe.
 type PanesValue struct {
 	A      PaneView
 	B      PaneView
 	R      PaneView
 	Target string `desc:"the pane the Mounts list's clicks address: A or B"`
-	Focus  string `desc:"the pane the lower tabs describe: A, B or R"`
+	Focus  string `desc:"the pane the Preview, Details and History tabs describe: A, B or R"`
 	Tab    string `desc:"the tab the window last raised; empty when it raised none"`
 }
 
@@ -118,7 +119,7 @@ type View struct {
 	QueryLabel string      `desc:"what the Results pane calls the result set"`
 	Result     ResultState
 	Connected  bool   `desc:"the window has a store connection; find, grep and run_query need one"`
-	Status     string `desc:"the toolbar's status line"`
+	Status     string `desc:"the window's status line"`
 }
 
 // PaneArgs names a pane.
@@ -158,7 +159,7 @@ type Selection struct {
 	Snapshot string `desc:"the snapshot the file is read from, RFC 3339 with nanoseconds"`
 }
 
-// FindArgs is find's argument: the Find tab's knobs, with the pattern as a
+// FindArgs is find's argument: the Search tab's knobs, with the pattern as a
 // battery.
 type FindArgs struct {
 	Pane    string `desc:"the pane whose location scopes the search: A or B"`
@@ -224,7 +225,7 @@ type SelectEntryArgs struct {
 
 // ShowTabArgs is show_tab's argument.
 type ShowTabArgs struct {
-	Tab string `desc:"paneA, paneB, results, preview, info, history, diff, find, du or problems"`
+	Tab string `desc:"paneA, paneB, results, preview, info (titled Details), history, diff (Compare), find (Search), du (Disk usage) or problems (Integrity)"`
 }
 
 // SetQueryArgs is set_query's argument.
@@ -274,6 +275,7 @@ func (inst *App) paneView(id paneIDE) (v PaneView) {
 	p := &inst.panes[id]
 	v = PaneView{Pane: id.String(), Mount: mountText(p.mount), Snapshot: snapText(p), FollowLatest: p.followLatest,
 		Dir: p.st.Dir(), Selected: p.selected, Entries: len(p.rows)}
+	v.Closed = id == paneIDB && !inst.paneBOpen
 	if id == paneIDR {
 		// The Results pane follows the selected row's snapshot, not the
 		// mount list's newest; it never follows latest.
@@ -475,7 +477,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.ExternalRead(s, app.OperationSpec{Name: opFind, Version: 1,
-		Summary: "search file names in the store as the Find tab does: a regex battery over the path, an extension and a minimum size, largest first, at most 500 rows",
+		Summary: "search file names in the store as the Search tab does: a regex battery over the path, an extension and a minimum size, largest first, at most 500 rows",
 		Reads:   []string{resPanes}, Agents: true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, _ app.OperationCall, in FindArgs) (out FindResult, err error) {
 			ps, err := searchPane(sn, in.Pane)
@@ -511,7 +513,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.ExternalRead(s, app.OperationSpec{Name: opGrep, Version: 1,
-		Summary: "search file contents in the store as the Find tab does: an RE2 pattern over each line of the files marked text, with line numbers, at most 1000 rows",
+		Summary: "search file contents in the store as the Search tab does: an RE2 pattern over each line of the files marked text, with line numbers, at most 1000 rows",
 		Reads:   []string{resPanes}, Agents: true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, _ app.OperationCall, in GrepArgs) (out GrepResult, err error) {
 			ps, err := searchPane(sn, in.Pane)
@@ -551,7 +553,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		Summary: "point a browse pane at a mount, a snapshot and a directory; a part left empty keeps the pane's",
 		Effect:  app.OperationEffectView, Writes: []string{resPanes}, Agents: true,
 		Gesture: "a mount in the Mounts list, a snapshot under it, a directory in the pane", Rebuild: app.OperationRebuildVolatile,
-		Follows: []string{"the pane lists the directory in a later frame; list_entries reads it once drawn", "a new mount starts at its root, following the newest snapshot"}},
+		Follows: []string{"pane B opens when it was closed", "the pane lists the directory in a later frame; list_entries reads it once drawn", "a new mount starts at its root, following the newest snapshot"}},
 		func(inst *App, _ app.OperationCall, in SetLocationArgs) (out appops.None, err error) {
 			id, ok := paneOf(in.Pane)
 			if !ok || id == paneIDR {
@@ -591,12 +593,16 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 				p.st.SetDir(dir)
 				p.selected = ""
 			}
+			if id == paneIDB {
+				inst.otherChosen = true
+				inst.openPaneB()
+			}
 			inst.target, inst.focus = id, id
 			return
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opSelectEntry, Version: 1,
-		Summary: "select one entry of a pane's listing, so the lower tabs describe it; an empty path clears the selection",
+		Summary: "select one entry of a pane's listing, so Preview, Details and History describe it; an empty path clears the selection",
 		Effect:  app.OperationEffectView, Writes: []string{resPanes}, Agents: true,
 		Gesture: "a row of the pane", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SelectEntryArgs) (out appops.None, err error) {
@@ -742,8 +748,12 @@ func (inst *App) hasMount(id identifier.TaggedId) (ok bool) {
 }
 
 // raiseTab asks the dock to raise a tab on its next send and records it as
-// the raised one; the Results tab also takes the lower tabs' focus.
+// the raised one. The second pane opens for it, and the Results tab takes the
+// file tabs' focus.
 func (inst *App) raiseTab(id uint64) {
+	if id == dockTabBrowseB {
+		inst.openPaneB()
+	}
 	inst.pendingDockActivate, inst.raisedTab = id, id
 	if id == dockTabResults {
 		inst.focus = paneIDR
@@ -776,6 +786,13 @@ func (inst *App) runQueryGesture() {
 func (inst *App) selectMountGesture(id paneIDE, mount identifier.TaggedId) {
 	gestureOr(inst, opSetLocation, SetLocationArgs{Pane: id.String(), Mount: hexID(mount)}, func() {
 		inst.selectMount(&inst.panes[id], mount)
+	})
+}
+
+// followLatestGesture is a click on Always the newest.
+func (inst *App) followLatestGesture(id paneIDE) {
+	gestureOr(inst, opSetLocation, SetLocationArgs{Pane: id.String(), Snapshot: "latest"}, func() {
+		inst.panes[id].followLatest, inst.panes[id].snap = true, time.Time{}
 	})
 }
 

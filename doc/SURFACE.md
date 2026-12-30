@@ -22,13 +22,13 @@ itself; ADR-0389 states its tier.
 
 | Section | Packages |
 | --- | ---: |
-| [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 320 |
+| [Stable](#stable) | 78 |
+| [Experimental](#experimental) | 319 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
-| [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 235 |
+| [Demos and examples](#demos-and-examples) | 41 |
+| [Unclassified](#unclassified) | 236 |
 
 ## Stable
 
@@ -36,7 +36,7 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 
 ### analytics
 
-- `public/analytics/stats/letterval` — Package letterval computes letter-value summaries (Hofmann, Wickham & Kafadar 2017) from any source that can answer Quantile/CDF queries.
+- `public/analytics/stats/letterval` — Package letterval computes letter-value summaries (Hofmann, Wickham & Kafadar 2017) from any source that satisfies [QuantileOracleI].
 - `public/analytics/stats/tdigest` — Package tdigest provides a streaming quantile sketch with tail-biased accuracy, based on Dunning 2019 (arXiv:1902.04023).
 
 ### caching
@@ -70,6 +70,10 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 
 - `public/functional` — Package functional holds small generic helpers over iterators and values: projecting and swapping iter.Seq2 pairs ([IterLeftOnly], [IterRightOnly], [IterInterchanged]), lifting an iter.Seq into an iter.Seq2 ([MakeIter2FromIter1], [MakeIter2FromIter1Indexed]), one-value iterators, [TranslateEmpty], and [NilIteratorValueType], the element type of an iterator used only as a scope (`for range x.KeepIter()`).
 - `public/functional/option` — Package option provides a typed Some/None carrier for fields that may be present or absent.
+
+### hmi
+
+- `public/hmi/humanfmt` — Package humanfmt renders byte counts and other metric quantities as compact human-readable strings for UI and CLI output.
 
 ### identity
 
@@ -179,16 +183,15 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/analytics/graph/engine` — Package engine is the iteration layer of the graph analytics engine (ADR-0229 §SD2): a frontier ([Subset]) kept sparse or dense, an edge map whose direction is chosen per sweep, and chunked parallelism whose result is bit-identical to the serial one.
 - `public/analytics/graph/knn` — Package knn is the neighbour-graph producer of the graph analytics engine (ADR-0230 §SD1): a feature matrix in, a weighted undirected github.com/stergiotis/boxer/public/analytics/graph/csr.Graph out.
 - `public/analytics/graph/rutter` — Package rutter is the road-network routing engine (ADR-0256): a graph of arcs with identities, a metric as a column over them, Dijkstra as the oracle, an Inertial Flow nested-dissection order, a Customizable Contraction Hierarchy with basic customization and an elimination-tree query, many-to-many by buckets, and a grid index for snapping a point to the nearest polyline.
-- `public/analytics/similarity/compression`
-- `public/analytics/similarity/compression/stylometry`
-- `public/analytics/stats`
-- `public/analytics/stats/distsql` — Package distsql implements the ADR-0161 distribution result contract: the fixed probability grid the descriptiveStatistics macro emits, the claim validation rules the play Distribution panel applies, and the letterval.QuantileOracle adapter that feeds a boxenplot ladder from a server-side quantile grid.
+- `public/analytics/limit` — Package limit defines the shared truncation record ([Truncation]) and budget reason vocabulary ([LimitE]) reported by bounded analytics algorithms across graph, k-NN, and explanation packages (ADR-0229 §SD4, ADR-0439 §SD1).
+- `public/analytics/similarity/compression` — Package compression implements compression-based similarity primitives (NCD, CCC, relative compression, and cross-entropy rate) over resettable compressors, split into an exact concatenation [Measurer] and an explicit opt-in zstd raw-dictionary [DictReference] (ADR-0439 §SD7).
+- `public/analytics/similarity/compression/stylometry` — Package stylometry performs compression-based authorship and text-similarity analysis in streaming Instance mode and equal-length Profile mode on top of github.com/stergiotis/boxer/public/analytics/similarity/compression (ADR-0439 §SD7).
+- `public/analytics/stats` — Package stats provides compensated streaming moments ([StreamStats]) with Pébay parallel merging and fourth-moment variance CI convergence detection ([ConvergenceDetector]).
+- `public/analytics/stats/distsql` — Package distsql implements the ADR-0161 distribution result contract: the fixed probability grid and ClickHouse SQL macro expansion pass ([ExpandDescriptiveStatistics]), the claim validation rules the play Distribution panel applies, and the [GridOracle] adapter that feeds a boxenplot ladder from a server-side quantile grid.
 - `public/analytics/stats/ecdfbands` — Package ecdfbands implements finite-sample exact simultaneous confidence bands on the empirical cumulative distribution function of an iid univariate sample.
-- `public/analytics/stats/ecdfbands/digest` — Package digest bridges a tdigest.TDigest to the ecdfbands library.
 - `public/analytics/timeseries/adscore` — Package adscore scores time-series anomaly detectors against labelled data, and generates labelled fixtures that are worth scoring against.
 - `public/analytics/timeseries/changepoint` — Package changepoint finds the positions at which a series changes regime: its level, or its level and spread, is one thing up to a sample and another from the next.
 - `public/analytics/timeseries/damp` — Package damp finds left discords over an arriving stream: subsequences whose nearest neighbour among everything that came *before* them is far away.
-- `public/analytics/timeseries/loadstudy` (integration-test) — Package loadstudy pulls real recorded load metrics and application events out of ClickHouse so the ADR-0150 detectors can be measured against something nobody synthesised.
 - `public/analytics/timeseries/matrixprofile` — Package matrixprofile computes the matrix profile of a real-valued time series: for every subsequence of a fixed length, the z-normalized Euclidean distance to its nearest non-trivial neighbour, and that neighbour's index.
 - `public/analytics/timeseries/mssmooth` — Package mssmooth smooths equidistant series by convolution with a modified-sinc (MS) kernel — the Savitzky–Golay replacement of Schmid, Rath and Diebold, ACS Meas.
 
@@ -270,7 +273,6 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/hmi/audiotrack` — Package track composes one open recording out of the layers below it (ADR-0208 §SD1): a github.com/stergiotis/boxer/public/science/audio/pcm.SourceI to read frames from, a github.com/stergiotis/boxer/public/science/audio/peaks.Pyramid to draw, a github.com/stergiotis/boxer/public/science/audio/sink.SinkI to play through, and the [TimeBase] every shown time derives from.
 - `public/hmi/gloss` — Package gloss is the core of ADR-0186: a catalog of glosses — named ways of showing a value — that a host such as play resolves per result column and renders in a table cell (the inline face) or a detail pane (a block face the host binds by media type).
 - `public/hmi/gloss/glosssql` — Package glosssql is the gloss(…) constructor macro of ADR-0186 §SD7: a client-side nanopass expansion pass, in the shape of ADR-0181's LwConstructExpand, that turns
-- `public/hmi/humanfmt` — Package humanfmt renders byte counts and other metric quantities as compact human-readable strings for UI and CLI output.
 - `public/hmi/progressbar`
 - `public/hmi/progressest` — Package progressest is boxer's one estimator of how fast a job runs and when it will finish: Holt's double exponential smoothing over the job's counter, with a damping layer on the displayed ETA, plus the duration, ETA, byte and rate spellings every progress readout shares.
 
@@ -508,6 +510,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/kanban` — Package kanban is an immediate-mode imzero2 widget (ADR-0267) that renders a board of columns and the cards in them, and lets the user move a card between columns (and reorder it within a column) with per-card controls.
 - `public/thestack/imzero2/egui2/widgets/leewaywidgets`
 - `public/thestack/imzero2/egui2/widgets/linediff` — Package linediff computes the line diff of two texts and draws it: what a revision of a document changed, as a person reviews it.
+- `public/thestack/imzero2/egui2/widgets/listrow` — Package listrow draws one row of a navigation list in a side pane: a label that opens, shows or jumps to what it names.
 - `public/thestack/imzero2/egui2/widgets/mappingplanview` — Package mappingplanview is a semi-retained imzero2 widget (ADR-0267) for authoring a leeway mappingplan spec and live-previewing the code it compiles to: a [View] built once with [New] draws a host-owned [Model] every frame.
 - `public/thestack/imzero2/egui2/widgets/metricsoverlay` — Package metricsoverlay is an immediate-mode widget (ADR-0267) rendering frame-timing readouts for embedding in a menu or status bar.
 - `public/thestack/imzero2/egui2/widgets/notebookcells` — Package notebookcells registers renderers of a notebook's presentation cells that are drawn small, for a report read among prose: `marks`, the instants and intervals of a few things on one time axis, and `points`, places on a map.
@@ -516,7 +519,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/portolan/flowoverlay` — Package flowoverlay draws a gridded vector field — wind, a current — on a portolan map as particles drifting along it, each trailing a short fading stroke (ADR-0249).
 - `public/thestack/imzero2/egui2/widgets/portolan/h3overlay` — Package h3overlay draws H3 cells on a portolan map: cell fills from the cells' boundaries, a region's outline from their dissolve, both computed through the h3 wasm bridge (public/science/geo/h3), which the map widget itself does not depend on — only a caller that wants H3 pays for the runtime.
 - `public/thestack/imzero2/egui2/widgets/portolan/labeloverlay` — Package labeloverlay names points on a portolan map through the projector hook, as landoverlay draws land: the map itself does not depend on it.
-- `public/thestack/imzero2/egui2/widgets/recordtable` — Package recordtable draws an Arrow record as an egui_table grid: an immediate-mode widget (ADR-0267), [RenderGrid], and the two parts it is built from, which a host with a grid of its own uses directly.
+- `public/thestack/imzero2/egui2/widgets/recordtable` — Package recordtable draws an Arrow record as an egui_table grid: an immediate-mode widget (ADR-0267), [Render] (also exported as [RenderGrid]), and the two parts it is built from, which a host with a grid of its own uses directly.
 - `public/thestack/imzero2/egui2/widgets/regexsummary` — Package regexsummary is an immediate-mode widget (ADR-0267): a two-level summary of a single regular-expression value.
 - `public/thestack/imzero2/egui2/widgets/riskmatrix` — Package riskmatrix is an immediate-mode widget (ADR-0267) that draws a risk register as a likelihood × impact matrix.
 - `public/thestack/imzero2/egui2/widgets/schemaview` — Package schemaview is an imzero2 widget that renders a leeway schema — a [common.TableDesc] — as a master-detail inspector across two dock panes: a collapsible section navigator ("structure") and a decoded property pane ("detail").
@@ -745,6 +748,7 @@ Illustrative and demonstration code. Outside the promise.
 ### algebraicarch
 
 - `public/algebraicarch/pushout/pijul` — Package pijul is the domain half of a multi-actor patch-theory event-store demo: four working copies (Server + Alice/Bob/Charlie) backed by a [BackendI] and driven through the [RepoI] interface.
+- `public/algebraicarch/pushout/pijul/textcli` — Package textcli provides the CLI text-file backend for [pijul.BackendI] that serialises [pijul.KVLine] cells to pijul's flat-KV working-copy format and shells out to the `pijul` binary via [RunnerI].
 
 ### app
 
@@ -779,7 +783,7 @@ Illustrative and demonstration code. Outside the promise.
 - `public/semistructured/leeway/internal/test/singledecl` — Package singledecl is the compiled fixture of the single-membership declaration (ADR-0213): one schema pair — sdecl declares its channels single-instance, sflat is the byte-for-byte twin without the declaration — driven through the generated DML and read-access classes, the read-back artefacts, the SQL authoring surface and schema discovery, so the declaration's write-time enforcement and read-side fast path are pinned against the undeclared general form.
 - `public/semistructured/leeway/readaccess/internal/example`
 - `public/semistructured/leeway/tutorial/firsttable` — Package firsttable is the smallest complete leeway table: a schema, its generated write and read sides, and an example that writes rows and reads them back without a database.
-- `public/semistructured/markdown/mdnotebook/samples` — Package samples holds notebooks to read and to start from (ADR-0371), each with the blobs it names: `minimal`, a notebook in two records; `report`, a report that leads with its figures and ends with how they were collected; and `renderers`, one cell per renderer over the smallest record that satisfies it.
+- `public/semistructured/markdown/mdnotebook/samples` — Package samples holds notebooks to read and to start from (ADR-0371), each with the blobs it names: `minimal`, a notebook in two records; `report`, a report that leads with its figures and ends with how they were collected; `decisions`, a report over this repository's decision records, read out of boxer.facts; `wind`, a 48-hour global wind report over the committed NOAA GFS 10 m forecast; and `renderers`, one cell per renderer over the smallest record that satisfies it.
 
 ### storage
 
@@ -795,7 +799,7 @@ Illustrative and demonstration code. Outside the promise.
 - `public/thestack/imzero2/egui2/demo/apps/logdemo` — Package logdemo is the companion AppI for the logviewer widget: a small interactive panel that emits zerolog events on demand so the operator can watch them stream into the viewer's tail in real time.
 - `public/thestack/imzero2/egui2/demo/apps/regex_explorer` — Package regex_explorer is an interactive GUI for testing ClickHouse-flavoured regular expressions.
 - `public/thestack/imzero2/egui2/demo/apps/registry` — Package registry is the single source of truth for the ImZero2 demo catalog.
-- `public/thestack/imzero2/egui2/demo/apps/sccmap` — Package sccmap is the "Repo code exploration" app — visualises `go tool scc` output over a chosen repository as a frame-based treemap with one or two distsummary widgets reporting the statistical distribution of the currently-selected size / color metrics.
+- `public/thestack/imzero2/egui2/demo/apps/sccmap` — Package sccmap is the "Repo code exploration" app: it counts a repository with scc and draws it as a treemap, a cell per file and folder, sized by one measure and coloured by another.
 - `public/thestack/imzero2/egui2/demo/apps/widgets`
 - `public/thestack/imzero2/egui2/demo/carousel` — Package demo is the imzero2 demo carousel — the registry shell that resolves demo subcommands to their renderer functions and orchestrates switching between built-in apps under cmd/imzero2's `imzero2 demo` subcommand.
 - `public/thestack/imzero2/egui2/demo/gfsdemo` — Package gfsdemo is one real wind forecast for demos and tests: NOAA GFS 10 m wind at 1.0°, 17 steps over 48 hours, committed so that a build that shows it stays offline.
@@ -919,7 +923,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/codec/watchevent` — Package watchevent is the leeway-coded wire form of one filesystem-watch event published on `runtime.fs.handle.{uuid}.event`.
 - `public/keelson/runtime/codec/watchreply` — Package watchreply is the leeway-coded wire form of the watch-reply payload on `runtime.fs.handle.{uuid}.watch`.
 - `public/keelson/runtime/codec/watchrequest` — Package watchrequest is the leeway-coded wire form of the watch-request payload on `runtime.fs.handle.{uuid}.watch`.
-- `public/keelson/runtime/configview` — Package configview renders the boxer/public/config/env registry as a read-only inspector.
+- `public/keelson/runtime/configview` — Package configview is the window on the variables that configure this program: every one it declares (public/config/env, ADR-0009), the value in use, where that value comes from and how to set another.
 - `public/keelson/runtime/coveragebus` — Package coveragebus is the bus plane of the continuous-coverage stream (ADR-0169 §SD4): subjects, the codec seam, producer and consumer.
 - `public/keelson/runtime/covscrape` — Package covscrape wires the concrete coverage sampler to the bus plane (ADR-0169 §SD4) — the sysmscrape analog.
 - `public/keelson/runtime/covtrail` — Package covtrail puts coverage on the audit trail (ADR-0343): the build row that anchors a coverage meta hash to the binary and its commit (§SD2), the function table once per hash (§SD3), the run's covered-set growth from the sampler's ticks (§SD4), and, per agent command, the set of units the command's handler executed, read around the handler call on the render goroutine (§SD5).
@@ -935,7 +939,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/heartbeat` — Package heartbeat emits periodic liveness ticks into FactsStoreI for the current run.
 - `public/keelson/runtime/help/docref` — Package docref is the canonical string form of a documentation reference (ADR-0164 §SD5): the one identifier a search hit carries so any surface — a results row, a query result cell, a launch request — can navigate to the section it names.
 - `public/keelson/runtime/help/search` — gen_chaliases.go regenerates chaliases.gen.go from the local clickhouse binary's own system.functions — run it via `go generate ./public/keelson/runtime/help/search` after bumping the engine pin.
-- `public/keelson/runtime/helphost` — Package helphost is the keelson runtime's inline help reader app.
+- `public/keelson/runtime/helphost` — Package helphost is the help center: the window that shows the help books apps ship (ADR-0047), read from [help.DefaultLibrary].
 - `public/keelson/runtime/hostchrome` — Package hostchrome provides the shared keelson desktop chrome wrapped around an inner host renderer (DecorateRenderer / ChromeConfig) and the per-app windowed renderer adapter (AdaptToRenderer / WindowDefaultSize).
 - `public/keelson/runtime/httpegress` — Package httpegress is HTTP egress as a keelson capability (ADR-0262): the `runtime.net.http.fetch.<destination>` request/reply family a hosted app fetches a URL through, the host-wide registry of destinations those subjects name, and the host-side service that holds the transports.
 - `public/keelson/runtime/inprocbus` — Package inprocbus is the in-process subject-pattern router that ADR-0026 §SD5 ships in M2 as the pre-NATS transport for app.BusI. NATS-shaped semantics: subjects are dotted token sequences; pattern wildcards match either one token ('*') or all remaining tokens ('>').
@@ -1067,7 +1071,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/widgets/codeview` — Package codeview composes the egui2 CodeViewJob primitive with the project's SQL, JSON, and Go highlighters into a small set of retained- holder builders.
 - `public/thestack/imzero2/egui2/widgets/color` — Package color provides the unified ImZero2 color type per ADR-0052.
 - `public/thestack/imzero2/egui2/widgets/colormap` — Package colormap maps a stream of float32 samples to packed RGBA (0xRRGGBBAA) u32 colors, with NaN/Inf and out-of-range substitution (matplotlib set_bad / set_under / set_over style), intensity scaling (linear, log10, dB-from-linear-power, sqrt, or symlog), and linearly-interpolated palette lookup.
-- `public/thestack/imzero2/egui2/widgets/ecdfdigest` — Package ecdfdigest bridges a boxer tdigest.TDigest to the ecdf painter helper (ADR-0267).
+- `public/thestack/imzero2/egui2/widgets/ecdfdigest` — Package ecdfdigest bridges a boxer tdigest.TDigest to the ecdf painter helper (ADR-0267, ADR-0439 §SD5).
 - `public/thestack/imzero2/egui2/widgets/gohighlight` — Package gohighlight performs AST-aware syntax highlighting for Go source.
 - `public/thestack/imzero2/egui2/widgets/icicle` — Package icicle lays out a hierarchy as an icicle plot: one row per depth, each node a rectangle whose width is its value, children abutting under their parent.
 - `public/thestack/imzero2/egui2/widgets/icicle/view` — Package view draws an icicle.Layout as implot custom items (ADR-0160).
@@ -1088,6 +1092,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/widgets/sankey` — Package sankey models and lays out flow-quantity diagrams: nodes arranged in stages, joined by ribbons whose thickness is proportional to a conserved value (ADR-0159).
 - `public/thestack/imzero2/egui2/widgets/sankey/view` — Package view draws a sankey.Layout as implot custom items (ADR-0159).
 - `public/thestack/imzero2/egui2/widgets/scctree` — Package scctree converts `scc --by-file --format json` output into a *layout.Node hierarchy keyed on directory path, suitable for visualization with the treemap widget.
+- `public/thestack/imzero2/egui2/widgets/spatialnav` — Package spatialnav moves a keyboard cursor over painted marks that lie where a layout put them rather than in rows: an arrow key goes to the nearest mark in its direction.
 - `public/thestack/imzero2/egui2/widgets/timeline/layout` — Package layout provides the pure-Go layout primitives for the ImZero2 timeline widget: greedy lane packing for interval events, row staggering for annotation flags, multi-resolution bin indexing for point events, and a wrapper over boxer's timeticks for renderer-ready tick coordinates.
 - `public/thestack/imzero2/egui2/widgets/timerangepicker` — Package timerangepicker holds the value types and library code for the imzero2 time range picker (ADR-0016).
 - `public/thestack/imzero2/egui2/widgets/timerangepicker/evaluator` — Package evaluator runs ClickHouse SQL time-range expressions against a runtime-mediated clickhouse-local worker pool.

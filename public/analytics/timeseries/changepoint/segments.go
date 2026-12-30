@@ -54,6 +54,10 @@ func Summarize(vals []float64, starts []int32) (segs Segments, err error) {
 		err = eb.Build().Errorf("the series is empty")
 		return
 	}
+	err = checkFinite(vals)
+	if err != nil {
+		return
+	}
 	prev := int32(0)
 	for i, s := range starts {
 		if s <= prev || int(s) >= n {
@@ -74,18 +78,23 @@ func Summarize(vals []float64, starts []int32) (segs Segments, err error) {
 		if i < len(starts) {
 			to = int(starts[i])
 		}
+		seg := vals[from:to]
 		var mean float64
-		for _, v := range vals[from:to] {
-			mean += v
+		for j, v := range seg {
+			mean += (v - mean) / float64(j+1)
 		}
-		mean /= float64(to - from)
-		var m2 float64
-		for _, v := range vals[from:to] {
-			m2 += (v - mean) * (v - mean)
+		var maxDev float64
+		for _, v := range seg {
+			maxDev = max(maxDev, math.Abs(v-mean))
 		}
 		sd := 0.0
-		if to-from > 1 {
-			sd = math.Sqrt(m2 / float64(to-from-1))
+		if to-from > 1 && maxDev > 0 {
+			var scaledM2 float64
+			for _, v := range seg {
+				s := (v - mean) / maxDev
+				scaledM2 += s * s
+			}
+			sd = maxDev * math.Sqrt(scaledM2/float64(to-from-1))
 		}
 		segs.Start = append(segs.Start, int32(from))
 		segs.End = append(segs.End, int32(to))

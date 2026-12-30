@@ -135,7 +135,7 @@ func (inst *Service) handleModerate(msg *app.Msg) {
 	inst.mu.Lock()
 	var tasks []*task
 	for _, t := range inst.tasks {
-		if t.revoked != "" {
+		if t.endedNow() != "" {
 			continue
 		}
 		if req.Task != "" && t.id == req.Task || req.Task == "" && t.actorInstance == req.Instance {
@@ -167,18 +167,7 @@ func (inst *Service) handleModerate(msg *app.Msg) {
 		}
 		lower := ceilingOfWire(*req.Ceiling)
 		for _, t := range tasks {
-			if t.parent != nil {
-				// What is kept of a derived task is the lowering itself,
-				// not its parent's ceiling of this moment.
-				inst.setCeilingBy(t, lower, by, "lowered by "+why)
-				rep.Tasks = append(rep.Tasks, t.id)
-				continue
-			}
-			cur := Unlimited()
-			if t.ceiling != nil {
-				cur = *t.ceiling
-			}
-			inst.setCeilingBy(t, lowerOf(cur, lower), by, "lowered by "+why)
+			inst.lowerCeilingBy(t, lower, by, "lowered by "+why)
 			rep.Tasks = append(rep.Tasks, t.id)
 		}
 		rep.Ok = true
@@ -188,9 +177,10 @@ func (inst *Service) handleModerate(msg *app.Msg) {
 	}
 }
 
-// lowerOf is the ceiling that allows only what both a and b allow: a
-// moderator's lowering never raises any part of a task's ceiling.
+// lowerOf is the lattice meet on normalized Ceilings: it allows only what both
+// a and b allow, and is commutative, associative, and idempotent.
 func lowerOf(a Ceiling, b Ceiling) (l Ceiling) {
+	a, b = a.normal(), b.normal()
 	l = Ceiling{Mode: min(a.Mode, b.Mode), Effect: min(a.Effect, b.Effect), Launch: a.Launch && b.Launch,
 		Desktop: a.Desktop && b.Desktop, Reach: min(a.Reach, b.Reach), Unpaced: a.Unpaced && b.Unpaced}
 	return l.normal()

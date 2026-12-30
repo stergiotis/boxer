@@ -32,13 +32,23 @@
 // Each card and each slot inside it is an allocated rect with a hard paint
 // clip (the treemap's fixed-cell recipe), so content that outgrows its
 // budget — a long title, a tall body, a block that misjudged its height —
-// is cut at the slot's edge and cannot reach a neighbour. Text is
-// additionally cut in Go to an estimated rune budget so an ellipsis usually
-// lands before the clip does; [OneLine] and [Lines] are the helpers a host
-// uses to bound what it puts in the model in the first place.
+// is cut at the slot's edge and cannot reach a neighbour. Text is broken and
+// cut in Go against the width the host draws it at (package textmetrics), so
+// it uses the room there is and ends in an ellipsis where it does not fit;
+// [OneLine] and [Lines] are the helpers a host uses to bound what it puts in
+// the model in the first place. Whatever a card leaves out is on its hover: a
+// cut text whole, the facts behind "+k more", the tags behind "+n".
 //
 // The card's click sense is emitted first and the slots after it, so the
 // sense sits behind the card's content: labels are not selectable and let
 // the click through, while a host block's own controls — a play button in a
-// hero — sit in front and keep their clicks.
+// hero — sit in front and keep their clicks. The selection outline is drawn after both,
+// so a hero does not cover it.
+//
+// # Keyboard
+//
+// A click on a card gives the grid the keyboard focus. The arrow keys, Home and
+// End move the selection and scroll it into view with the least movement: a
+// key that stays within the cards on screen moves no page. A key past the
+// page's edge is the host's to act on ([Result.Past]).
 package cardgrid

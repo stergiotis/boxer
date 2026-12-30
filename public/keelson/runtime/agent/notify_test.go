@@ -77,7 +77,7 @@ func newNotifyRig(t *testing.T, configure func(cfg *Config)) (r *notifyRig) {
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
 	svc.SetServices(fakeServices{running: map[uint64]app.AppIdT{900: serviceAppId}})
-	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test: drive apps")))
+	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test.coordinator", "test: drive apps")))
 	docBus := bus.NewClient(docAppId, NotifyCaps("doc: tell the task"))
 	docBus.SetInstanceKey(7)
 	serviceBus := bus.NewClient(serviceAppId, NotifyCaps("jobs: tell the task"))

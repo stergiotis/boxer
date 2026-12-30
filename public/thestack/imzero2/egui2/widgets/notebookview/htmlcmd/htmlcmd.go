@@ -40,6 +40,7 @@ func NewCommand() *cli.Command {
 		ArgsUsage: "<notebook.md>",
 		Description: "The page holds the notebook's prose as HTML, each cell a renderer draws as an SVG\n" +
 			"picture, a table as an HTML table, and its images, recordings and fonts embedded.\n" +
+			"Each query stands folded where the notebook has it, and figures and pictures link to it.\n" +
 			"It is the notebook as stored: nothing is computed. The pictures are drawn by the\n" +
 			"GPU-less headless client (rust/imzero2/build_rust_headless_mesh.sh), in the theme of this\n" +
 			"process (IMZERO2_THEME: dark, or fresh for a light page), with the renderers this binary links.\n\n" +
@@ -49,6 +50,7 @@ func NewCommand() *cli.Command {
 			&cli.StringFlag{Name: "clientBinary", Usage: "the headless client; default is headless_mesh or headless-soft built in the checkout above the working directory"},
 			&cli.FloatFlag{Name: "width", Value: nbhtml.DefaultWidthPt, Usage: "the page's width, and the pictures', in points"},
 			&cli.IntFlag{Name: "tableRows", Value: notebookview.DefaultExportTableRows, Usage: "the rows a table is cut at"},
+			&cli.BoolFlag{Name: "noQueries", Usage: "leave the SQL out of the page; without it each figure and picture leads to its query"},
 			&cli.StringFlag{Name: "mainFontTTF", Usage: "the text face; default is the one `imzero2 fonts` prints"},
 			&cli.StringFlag{Name: "boldFontTTF", Usage: "the bold face; default as for the text face"},
 			&cli.StringFlag{Name: "monoFontTTF", Usage: "the monospace face; default as for the text face"},
@@ -121,7 +123,7 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 
 	job := &exportJob{
 		nb: nb, name: filepath.Base(in), files: os.DirFS(filepath.Dir(in)),
-		opts: notebookview.ExportOptions{WidthPt: width, TableRows: int(cmd.Int("tableRows"))},
+		opts: notebookview.ExportOptions{WidthPt: width, TableRows: int(cmd.Int("tableRows")), NoQueries: cmd.Bool("noQueries")},
 		ids:  c.NewWidgetIdStack(), stop: app.Shutdown,
 	}
 	app.RenderLoopHandler = job.frame
@@ -220,6 +222,10 @@ type exportJob struct {
 
 // fail ends the job with err.
 func (inst *exportJob) fail(err error) error {
+	if inst.view != nil {
+		inst.view.Close()
+		inst.view = nil
+	}
 	inst.err = err
 	inst.stop()
 	return nil
@@ -292,6 +298,9 @@ func (inst *exportJob) frame() (err error) {
 // write assembles the page and ends the loop.
 func (inst *exportJob) write(svgs [][]byte) error {
 	fonts, notes := notebookview.ExportFonts()
+	if inst.source != nil && inst.source.holes > 0 {
+		notes = append(notes, strconv.FormatUint(inst.source.holes, 10)+" texture(s) could not be drawn in the exported pictures")
+	}
 	inst.notes = notes
 	page, err := nbhtml.Render(inst.export.Page(svgs, inst.name, inst.files, fonts))
 	if err != nil {
@@ -299,6 +308,7 @@ func (inst *exportJob) write(svgs [][]byte) error {
 	}
 	inst.page, inst.pictures = page, len(svgs)
 	inst.view.Close()
+	inst.view = nil
 	inst.stop()
 	return nil
 }
@@ -309,6 +319,7 @@ type stageSource struct {
 	replay *capture.StageReplay
 	result capture.SourceResult
 	nextId uint64
+	holes  uint64
 }
 
 const stageJob = "stage"
@@ -339,6 +350,7 @@ func (inst *stageSource) step(sm *c.StateManager) {
 	}
 	res, done, _ := inst.replay.Step(sm, func() uint64 { inst.nextId++; return inst.nextId })
 	if done {
+		inst.holes += inst.replay.Holes
 		inst.result, inst.replay = res, nil
 	}
 }

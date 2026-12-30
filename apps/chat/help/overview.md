@@ -96,6 +96,14 @@ falls between rounds, and your message stays as you wrote it. A step of
 the turn says what was done, or **refused** when no cut could bring the
 request under, in which case it went out as it was.
 
+A model that reasons before it answers needs room for that in a summary
+too. If the step says that the summary failed because its answer was cut
+off or held no text, set `BOXER_LLM_SUMMARY_REASONING_TOKENS`
+(`BOXER_LLM_FAR_SUMMARY_REASONING_TOKENS` for the far lane), if the model
+server accepts `reasoning_budget_tokens`. A model that does not reason and
+is cut off each time writes summaries longer than the chat allows; start a
+new conversation, or use another model, before the context is full.
+
 ## The views beside the transcript
 
 Until something earns room, the transcript and the composer have the
@@ -119,9 +127,10 @@ background even while the Conversations tab is closed. **Analytics** is
 toggled in **Settings** (**Show Analytics**) or seeded by
 `BOXER_CHAT_ADVANCED`: it shows the conversation's flow — a row for the
 conversation and one per sub-run, with a bar per model call and per round
-of tools — its agent surface and its token and answer statistics (scoped to
-the active conversation by default, with a toggle for all conversations in
-the window), with **Open in play** on them. Analytics and **Stops** are for
+of tools — its agent surface, its context length across the full session
+with compaction thresholds and events, and its token and answer statistics
+(scoped to the active conversation by default, with a toggle for all
+conversations in the window), with **Open in play** on them. Analytics and **Stops** are for
 whoever builds the harness; [**Model server**](model-server.md) is for
 whoever runs the model's server.
 
@@ -191,6 +200,23 @@ step it is on and what the model is doing, the reasoning as the model writes
 it unless Settings hides it, and the answer as it streams. Once the turn
 calls a tool, its steps are listed under it; a conversation without tools has
 no steps to count.
+
+A model call that took ten seconds or longer says what for, on its step and
+under the answer: "took 41 s · mostly reading · slow for its size".
+
+- **Mostly** names the stage that took over half of the time: *waiting for
+  its turn*, while the server worked for someone else; *reading*, the
+  request; or *writing*, the answer. It comes from the server's own figures,
+  and is left out for a server that reports none.
+- **Normal** or **slow for its size** compares the call with this
+  conversation's other calls to the same server, by how much each read and
+  wrote. A long request takes long and is still normal. Slow means over 1.6
+  times what the others lead one to expect: something else may be using the
+  machine. It needs three other calls to compare with.
+- **May be going in circles** means that the model made one call three times
+  in a turn and got the same answer each time, or that what it writes repeats
+  one passage. **Cancel** ends the turn. It is a guess from the text: a poem
+  with a refrain can look like it.
 
 ## The turn, the journal, and Keep
 

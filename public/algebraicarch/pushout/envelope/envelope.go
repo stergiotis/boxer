@@ -58,6 +58,9 @@ var (
 	// ErrDuplicateNode: two NewNode changes of one patch introduce the
 	// same node.
 	ErrDuplicateNode = errors.New("patch introduces the same node twice")
+	// ErrInvalidDependency: the dependency list contains a zero hash,
+	// placeholder hash, self-reference, or duplicate hash.
+	ErrInvalidDependency = errors.New("patch carries an invalid dependency")
 )
 
 // Validate performs the codec-independent semantic checks on a decoded
@@ -66,6 +69,7 @@ var (
 //   - the stored patch hash equals the freshly recomputed hash; the hash
 //     covers the canonicalized dependency set plus the changes, so
 //     dependency tampering fails here too
+//   - the dependency list contains no zero, placeholder, self, or duplicate hashes
 //   - every patch referenced by the changes is declared as a dependency
 //     (post-fixup self-references excluded)
 //   - no NodeID carries the pre-fixup placeholder hash
@@ -80,19 +84,26 @@ func Validate(env EnvelopeV1) (err error) {
 		return
 	}
 	// A decoded patch can carry a change the identity form does not cover;
-	// ComputeHash treats that as a programmer error and panics, so an
-	// envelope from the wire is refused here first.
-	if _, perr := env.Patch.IdentityPreimage(); perr != nil {
+	// ComputeHashChecked encodes and digests in a single pass without panicking.
+	computed, perr := env.Patch.ComputeHashChecked()
+	if perr != nil {
 		err = eh.Errorf("patch has no identity form: %w", perr)
 		return
 	}
-	computed := env.Patch.ComputeHash()
 	if env.Patch.Hash != computed {
 		err = eb.Build().Stringer("stored", env.Patch.Hash).Stringer("computed", computed).Errorf("stored and computed hashes differ: %w", ErrTampered)
 		return
 	}
 	declared := make(map[t.PatchHash]struct{}, len(env.Patch.Dependencies))
 	for _, d := range env.Patch.Dependencies {
+		if d.IsZero() || d.IsPlaceholder() || d == env.Patch.Hash {
+			err = eb.Build().Stringer("hash", env.Patch.Hash).Stringer("dep", d).Errorf("invalid dependency: %w", ErrInvalidDependency)
+			return
+		}
+		if _, dup := declared[d]; dup {
+			err = eb.Build().Stringer("hash", env.Patch.Hash).Stringer("dep", d).Errorf("duplicate dependency: %w", ErrInvalidDependency)
+			return
+		}
 		declared[d] = struct{}{}
 	}
 	for _, d := range patch.ComputeDependencies(env.Patch.Changes) {

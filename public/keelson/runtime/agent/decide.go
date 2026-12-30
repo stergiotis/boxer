@@ -86,10 +86,11 @@ func decideLaunch(c *Ceiling, granted bool, count int, used int) (d decisionE) {
 }
 
 // decideArrange decides arranging the desktop under the task's desktop
-// mode (ADR-0276 §SD4).
+// mode (ADR-0276 §SD4). Arranging is a view-effect act, so both Desktop and
+// OperationEffectView must sit within the ceiling.
 func decideArrange(c *Ceiling, desktop ModeE) (d decisionE) {
 	switch {
-	case c.refuseDesktop() != "":
+	case c.refuseDesktop() != "" || c.refuseEffect(app.OperationEffectView) != "":
 		return decisionAboveCeiling
 	case desktop == ModeUnspecified:
 		return decisionNotGranted
@@ -99,14 +100,15 @@ func decideArrange(c *Ceiling, desktop ModeE) (d decisionE) {
 	return decisionGranted
 }
 
-// decideWindowVerb decides raising or placing a window: covered says an
-// entry names it, mode the entry's mode.
+// decideWindowVerb decides raising, placing, or closing a window: ceiling
+// checks always precede grant checks, and window verbs require both ModeAct
+// and OperationEffectView under the ceiling.
 func decideWindowVerb(c *Ceiling, covered bool, mode ModeE) (d decisionE) {
 	switch {
+	case c.refuseMode(ModeAct) != "" || c.refuseEffect(app.OperationEffectView) != "":
+		return decisionAboveCeiling
 	case !covered:
 		return decisionNotGranted
-	case mode == ModeAct && c.refuseMode(ModeAct) != "":
-		return decisionAboveCeiling
 	case mode != ModeAct:
 		return decisionObserveOnly
 	}

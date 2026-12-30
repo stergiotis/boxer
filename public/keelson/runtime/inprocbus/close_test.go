@@ -135,7 +135,7 @@ func TestClientClose_RacingSubscribeDoesNotOutliveClient(t *testing.T) {
 	// Close completed before trackSub ran: the id set is already released
 	// while the flag Subscribe read was still false.
 	c.subMu.Lock()
-	c.subIds = nil
+	c.subs = nil
 	c.subMu.Unlock()
 	_, err := c.Subscribe("t.x", func(msg *app.Msg) {})
 	require.Error(t, err)

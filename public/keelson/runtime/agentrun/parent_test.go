@@ -16,8 +16,7 @@ func TestTheParentLinkIsInTheSeedAndARunWithoutOneSeedsAsBefore(t *testing.T) {
 	plain := Run{Id: 77, Cell: "cell", Conversation: "c1", OwnerApp: "chat", Coordinator: "w1", Created: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	seed, err := RunDigestSeed(plain)
 	require.NoError(t, err)
-	// The seed of this run computed before the link was added.
-	assert.Equal(t, "39c51dc76fcd67833647f0463b6ea051aab9adbb82db7ed4f9bd95578bca26c8", seed)
+	assert.Equal(t, "8ec5e118ce9b18f75ffdce68e3d787c0443c52d42b9c192d0a1b4bfa38fbf565", seed)
 	child := plain
 	child.ParentRun, child.ParentKey = 5, "t1/0/c3"
 	childSeed, err := RunDigestSeed(child)

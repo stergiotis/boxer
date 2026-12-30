@@ -2,7 +2,8 @@ package stats
 
 import (
 	"encoding/binary"
-	"encoding/json"
+	"encoding/json/v2"
+	"errors"
 	"math"
 	"math/big"
 	"math/rand"
@@ -536,4 +537,82 @@ func float64Bytes(values ...float64) []byte {
 		out = binary.LittleEndian.AppendUint64(out, math.Float64bits(v))
 	}
 	return out
+}
+
+func TestStreamStatsEdgeGuards(t *testing.T) {
+	// Merge(nil) is a no-op.
+	s := NewStreamStats()
+	s.Push(1.0)
+	s.Merge(nil)
+	if s.Count() != 1 || s.Mean() != 1.0 {
+		t.Fatalf("Merge(nil) mutated stats: count=%d mean=%v", s.Count(), s.Mean())
+	}
+
+	// NaN after element 0 propagates into Min/Max.
+	s.Push(math.NaN())
+	if !math.IsNaN(s.Min()) || !math.IsNaN(s.Max()) {
+		t.Fatalf("NaN must propagate to Min/Max: min=%v max=%v", s.Min(), s.Max())
+	}
+
+	// Large-magnitude values where m4 is finite (~2e306) but m2*m2 (~4e308) would overflow.
+	big := NewStreamStats()
+	for range 100 {
+		big.Push(-1e76)
+		big.Push(1e76)
+	}
+	if math.IsNaN(big.Kurtosis()) || math.Abs(big.Kurtosis()-(-2.0)) > 1e-9 {
+		t.Fatalf("unexpected large-scale Kurtosis: %v", big.Kurtosis())
+	}
+
+	// Malformed JSON payloads rejected.
+	for _, raw := range []string{
+		`{"n":-1}`,
+		`{"n":2,"min":5,"max":1,"mean":3,"m2":1,"m4":1}`,
+		`{"n":2,"min":1,"max":5,"mean":3,"m2":-1,"m4":1}`,
+		`{"n":0,"min":1,"max":1,"mean":1,"m2":0,"m4":0}`,
+	} {
+		var dst StreamStats
+		err := json.Unmarshal([]byte(raw), &dst)
+		if err == nil || !errors.Is(err, ErrInvalidState) {
+			t.Fatalf("expected ErrInvalidState for %s, got %v", raw, err)
+		}
+	}
+}
+
+func TestStreamStatsNewAccessorsAndClone(t *testing.T) {
+	// Empty stats.
+	empty := NewStreamStats()
+	if empty.Sum() != 0 || empty.PopulationVariance() != 0 || empty.UnbiasedSkewness() != 0 || empty.UnbiasedKurtosis() != 0 {
+		t.Fatalf("empty stats returned non-zero accessors")
+	}
+	if (*StreamStats)(nil).Clone() != nil {
+		t.Fatalf("nil Clone must return nil")
+	}
+
+	// Known sample: {2, 4, 4, 4, 5, 5, 7, 9}
+	// n=8, sum=40, mean=5, m2=32 -> popVar=4, sampleVar=32/7.
+	data := []float64{2, 4, 4, 4, 5, 5, 7, 9}
+	s := NewStreamStats()
+	for _, x := range data {
+		s.Push(x)
+	}
+	assertClose(t, "Sum", 40.0, s.Sum())
+	assertClose(t, "PopulationVariance", 4.0, s.PopulationVariance())
+
+	// Reference G1 and G2 from g1 and g2.
+	n := float64(len(data))
+	wantG1 := (math.Sqrt(n*(n-1)) / (n - 2)) * s.Skewness()
+	wantG2 := ((n - 1) / ((n - 2) * (n - 3))) * ((n+1)*s.Kurtosis() + 6.0)
+	assertClose(t, "UnbiasedSkewness", wantG1, s.UnbiasedSkewness())
+	assertClose(t, "UnbiasedKurtosis", wantG2, s.UnbiasedKurtosis())
+
+	// Clone produces an independent copy.
+	cp := s.Clone()
+	assertClose(t, "Clone.Mean", s.Mean(), cp.Mean())
+	assertClose(t, "Clone.Variance", s.Variance(), cp.Variance())
+	cp.Push(1000.0)
+	if s.Count() != 8 || cp.Count() != 9 {
+		t.Fatalf("Clone mutation leaked: orig=%d clone=%d", s.Count(), cp.Count())
+	}
+	assertClose(t, "Orig.SumAfterClonePush", 40.0, s.Sum())
 }

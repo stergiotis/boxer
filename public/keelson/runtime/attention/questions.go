@@ -49,8 +49,8 @@ const (
 // and to read and set its conversations' levels.
 func ClientCaps(reason string) (caps []app.SubjectFilter) {
 	return []app.SubjectFilter{
-		{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason, Sticky: true},
-		{Pattern: SubjectChanged, Direction: app.CapDirectionSub, Reason: reason + " (the levels' changes)", Sticky: true},
+		{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason},
+		{Pattern: SubjectChanged, Direction: app.CapDirectionSub, Reason: reason + " (the levels' changes)"},
 	}
 }
 

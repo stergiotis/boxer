@@ -111,8 +111,9 @@ func (inst *Timeline) renderBrushStrip(tm layout.TickMap, vl verticalLayout, vie
 	// not advertise a drag, and a read-only timeline renders the plain track
 	// it did before the hint existed.
 	hovered := inst.interactionEnabled && resp.HasHovered()
+	caption := inst.brushCaption(tm, vl, viewMinMS, viewMaxMS)
 	if inst.interactionEnabled {
-		inst.paintBrushHint(vl, inst.brushHintText())
+		inst.paintBrushHint(vl, inst.brushHintText(), caption)
 	}
 	if hovered && !inst.brushing {
 		inst.paintBrushHoverWash(vl)
@@ -124,6 +125,10 @@ func (inst *Timeline) renderBrushStrip(tm layout.TickMap, vl verticalLayout, vie
 		// asking.
 		inst.paintBrushHoverGuide(vl, x, xOK)
 	}
+	if caption.text != "" {
+		c.PaintText(caption.x0, inst.visuals.BrushStripH/2, anchorLeft, anchorCenter, caption.text, brushCaptionFontSize, inst.visuals.TickLabelColor).Send()
+	}
+	inst.declareBrushRegion(vl)
 
 	strip := c.PaintCanvas(inst.ids.PrepareStr(brushCanvasIdKey), vl.axisEndPx, inst.visuals.BrushStripH).
 		Background(inst.visuals.BrushTrackColor)
@@ -248,18 +253,11 @@ func (inst *Timeline) clearBrushAndNotify() {
 // gesture is in flight. The pending range wins: during a drag the user is
 // asking about the range they are making, not the one they made.
 func (inst *Timeline) paintBrushStrip(tm layout.TickMap, vl verticalLayout, viewMinMS, viewMaxMS int64) {
-	fromMS, toMS, has := inst.brushFromMS, inst.brushToMS, inst.brushHas
-	pending := inst.brushing
-	if pending {
-		fromMS, toMS = inst.brushAnchorMS, inst.brushCurMS
-		if fromMS > toMS {
-			fromMS, toMS = toMS, fromMS
-		}
-		has = true
-	}
-	if !has || toMS <= fromMS {
+	fromMS, toMS, has := inst.brushShown()
+	if !has {
 		return
 	}
+	pending := inst.brushing
 	// A range entirely outside the view paints nothing; one that overlaps is
 	// clipped, so a brush wider than the viewport still reads as "covers this
 	// whole strip" rather than vanishing.
@@ -402,12 +400,74 @@ func (inst *Timeline) brushHintText() (text string) {
 	return
 }
 
-// paintBrushHint draws the resting affordance. Callers gate it; it does not
-// consult the gesture state itself.
-func (inst *Timeline) paintBrushHint(vl verticalLayout, text string) {
+// brushCaption is the text that says which range is on the strip, and where it
+// stands. text is empty when there is no range in view or no room.
+type brushCaption struct {
+	x0, x1 float32
+	text   string
+}
+
+const brushCaptionFontSize float32 = 10
+
+// brushCaption words the range on the strip — the one being dragged, else the
+// committed one — and places it inside the range, or beside it where that is
+// too narrow: to the right if there is room, else to the left.
+func (inst *Timeline) brushCaption(tm layout.TickMap, vl verticalLayout, viewMinMS, viewMaxMS int64) (at brushCaption) {
+	from, to, ok := inst.brushShown()
+	if !ok || to <= viewMinMS || from >= viewMaxMS || inst.visuals.BrushStripH < brushHintMinStripH {
+		return
+	}
+	text := inst.readAxisRange(from, to, inst.viewSpan(viewMinMS, viewMaxMS), vl.axisEndPx-vl.axisStartPx)
+	w := textmetrics.Width(text, textmetrics.Proportional(brushCaptionFontSize))
+	x0 := max(float32(tm.MapMSToX(max(from, viewMinMS))), vl.axisStartPx)
+	x1 := min(float32(tm.MapMSToX(min(to, viewMaxMS))), vl.axisEndPx)
+	switch need := w + 2*brushHintGapPx; {
+	case x1-x0 >= need:
+		at.x0 = (x0 + x1 - w) / 2
+	case vl.axisEndPx-x1 >= need:
+		at.x0 = x1 + brushHintGapPx
+	case x0-vl.axisStartPx >= need:
+		at.x0 = x0 - brushHintGapPx - w
+	default:
+		return
+	}
+	at.x1, at.text = at.x0+w, text
+	return
+}
+
+// brushShown is the range on the strip: the one being dragged, else the
+// committed one.
+func (inst *Timeline) brushShown() (from, to int64, ok bool) {
+	from, to, ok = inst.brushFromMS, inst.brushToMS, inst.brushHas
+	if inst.brushing {
+		from, to, ok = min(inst.brushAnchorMS, inst.brushCurMS), max(inst.brushAnchorMS, inst.brushCurMS), true
+	}
+	return from, to, ok && from < to
+}
+
+// declareBrushRegion names the strip for the accessibility tree and says in a
+// tooltip what it does.
+func (inst *Timeline) declareBrushRegion(vl verticalLayout) {
+	if !inst.interactionEnabled || vl.axisEndPx <= vl.axisStartPx {
+		return
+	}
+	name, tip := "Range", "Drag to select a range."
+	if from, to, ok := inst.brushShown(); ok {
+		name = "Range: " + inst.formatRange(from, to) + " · " + inst.formatLength(from, to)
+		tip = "Drag to select another range; a click clears it."
+	}
+	c.PaintHitRect(inst.ids.PrepareStr("brush-range"), vl.axisStartPx, 0, vl.axisEndPx, inst.visuals.BrushStripH).Label(name).Tooltip(tip).Send()
+}
+
+// paintBrushHint draws the resting affordance, open where a caption stands.
+// Callers gate it; it does not consult the gesture state itself.
+func (inst *Timeline) paintBrushHint(vl verticalLayout, text string, caption brushCaption) {
 	l, ok := computeBrushHintLayout(vl, inst.visuals.BrushStripH, text)
 	if !ok {
 		return
+	}
+	if caption.text != "" {
+		l.gapX0, l.gapX1 = max(caption.x0-brushHintGapPx, l.x0), min(caption.x1+brushHintGapPx, l.x1)
 	}
 	col := inst.visuals.BrushHintColor
 	if l.gapX0 > l.x0 {

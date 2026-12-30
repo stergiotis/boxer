@@ -19,9 +19,10 @@ const (
 	defaultSplit = 640.0
 	// minSplit and minDetail keep both panes reachable: a split narrower
 	// than the first, or leaving the detail less than the second, is
-	// clamped.
+	// clamped. minDetail is what the job pane's tabs need; a window 900 wide
+	// then has room for the list's four standing columns.
 	minSplit  = 200.0
-	minDetail = 400.0
+	minDetail = 388.0
 	// reassertFrames is how many frames after a window resize the kept
 	// width is forced: the panel's own report lags a frame, so one is not
 	// enough to see the result of the first.

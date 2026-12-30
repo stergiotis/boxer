@@ -121,12 +121,12 @@ func (inst *slowSnapshotStore) SaveSnapshot(ctx context.Context, snap repo.Snaps
 }
 
 // TestRepo_CheckpointDoesNotUndoASweep: a sweep that starts while a checkpoint
-// is being saved lands after it, so the purged content is not in the snapshot
-// the next Open reads.
+// is being saved waits for the checkpoint and lands after it, so the purged
+// content is not brought back when the next Open restores the snapshot and
+// reconciles the retention ledger.
 func TestRepo_CheckpointDoesNotUndoASweep(tt *testing.T) {
 	ctx := context.Background()
 	st := &slowSnapshotStore{memStore: newMemStore(), entered: make(chan struct{}), release: make(chan struct{})}
-	st.caps.RetentionLedger = false // the snapshot alone carries the purge
 	r, err := repo.Open(ctx, memOptions(tt, st))
 	require.NoError(tt, err)
 	_, node := recordLine(tt, r, t.RootNodeID, "secret")

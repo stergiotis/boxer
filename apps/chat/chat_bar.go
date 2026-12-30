@@ -217,7 +217,7 @@ var viewTips = map[chatTabE]string{
 	tabSettings:      "What the model may do, what a new conversation starts with, and the model.",
 	tabArtefact:      "The artefact: one markdown document the model writes beside the chat, its revisions and its images.",
 	tabDefinition:    "The document this window was made from: what the model is told, and the settings it runs under.",
-	tabAnalytics:     "For whoever builds the harness: the conversation's agent surface and its token and answer statistics.",
+	tabAnalytics:     "For whoever builds the harness: the conversation's flow, context length and compaction, agent surface, and token and answer statistics.",
 	tabStops:         "For whoever builds the harness: conditions that hold or end a turn.",
 	tabServer:        "For whoever runs the model's server: whether it kept this conversation's state or read its history again, and why.",
 }
@@ -347,7 +347,7 @@ func (inst *App) factCopy(key string, text string, what string) {
 		for range c.HorizontalWrapped().KeepIter() {
 			c.Label(text).Selectable(true).Send()
 			for range c.HoverText("Copy " + what).KeepIter() {
-				if c.Button(inst.ids.PrepareStr("copy"), atomsCopy).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+				if c.Button(inst.ids.PrepareStr("copy"), atomsCopy).AccessibleName("Copy " + what).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
 					inst.copyText(what, text)
 				}
 			}

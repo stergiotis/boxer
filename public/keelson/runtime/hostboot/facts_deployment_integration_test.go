@@ -77,7 +77,7 @@ func throwawayClient(t *testing.T) (cli *chclient.Client) {
 		t.Skipf("ClickHouse not reachable at %s: %v", cfg.URL, err)
 	}
 	if serverScalar(t, cli, "SELECT count() FROM system.databases WHERE name = '"+throwawayMarker+"'") != "1" {
-		t.Skipf("the server at %s is not a throwaway one (no %s database); start one with scripts/ci/clickhouse_server.sh and point CLICKHOUSE_URL at it", cfg.URL, throwawayMarker)
+		t.Skipf("the server at %s is not a throwaway one (no %s database); start one with scripts/ci/clickhouse_server.sh and point CLICKHOUSE_ENDPOINT at it", cfg.URL, throwawayMarker)
 	}
 	return
 }

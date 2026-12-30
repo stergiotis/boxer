@@ -14,8 +14,24 @@ func (inst *TDigest) Quantile(q float64) float64 {
 	return inst.quantileNoFlush(q)
 }
 
+func lerpSafe(a, b, t float64) float64 {
+	d := b - a
+	if math.IsInf(d, 0) {
+		return a*(1-t) + b*t
+	}
+	return a + t*d
+}
+
+func fracSafe(x, a, b float64) float64 {
+	rng := b - a
+	if math.IsInf(rng, 0) {
+		return (x*0.5 - a*0.5) / (b*0.5 - a*0.5)
+	}
+	return (x - a) / rng
+}
+
 func (inst *TDigest) quantileNoFlush(q float64) float64 {
-	if inst.n == 0 {
+	if inst.n == 0 || math.IsNaN(q) {
 		return math.NaN()
 	}
 	if q <= 0 {
@@ -34,48 +50,51 @@ func (inst *TDigest) quantileNoFlush(q float64) float64 {
 	if n == 1 {
 		half := inst.totalWeight / 2.0
 		if target < half {
-			return inst.min + (target/half)*(inst.means[0]-inst.min)
+			return lerpSafe(inst.min, inst.means[0], target/half)
 		}
-		return inst.means[0] + ((target-half)/half)*(inst.max-inst.means[0])
+		return lerpSafe(inst.means[0], inst.max, (target-half)/half)
 	}
 
 	// Left tail: between (0, min) and (weights[0]/2, means[0]).
-	left := inst.weights[0] / 2.0
+	left := inst.weights[0] * 0.5
 	if target < left {
-		t := target / left
-		return inst.min + t*(inst.means[0]-inst.min)
+		return lerpSafe(inst.min, inst.means[0], target/left)
 	}
 
-	// Middle anchors.
-	cumW := inst.weights[0]
-	for i := 0; i < n-1; i++ {
-		ai := cumW - inst.weights[i]/2.0
-		aj := cumW + inst.weights[i+1]/2.0
-		if target >= ai && target < aj {
-			span := aj - ai
-			if span <= 0 {
-				return inst.means[i]
-			}
-			t := (target - ai) / span
-			return inst.means[i] + t*(inst.means[i+1]-inst.means[i])
+	// Right tail: between (cumWeights[n-1] - weights[n-1]/2, means[n-1]) and (totalWeight, max).
+	lastAnchor := inst.cumWeights[n-1] - inst.weights[n-1]*0.5
+	if target >= lastAnchor {
+		tailSpan := inst.weights[n-1] * 0.5
+		if tailSpan <= 0 {
+			return inst.max
 		}
-		cumW += inst.weights[i+1]
+		t := (target - lastAnchor) / tailSpan
+		if t < 0 {
+			return inst.means[n-1]
+		}
+		if t > 1 {
+			t = 1
+		}
+		return lerpSafe(inst.means[n-1], inst.max, t)
 	}
 
-	// Right tail: between (totalWeight - weights[n-1]/2, means[n-1]) and (totalWeight, max).
-	lastAnchor := inst.totalWeight - inst.weights[n-1]/2.0
-	tailSpan := inst.weights[n-1] / 2.0
-	if tailSpan <= 0 {
-		return inst.max
+	// Middle anchors: binary search for lo with anchor(lo) <= target < anchor(lo+1).
+	lo, hi := 0, n-1
+	for lo+1 < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if inst.cumWeights[mid]-inst.weights[mid]*0.5 <= target {
+			lo = mid
+		} else {
+			hi = mid
+		}
 	}
-	t := (target - lastAnchor) / tailSpan
-	if t < 0 {
-		return inst.means[n-1]
+	ai := inst.cumWeights[lo] - inst.weights[lo]*0.5
+	aj := inst.cumWeights[lo+1] - inst.weights[lo+1]*0.5
+	span := aj - ai
+	if span <= 0 {
+		return inst.means[lo]
 	}
-	if t > 1 {
-		t = 1
-	}
-	return inst.means[n-1] + t*(inst.max-inst.means[n-1])
+	return lerpSafe(inst.means[lo], inst.means[lo+1], (target-ai)/span)
 }
 
 // Quantiles returns the values for the given quantile points.
@@ -91,15 +110,16 @@ func (inst *TDigest) Quantiles(qs []float64) (out []float64) {
 
 // CDF returns the estimated cumulative density at x ∈ ℝ.
 //
-// x ≤ Min returns 0; x ≥ Max returns 1; empty digest returns NaN.
-// CDF is the inverse of Quantile under the same linear interpolation:
-// Quantile(CDF(x)) ≈ x within centroid resolution.
+// x < Min returns 0; x ≥ Max returns 1; empty digest or NaN returns NaN.
+// CDF is right-continuous at Min == Max (returning 1.0 for singleton or
+// constant digests) and is the inverse of Quantile under the same linear
+// interpolation: Quantile(CDF(x)) ≈ x within centroid resolution.
 func (inst *TDigest) CDF(x float64) float64 {
 	inst.compress()
-	if inst.n == 0 {
+	if inst.n == 0 || math.IsNaN(x) {
 		return math.NaN()
 	}
-	if x <= inst.min {
+	if x < inst.min {
 		return 0
 	}
 	if x >= inst.max {
@@ -113,64 +133,59 @@ func (inst *TDigest) CDF(x float64) float64 {
 	if n == 1 {
 		half := inst.totalWeight / 2.0
 		if x < inst.means[0] {
-			rng := inst.means[0] - inst.min
-			if rng <= 0 {
+			if inst.means[0] <= inst.min {
 				return 0.5
 			}
-			return ((x - inst.min) / rng) * half / inst.totalWeight
+			return fracSafe(x, inst.min, inst.means[0]) * half / inst.totalWeight
 		}
-		rng := inst.max - inst.means[0]
-		if rng <= 0 {
+		if inst.max <= inst.means[0] {
 			return 0.5
 		}
-		return (half + ((x-inst.means[0])/rng)*half) / inst.totalWeight
+		return (half + fracSafe(x, inst.means[0], inst.max)*half) / inst.totalWeight
 	}
 
 	if x < inst.means[0] {
-		rng := inst.means[0] - inst.min
-		left := inst.weights[0] / 2.0
-		if rng <= 0 {
+		left := inst.weights[0] * 0.5
+		if inst.means[0] <= inst.min {
 			return 0
 		}
-		rank := ((x - inst.min) / rng) * left
+		rank := fracSafe(x, inst.min, inst.means[0]) * left
 		return rank / inst.totalWeight
 	}
 
-	cumW := inst.weights[0]
-	for i := 0; i < n-1; i++ {
-		ai := cumW - inst.weights[i]/2.0
-		aj := cumW + inst.weights[i+1]/2.0
-		if x >= inst.means[i] && x < inst.means[i+1] {
-			rng := inst.means[i+1] - inst.means[i]
-			if rng <= 0 {
-				return (ai + aj) / (2 * inst.totalWeight)
+	if x < inst.means[n-1] {
+		// Binary search for largest lo with means[lo] <= x < means[lo+1]
+		// (matching right-continuity on equal-mean plateaus).
+		lo, hi := 0, n-1
+		for lo+1 < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if inst.means[mid] <= x {
+				lo = mid
+			} else {
+				hi = mid
 			}
-			t := (x - inst.means[i]) / rng
-			rank := ai + t*(aj-ai)
-			return rank / inst.totalWeight
 		}
-		cumW += inst.weights[i+1]
+		ai := inst.cumWeights[lo] - inst.weights[lo]*0.5
+		aj := inst.cumWeights[lo+1] - inst.weights[lo+1]*0.5
+		t := fracSafe(x, inst.means[lo], inst.means[lo+1])
+		rank := ai + t*(aj-ai)
+		return rank / inst.totalWeight
 	}
 
-	lastAnchor := inst.totalWeight - inst.weights[n-1]/2.0
-	// If the middle loop fell through with x at or before the last
-	// centroid's mean, we are in a dup-mean run; return the last
-	// centroid's anchor rank rather than interpolating into the tail
-	// (which can yield 1.0 via rng==0 or negative t via x<means[n-1]).
+	lastAnchor := inst.cumWeights[n-1] - inst.weights[n-1]*0.5
 	if x <= inst.means[n-1] {
 		return lastAnchor / inst.totalWeight
 	}
-	rng := inst.max - inst.means[n-1]
-	if rng <= 0 {
+	if inst.max <= inst.means[n-1] {
 		return 1
 	}
-	t := (x - inst.means[n-1]) / rng
+	t := fracSafe(x, inst.means[n-1], inst.max)
 	if t < 0 {
 		t = 0
 	} else if t > 1 {
 		t = 1
 	}
-	rank := lastAnchor + t*(inst.weights[n-1]/2.0)
+	rank := lastAnchor + t*(inst.weights[n-1]*0.5)
 	return rank / inst.totalWeight
 }
 

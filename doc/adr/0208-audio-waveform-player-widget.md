@@ -699,6 +699,63 @@ on the commit before this change.
 
 `public/science/audio/track` moved to `public/hmi/audiotrack` (package `audiotrack`) and `public/science/audio/sink/pulsesink` moved to `public/keelson/runtime/audioout/pulsesink`, keeping `public/science/audio` focused on pure signal, container, peaks, and transport primitives. `Identity` moved from `peaks` to `pcm` (aliased in `peaks`) so `audio/decode` no longer imports `peaks`.
 
+### 2026-12-24 — annotations leave the samples alone, and the transport row is the widget's
+
+**Layers (SD8).** Region tints were painted over the waveform and the names of
+regions, markers and curves on top of it, staggered into rows, so in a track
+with many detections neither the samples nor the names could be read. The
+tints now lie under the samples. Names stand in rows of their own above the
+channels, one for markers and one for regions, and above a curve's strip; a row
+is there only while something in it has a name. A name runs on only as far as
+the next span with another name, neighbours of one name share it, and one
+without room is cut or left out. In its row each span has a tooltip and an
+accessible name with its bounds. Over the waveform the hover readout names what
+is under the pointer instead, since a tooltip there would cover the samples.
+During an edit the readout shows the bounds a release would set.
+
+Regions narrower than a pixel and next to each other are painted as one, so a
+long track with many detections costs what its pixels do.
+
+**Colours.** The unplayed samples take a neutral ink and the played ones the
+accent. They were two strengths of the accent, which the light theme hardly
+separates.
+
+**Transport (SD10).** The buttons and sliders were left to the host, and each
+host had drawn the same row by hand. `Player.RenderTransport` draws it, as a
+call of its own that a host may leave out: play and start, the clock,
+the zoom, and on request volume, speed and the wall-clock switch. Volume and
+speed read the sink's own values, so the row follows a change made elsewhere.
+What belongs to one host stays with it, such as where the recording comes from
+or the output device.
+
+### 2026-12-28 — peaks take two bytes, so that `Normalize` has something to scale
+
+SD2 kept one byte a value because more is invisible at the height of a pane.
+That holds at a gain of 1 only. SD4's `Normalize` multiplies the stored values,
+and speech recorded at a usual distance peaks between 1.5 and 6 % of full scale:
+two to eight steps a side, which scaled to full height is a row of blocks. A
+host that wanted a quiet recording drawn well had to hand the track a raised
+copy of the samples.
+
+- **The pyramid and `peaks.Overview` hold `int16`**, full scale 32767. The
+  rounding outward and everything built on it are unchanged. Linear and not
+  companded into one byte, which would coarsen the loud recordings that are fine
+  today.
+- **The cost is the pyramid's size, twice over**: 129.6 MB for twelve hours of
+  stereo, where the entry of 2026-08-28 has 64.8, and about 0.45 MB for five
+  minutes. It is still held in memory, without mmap. `float32` stays rejected,
+  now for twice the memory.
+- **The cache file is version 2.** A file of version 1 is refused like any other
+  stranger, which `audiotrack` treats as a miss: the peaks are built again and
+  the file replaced. Peaks of one byte are no longer interchangeable with
+  wavesurfer's as they are.
+- **The minimap follows `Normalize`** too. It drew at a gain of 1 whatever the
+  option said.
+- **A silent column is drawn wherever the canvas lies.** Its least height was a
+  point. The client draws so narrow a rectangle as a line and rounds its ends to
+  the centres of pixels, which made that nothing or two pixels: a silent
+  recording could be an empty box, and a quiet one had gaps. It is one and a half.
+
 ## References
 
 - [ADR-0003](./0003-h3-wasm-bridge.md) — the no-cgo stance and the wasm route for native libraries.

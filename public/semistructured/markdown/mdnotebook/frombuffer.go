@@ -38,7 +38,11 @@ func FromBuffer(sql string, sink string) (text []byte, err error) {
 		b.WriteString(recordCellText(r.name, r.statement))
 		b.WriteString("\n")
 	}
-	b.WriteString("```sql " + RendererTable + "\nSELECT * FROM " + records[len(records)-1].name + "\n```\n")
+	sinkRef := records[len(records)-1].name
+	if _, pErr := nanopass.Parse("SELECT * FROM " + sinkRef); pErr != nil {
+		sinkRef = "`" + sinkRef + "`"
+	}
+	b.WriteString("```sql " + RendererTable + "\nSELECT * FROM " + sinkRef + "\n```\n")
 	return []byte(b.String()), nil
 }
 
@@ -70,6 +74,9 @@ func bufferRecords(sql string, sink string) (records []bufferRecord, err error) 
 	}
 	pr, pErr := nanopass.Parse(src)
 	if pErr != nil {
+		if at := nanopass.SyntaxErrorDiagnostics(pErr); len(at) > 0 {
+			return nil, eh.Errorf("the buffer does not parse, at line:column of the statement: %s: %w", strings.Join(at, "; "), pErr) //boxer:lint disable=CS013 reason="FromBuffer's error is play's refusal text; the positions are what to mend"
+		}
 		return nil, eh.Errorf("the buffer does not parse: %w", pErr)
 	}
 	fail := func(what string) ([]bufferRecord, error) {

@@ -1,6 +1,8 @@
 package definition
 
 import (
+	"strings"
+
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/ctabb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
@@ -407,6 +409,12 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			// inner margin at least as wide.
 			BeginMethod("edgeBarLeft").Arg("width", ctabb.F32).EvaluatedArg("col", structColor32()).AsColor().
 			CodeClientRust(rustClientCode("edge_bar_left = Some((width, col));\n")).EndMethod().
+			// fillBarLeft — ADR-0440 (proposed) §SD6. Paints a left-anchored
+			// horizontal fill bar of `width` in `col` inside the Frame's outer
+			// margin, above the Frame's own fill and BELOW the inner body's
+			// widgets so cell glyphs over the bar keep full foreground contrast.
+			BeginMethod("fillBarLeft").Arg("width", ctabb.F32).EvaluatedArg("col", structColor32()).AsColor().
+			CodeClientRust(rustClientCode("fill_bar_left = Some((width, col));\n")).EndMethod().
 			// onLine — a Frame in a centred row keeps the height of its
 			// content and stands on the row's line, where egui stretches it to
 			// the row's height (style::row::show_on_line). For a badge: a
@@ -434,13 +442,17 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 		WithSettingBlockIterator(true).
 		WithSettingImmediate(true).
 		WithSettingRetained(true).
-		WithConstructionCodeClientRust(rustClientCode("egui::Frame::new();\nlet mut on_line = false;\nlet mut sense_click = false;\nlet mut sense_drag = false;\nlet mut hover_cursor_pointer = false;\nlet mut focusable = false;\nlet mut capture_keys_mask: u64 = 0;\nlet mut capture_chord_mask: u64 = 0;\nlet mut capture_chord_mods: u8 = 0;\nlet mut capture_key_edges = false;\nlet mut edge_bar_left: Option<(f32, egui::Color32)> = None;\n")).
+		WithConstructionCodeClientRust(rustClientCode("egui::Frame::new();\nlet mut on_line = false;\nlet mut sense_click = false;\nlet mut sense_drag = false;\nlet mut hover_cursor_pointer = false;\nlet mut focusable = false;\nlet mut capture_keys_mask: u64 = 0;\nlet mut capture_chord_mask: u64 = 0;\nlet mut capture_chord_mods: u8 = 0;\nlet mut capture_key_edges = false;\nlet mut edge_bar_left: Option<(f32, egui::Color32)> = None;\nlet mut fill_bar_left: Option<(f32, egui::Color32)> = None;\n")).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
 						let frame_outer_margin = {{Instance}}.outer_margin;
 						let frame_corner_radius = {{Instance}}.corner_radius;
+						let mut fill_bar_slot: Option<egui::layers::ShapeIdx> = None;
 						let body = |ui: &mut egui::Ui| {
+							if fill_bar_left.is_some() {
+								fill_bar_slot = Some(ui.painter().add(egui::Shape::Noop));
+							}
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						};
 						let r2 = if on_line {
@@ -448,6 +460,15 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 						} else {
 							{{Instance}}.show(ui, body)
 						};
+						if let (Some((bar_width, bar_col)), Some(slot)) = (fill_bar_left, fill_bar_slot) {
+							let r = r2.response.rect - frame_outer_margin;
+							let w = bar_width.clamp(0.0, r.width().max(0.0));
+							if w > 0.0 {
+								let bar = egui::Rect::from_min_max(r.min, egui::pos2(r.min.x + w, r.max.y));
+								let cr = egui::CornerRadius { nw: frame_corner_radius.nw, sw: frame_corner_radius.sw, ne: 0, se: 0 };
+								ui.painter().set(slot, egui::Shape::rect_filled(bar, cr, bar_col));
+							}
+						}
 						if let Some((bar_width, bar_col)) = edge_bar_left {
 							// The response rect carries the outer margin; the bar
 							// goes where the stroke would, inside it.
@@ -888,7 +909,12 @@ let mut inner_margin: f32 = 0.0;
 		WithConstructionCodeClientRust(ir.EmptyCode).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
-						{{EguiUiOptionalOuter}}.as_mut().unwrap().add_enabled_ui(enabled, |ui| {
+						// Ui::add_enabled_ui, moving to the next line of a
+						// wrapping row as one.
+						imzero2_egui::style::row::scope({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
+							if !enabled {
+								ui.disable();
+							}
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						});
 					} else {
@@ -1043,6 +1069,13 @@ let mut layout = egui::Layout::default();`)).
 			suffix: "",
 		},
 	} {
+		// A panel inside a window takes the window's ground, not the panel fill
+		// (style::panel in imzero2_egui).
+		sizedApply, centralApply := sizedPanelApplyCode, item.applyCode
+		if item.suffix == "Inside" {
+			sizedApply = strings.ReplaceAll(sizedApply, "{{Instance}}.show(ui,", "{{Instance}}.frame(imzero2_egui::style::panel::inside_frame(ui)).show(ui,")
+			centralApply = strings.ReplaceAll(centralApply, "{{Instance}}.show(", "{{Instance}}.frame(imzero2_egui::style::panel::inside_central_frame({{EguiUiOptionalOuter}}.as_ref().unwrap())).show(")
+		}
 		{
 			methods := idl.NewMethodBuilder().
 				BeginMethod("resizable").Arg("val", ctabb.B).EndMethod().
@@ -1059,14 +1092,14 @@ let mut layout = egui::Layout::default();`)).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
 				WithConstructionCodeClientRust(rustClientCode("egui::Panel::top({{Id}});\n")).
-				WithApplyCodeClientRust(rustClientCode(sizedPanelApplyCode)).Build())
+				WithApplyCodeClientRust(rustClientCode(sizedApply)).Build())
 			blocks = append(blocks, idl.NewBuilderFactoryNode(naming.MustBeValidStylableName("panelBottom"+item.suffix)).
 				AddMethods(methods...).
 				WithIdentityId(true).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
 				WithConstructionCodeClientRust(rustClientCode("egui::Panel::bottom({{Id}});\n")).
-				WithApplyCodeClientRust(rustClientCode(sizedPanelApplyCode)).Build())
+				WithApplyCodeClientRust(rustClientCode(sizedApply)).Build())
 		}
 		{
 			methods := idl.NewMethodBuilder().
@@ -1084,14 +1117,14 @@ let mut layout = egui::Layout::default();`)).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
 				WithConstructionCodeClientRust(rustClientCode("egui::Panel::left({{Id}});\n")).
-				WithApplyCodeClientRust(rustClientCode(sizedPanelApplyCode)).Build())
+				WithApplyCodeClientRust(rustClientCode(sizedApply)).Build())
 			blocks = append(blocks, idl.NewBuilderFactoryNode(naming.MustBeValidStylableName("panelRight"+item.suffix)).
 				AddMethods(methods...).
 				WithIdentityId(true).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
 				WithConstructionCodeClientRust(rustClientCode("egui::Panel::right({{Id}});\n")).
-				WithApplyCodeClientRust(rustClientCode(sizedPanelApplyCode)).Build())
+				WithApplyCodeClientRust(rustClientCode(sizedApply)).Build())
 		}
 		// egui::CentralPanel has no id and no size methods — it fills the
 		// remaining area. egui 0.35 unified panel showing: CentralPanel::show
@@ -1100,7 +1133,6 @@ let mut layout = egui::Layout::default();`)).
 		// EguiUiOptionalOuter when present; the root Ui comes from
 		// interpret_commands_outer).
 		{
-			centralApply := item.applyCode
 			blocks = append(blocks, idl.NewBuilderFactoryNode(naming.MustBeValidStylableName("panelCentral"+item.suffix)).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
@@ -1161,7 +1193,7 @@ let mut layout = egui::Layout::default();`)).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-						let scope_resp = ui.scope(|ui| {
+						let scope_resp = imzero2_egui::style::row::scope(ui, |ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						}).response;
 						let hover_resp = ui.interact(
@@ -1192,7 +1224,7 @@ let mut layout = egui::Layout::default();`)).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-						let scope_resp = ui.scope(|ui| {
+						let scope_resp = imzero2_egui::style::row::scope(ui, |ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						}).response;
 						scope_resp.widget_info(|| {
@@ -1298,7 +1330,7 @@ let mut layout = egui::Layout::default();`)).
 						let tip = tip_blocks.drain().next().map(|(_, v)| v);
 						let target = target_blocks.drain().next().map(|(_, v)| v);
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-						let scope_resp = ui.scope(|ui| {
+						let scope_resp = imzero2_egui::style::row::scope(ui, |ui| {
 							if let Some(block) = &target {
 								let _ = self.replay_deferred_block_logged({{EguiContext}}, ui, block);
 							}
@@ -1311,6 +1343,9 @@ let mut layout = egui::Layout::default();`)).
 						if let Some(block) = tip {
 							let ctx_cloned = hover_resp.ctx.clone();
 							let _ = hover_resp.on_hover_ui(|ui| {
+								// As wide as it may be, not as it was in the last
+								// frame: egui's on_hover_text does the same.
+								ui.set_max_width(ui.spacing().tooltip_width);
 								let _ = self.replay_deferred_block_logged(&ctx_cloned, ui, &block);
 							});
 						}

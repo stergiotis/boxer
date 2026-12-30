@@ -4,9 +4,12 @@ package rocm_test
 
 import (
 	"context"
+	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,6 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/gpu"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/gpu/rocm"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/sysfs"
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 )
 
 func TestSample_FullSysfs(t *testing.T) {
@@ -203,6 +207,56 @@ func TestSample_ContextCancelled(t *testing.T) {
 }
 
 // --- helpers --------------------------------------------------------
+
+// metricsTable is a gpu_metrics table of the format and size given, with the
+// limit counters in the driver's order.
+func metricsTable(size int, format byte, counters [7]uint32) (b []byte) {
+	b = make([]byte, size)
+	binary.LittleEndian.PutUint16(b, uint16(size))
+	b[2] = format
+	for i, v := range counters {
+		binary.LittleEndian.PutUint32(b[228+4*i:], v)
+	}
+	return
+}
+
+// What held the clocks down is the cause whose counters grew between two
+// samples; standing still, a first sample and another format say nothing.
+func TestSample_LimitedBy(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		format        byte
+		before, after [7]uint32
+		want          sysmsnap.GPULimitE
+	}{
+		{"at rest", 3, [7]uint32{1, 2, 3, 4, 5}, [7]uint32{1, 2, 29, 4, 5}, sysmsnap.GPULimitNone},
+		{"slow power limit", 3, [7]uint32{0, 0, 9, 1000}, [7]uint32{0, 0, 34, 2524}, sysmsnap.GPULimitPower},
+		{"core temperature", 3, [7]uint32{0, 0, 0, 0, 50}, [7]uint32{0, 0, 300, 0, 1500}, sysmsnap.GPULimitHeat},
+		{"board signal", 3, [7]uint32{7}, [7]uint32{1800}, sysmsnap.GPULimitHeat},
+		{"a counter that wrapped", 3, [7]uint32{0, 0, 0, math.MaxUint32 - 99}, [7]uint32{0, 0, 0, 900}, sysmsnap.GPULimitPower},
+		{"another format", 2, [7]uint32{}, [7]uint32{0, 0, 0, 1500}, sysmsnap.GPULimitNone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newSysTree(t)
+			writeAMDCard(t, root, "card0", amdFixture{})
+			file := filepath.Join(root, "class/drm/card0/device/gpu_metrics")
+			now := time.Unix(1000, 0)
+			c, err := rocm.New(rocm.Options{Sys: sysfs.New(root), NowFunc: func() time.Time { return now }})
+			require.NoError(t, err)
+			sample := func(counters [7]uint32) sysmsnap.GPULimitE {
+				require.NoError(t, os.WriteFile(file, metricsTable(264, tc.format, counters), 0o644))
+				snap, serr := c.Sample(context.Background())
+				require.NoError(t, serr)
+				require.Len(t, snap.Devices, 1)
+				assert.Equal(t, snap.Devices[0].LimitedBy, snap.Generic().Devices[0].LimitedBy)
+				return snap.Devices[0].LimitedBy
+			}
+			assert.Equal(t, sysmsnap.GPULimitNone, sample(tc.before), "a first sample has nothing to compare with")
+			now = now.Add(2 * time.Second)
+			assert.Equal(t, tc.want, sample(tc.after))
+		})
+	}
+}
 
 type amdFixture struct {
 	pciID      string

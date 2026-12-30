@@ -11,26 +11,23 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/boxenplot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // =============================================================================
 // boxenplot widget demo — letter-value plots over four pre-built digests
 //
-// Four Gaussian variants (different μ/σ) are pre-fed into TDigests once
-// at package init. The render loop fetches the LV ladder via
-// letterval.RecommendedLevels and pipes each into the boxenplot.Renderer,
-// laying out the four distributions side by side inside a single Plot.
-// Live controls toggle outlier mode, palette, per-depth width shrink,
-// and the Auto-mode threshold so the operator can compare visuals
-// without restarting.
+// Four samples of normal variables are fed into TDigests at init and drawn
+// side by side in one plot, a column each. The controls pick what is drawn
+// past the last box, the colouring and the shrink per box.
 // =============================================================================
 
 type boxenplotDemoState struct {
 	outlierModeIdx int     // 0=Auto, 1=Points, 2=Count, 3=None
-	accessIdx      int     // index into bpAccessOptions (Tier-2 preset)
+	colorIdx       int     // index into bpColorOptions
 	shrink         float64 // per-depth box width multiplier
-	autoThreshold  uint64
 }
 
 type bpDist struct {
@@ -45,20 +42,22 @@ var (
 	bpOutlierModes = []struct {
 		label string
 		mode  boxenplot.OutlierModeE
+		tip   string
 	}{
-		{"Auto", boxenplot.OutlierModeAuto},
-		{"Points", boxenplot.OutlierModePoints},
-		{"Count", boxenplot.OutlierModeCount},
-		{"None", boxenplot.OutlierModeNone},
+		{"Auto", boxenplot.OutlierModeAuto, "Dots while few values lie past the last box, their count from 20 on"},
+		{"Dots", boxenplot.OutlierModePoints, "The eight smallest and eight largest values, where they lie past the last box"},
+		{"Count", boxenplot.OutlierModeCount, "How many values are expected past each end"},
+		{"None", boxenplot.OutlierModeNone, "Nothing past the last box"},
 	}
 
-	bpAccessOptions = []struct {
-		label  string
-		access styletokens.AccessibilityE
+	bpColorOptions = []struct {
+		label string
+		tip   string
 	}{
-		{"Default", styletokens.AccessibilityDefault},
-		{"HighContrast", styletokens.AccessibilityHighContrast},
-		{"Monochrome", styletokens.AccessibilityMonochrome},
+		{"By column", "One colour per distribution, fading with depth"},
+		{"By depth", "The sequential palette of the session's accessibility preset"},
+		{"High contrast", "The palette of the high-contrast preset"},
+		{"Monochrome", "The palette of the monochrome preset"},
 	}
 )
 
@@ -70,18 +69,12 @@ func init() {
 		Stage:    [2]float32{1024, 700},
 		Flags:    registry.DemoFlagNeedsLargeArea,
 		Kind:     registry.DemoKindUX,
-		Description: "Hofmann/Wickham/Kafadar letter-value plot composing the boxer tdigest + " +
-			"letterval packages with the egui2 plotBoxes primitive. Four Gaussian variants pre-fed " +
-			"into TDigests; live controls toggle outlier mode (Auto/Points/Count/None), IDS sequential " +
-			"palette, per-depth width shrink, and the Auto threshold.",
+		Description: "Several distributions side by side, tails included: the widest box of " +
+			"a column holds the middle half of its values, and each narrower one adds half of " +
+			"what is left (letter-value plot, Hofmann, Wickham and Kafadar 2017). Drawn from " +
+			"streaming digests, 10,000 values each.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
-			state = &boxenplotDemoState{
-				outlierModeIdx: 0,
-				accessIdx:      0,
-				shrink:         0.85,
-				autoThreshold:  20,
-			}
-			return
+			return &boxenplotDemoState{shrink: 0.85}
 		},
 		RenderStateful: func(ids *c.WidgetIdStack, state any) {
 			demoBoxenplot(ids, state.(*boxenplotDemoState))
@@ -91,104 +84,57 @@ func init() {
 }
 
 func demoBoxenplot(ids *c.WidgetIdStack, st *boxenplotDemoState) {
-	// --- Control row -----------------------------------------------------
+	// --- Controls ---------------------------------------------------------
 	for range c.Horizontal().KeepIter() {
-		// Outlier mode combo.
-		c.Label("Outliers:").Send()
-		c.AddSpace(padInner())
-		currentMode := bpOutlierModes[st.outlierModeIdx].label
-		for range c.ComboBox(ids.PrepareStr("bp-outlier-cb"),
-			c.WidgetText().Text("mode").Keep(),
-			c.WidgetText().Text(currentMode).Keep()).KeepIter() {
-			for i, opt := range bpOutlierModes {
-				selected := i == st.outlierModeIdx
-				if c.Button(ids.PrepareSeq(uint64(0xB0E000+i)),
-					c.Atoms().Text(opt.label).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					st.outlierModeIdx = i
-				}
-			}
+		c.Label("Past the last box").Send()
+		outliers := selector.Segmented(ids, "outliers", &st.outlierModeIdx)
+		for i, opt := range bpOutlierModes {
+			outliers = outliers.OptionIcon(i, "", opt.label, opt.tip)
 		}
+		outliers.Send()
 		c.AddSpace(gapSections())
-
-		// Accessibility preset combo (Tier-2). Resolves to a palette
-		// override applied to every IDS sequential consumer in the
-		// running session — this demo just inherits whatever the
-		// resolver returns. Default → batlow; HighContrast → batlowK
-		// + alpha/range boost; Monochrome → grayC.
-		c.Label("Accessibility:").Send()
-		c.AddSpace(padInner())
-		currentAccess := bpAccessOptions[st.accessIdx].label
-		for range c.ComboBox(ids.PrepareStr("bp-access-cb"),
-			c.WidgetText().Text("preset").Keep(),
-			c.WidgetText().Text(currentAccess).Keep()).KeepIter() {
-			for i, opt := range bpAccessOptions {
-				selected := i == st.accessIdx
-				if c.Button(ids.PrepareSeq(uint64(0xB0E100+i)),
-					c.Atoms().Text(opt.label).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					st.accessIdx = i
-				}
-			}
-		}
-		c.AddSpace(gapSections())
-
-		// Shrink slider.
-		c.Label("Shrink:").Send()
-		c.AddSpace(padInner())
+		c.Label("Shrink per box").Send()
 		c.SliderF64(ids.PrepareStr("bp-shrink"), st.shrink, 0.40, 1.00).
 			SendRespVal(&st.shrink)
-		c.AddSpace(gapSections())
-
-		// Auto threshold drag.
-		c.Label("AutoThresh:").Send()
-		c.AddSpace(padInner())
-		c.DragValueU64(ids.PrepareStr("bp-thresh"), st.autoThreshold).
-			Speed(1.0).
-			SendRespVal(&st.autoThreshold)
 	}
-	c.Separator().Horizontal().Send()
+	for range c.Horizontal().KeepIter() {
+		c.Label("Colour").Send()
+		colors := selector.Segmented(ids, "colors", &st.colorIdx)
+		for i, opt := range bpColorOptions {
+			colors = colors.OptionIcon(i, "", opt.label, opt.tip)
+		}
+		colors.Send()
+	}
+	c.AddSpace(padInner())
 
 	// --- Plot ------------------------------------------------------------
-	mode := bpOutlierModes[st.outlierModeIdx].mode
-
-	// Default-combo defers to the env-resolved preset (so a user who sets
-	// IDS_ACCESSIBILITY in the shell sees that preset honoured when the
-	// combo is at Default). Non-default combos override explicitly — the
-	// combo wins over env for this session.
-	style := boxenplot.Style{
-		OutlierMode:          mode,
-		BoxWidth:             0.6,
-		WidthShrink:          st.shrink,
-		OutlierAutoThreshold: int64(st.autoThreshold),
-	}
-	switch bpAccessOptions[st.accessIdx].access {
-	case styletokens.AccessibilityHighContrast:
+	style := boxenplot.Style{OutlierMode: bpOutlierModes[st.outlierModeIdx].mode, WidthShrink: st.shrink}
+	switch bpColorOptions[st.colorIdx].label {
+	case "High contrast":
 		style.Palette = styletokens.SequentialBatlowK
 		style.PaletteTStart, style.PaletteTEnd = 0.10, 0.95
-		style.FillAlpha = 0xFF
-	case styletokens.AccessibilityMonochrome:
+	case "Monochrome":
 		style.Palette = styletokens.SequentialGrayC
 	}
 
-	// The plot renders through the implot port (ADR-0149 SD7); the
-	// crosshair reads the plot's own hover state right after Begin.
-	p := implot.Begin(ids, "##bp-plot", 940, 460)
-	p.SetupAxes("distribution", "value", implot.AxisFlagsNone, implot.AxisFlagsNone)
-	p.IncludeX(0.0)
-	p.IncludeX(5.0)
+	p := implot.Begin(ids, "##bp-plot", 940, 400)
+	ticks, names := make([]float64, len(bpDistributions)), make([]string, len(bpDistributions))
+	for i, d := range bpDistributions {
+		ticks[i], names[i] = float64(i), d.name
+	}
+	p.SetupAxisTicks(implot.AxisX1, ticks, names)
+	p.SetupAxes("", "value", implot.AxisFlagsNone, implot.AxisFlagsNone)
+	p.NoLegend().NoMouseText()
+	p.IncludeX(-0.6)
+	p.IncludeX(float64(len(bpDistributions)) - 0.4)
 	var ch boxenplot.Crosshair
 	for i, d := range bpDistributions {
-		arg := float64(i) + 1.0
 		rs := style
-		rs.SeriesName = d.name
-		in := boxenplot.Input{Style: rs, Argument: arg, Levels: letterval.RecommendedLevels(d.digest), Extremes: d.extremes, Name: d.name}
+		if st.colorIdx == 0 {
+			rs.Hue = color.Hex(styletokens.QualitativeCycle(i).AsHex())
+		}
+		in := boxenplot.Input{Style: rs, Argument: float64(i), Levels: letterval.RecommendedLevels(d.digest),
+			Extremes: d.extremes, Name: d.name, N: d.digest.Count()}
 		if maybe := boxenplot.At(p, in); maybe.Valid {
 			ch = maybe
 		}
@@ -198,7 +144,7 @@ func demoBoxenplot(ids *c.WidgetIdStack, st *boxenplotDemoState) {
 	p.End()
 
 	c.AddSpace(padInner())
-	boxenplot.WriteStatusLine(ch)
+	boxenplot.WriteStatusLineVerbose(ch)
 }
 
 // buildBpDistributions seeds four TDigests with synthetic Gaussian
@@ -213,10 +159,10 @@ func buildBpDistributions() (out []*bpDist) {
 		seed int64
 	}
 	variants := []variant{
-		{"N(0,1)", 0.0, 1.0, 11},
-		{"N(0,2)", 0.0, 2.0, 22},
-		{"N(2,1)", 2.0, 1.0, 33},
-		{"N(-1,0.5)", -1.0, 0.5, 44},
+		{"mean 0, sd 1", 0.0, 1.0, 11},
+		{"mean 0, sd 2", 0.0, 2.0, 22},
+		{"mean 2, sd 1", 2.0, 1.0, 33},
+		{"mean -1, sd 0.5", -1.0, 0.5, 44},
 	}
 	const n = 10_000
 	const k = 8

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 )
@@ -211,7 +212,7 @@ func TestHDBSCANSingleClusterOptionAndErrors(t *testing.T) {
 	r, err = HDBSCAN(ctx, g, core, HDBSCANOptions{})
 	require.NoError(t, err)
 	require.True(t, r.Truncation.Truncated)
-	require.Equal(t, LimitContext, r.Truncation.By)
+	require.Equal(t, limit.LimitContext, r.Truncation.By)
 }
 
 func TestHDBSCANDisconnectedComponentsAreClusters(t *testing.T) {

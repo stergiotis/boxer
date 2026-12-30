@@ -5,33 +5,33 @@ import (
 )
 
 // Candidates lists up to max polylines within radius of (x, y) that accept
-// admits, nearest first. It is [Index.NearestWhere] keeping every hit
+// admits, nearest first. It is [SnapQuery.NearestWhere] keeping every hit
 // rather than the best, for a matcher that weighs several.
-func (inst *Index) Candidates(x, y, radius float64, max int, accept func(polyline int32) bool, out []Snap) []Snap {
+func (q *SnapQuery) Candidates(x, y, radius float64, max int, accept func(polyline int32) bool, out []Snap) []Snap {
 	out = out[:0]
-	if len(inst.lines.X) == 0 || max <= 0 {
+	idx := q.idx
+	if idx == nil || len(idx.lines.X) == 0 || max <= 0 || !(radius >= 0) || math.IsNaN(x) || math.IsNaN(y) {
 		return out
 	}
-	inst.gen++
-	if inst.gen == 0 {
-		clear(inst.stamp)
-		inst.gen = 1
+	if x+radius < idx.minX || x-radius > idx.maxX || y+radius < idx.minY || y-radius > idx.maxY {
+		return out
 	}
-	c0, r0 := inst.cellOf(x-radius, y-radius)
-	c1, r1 := inst.cellOf(x+radius, y+radius)
+	gen := q.nextGen()
+	c0, r0 := idx.cellOf(x-radius, y-radius)
+	c1, r1 := idx.cellOf(x+radius, y+radius)
 	for r := r0; r <= r1; r++ {
 		for c := c0; c <= c1; c++ {
-			ci := inst.cellIndex(c, r)
-			for p := inst.first[ci]; p < inst.first[ci+1]; p++ {
-				i := inst.member[p]
-				if inst.stamp[i] == inst.gen {
+			ci := idx.cellIndex(c, r)
+			for p := idx.first[ci]; p < idx.first[ci+1]; p++ {
+				i := idx.member[p]
+				if q.stamp[i] == gen {
 					continue
 				}
-				inst.stamp[i] = inst.gen
+				q.stamp[i] = gen
 				if accept != nil && !accept(i) {
 					continue
 				}
-				cand := inst.measure(i, x, y)
+				cand := idx.measure(i, x, y)
 				if cand.Dist > radius {
 					continue
 				}
@@ -68,25 +68,25 @@ type MatchOptions struct {
 	Beta float64
 	// MaxCandidates bounds the candidates per observation. Zero means 8.
 	MaxCandidates int
-	// MaxDetour bounds a transition: a route longer than the straight line
-	// by more than this factor plus Radius is not considered. Zero means 4.
+	// MaxDetour bounds a transition: a route longer than straight*MaxDetour
+	// plus 4*Radius is not considered. Zero means 4.
 	MaxDetour float64
 }
 
 func (inst MatchOptions) withDefaults() MatchOptions {
-	if inst.Radius <= 0 {
+	if !(inst.Radius > 0) {
 		inst.Radius = 50
 	}
-	if inst.Sigma <= 0 {
+	if !(inst.Sigma > 0) {
 		inst.Sigma = 10
 	}
-	if inst.Beta <= 0 {
+	if !(inst.Beta > 0) {
 		inst.Beta = 20
 	}
 	if inst.MaxCandidates <= 0 {
 		inst.MaxCandidates = 8
 	}
-	if inst.MaxDetour <= 0 {
+	if !(inst.MaxDetour > 0) {
 		inst.MaxDetour = 4
 	}
 	return inst
@@ -112,9 +112,10 @@ type Matched struct {
 // The caller maps a polyline to its arcs: PolylineArcs(i) returns the
 // forward arc (first vertex to last) and the backward arc, either -1 where
 // absent, so a candidate is entered and left at the right ends.
+// Single-goroutine.
 type Matcher struct {
 	g            *Graph
-	index        *Index
+	snap         *SnapQuery
 	length       Metric
 	polylineArcs func(polyline int32) (forward, backward int32)
 	tailOf       func(polyline int32) (first, last int32) // the nodes at the polyline's ends
@@ -126,7 +127,7 @@ type Matcher struct {
 // returns the nodes at a polyline's first and last vertex; arcs its
 // forward and backward arcs.
 func NewMatcher(g *Graph, index *Index, length Metric, ends func(polyline int32) (first, last int32), arcs func(polyline int32) (forward, backward int32), opts MatchOptions) (inst *Matcher) {
-	return &Matcher{g: g, index: index, length: length, polylineArcs: arcs, tailOf: ends, dijk: NewDijkstra(g), opts: opts.withDefaults()}
+	return &Matcher{g: g, snap: NewSnapQuery(index), length: length, polylineArcs: arcs, tailOf: ends, dijk: NewDijkstra(g), opts: opts.withDefaults()}
 }
 
 // state is one candidate of one observation in the lattice.
@@ -143,6 +144,9 @@ type state struct {
 // breaks the sequence: its Polyline is -1 and the next observation starts
 // afresh.
 func (inst *Matcher) Match(x, y []float64, accept func(polyline int32) bool) (out []Matched) {
+	if len(x) != len(y) {
+		panic("rutter.Matcher.Match: x and y coordinate slices differ in length")
+	}
 	n := len(x)
 	out = make([]Matched, n)
 	if n == 0 {
@@ -152,8 +156,14 @@ func (inst *Matcher) Match(x, y []float64, accept func(polyline int32) bool) (ou
 	var cands []Snap
 	lattice := make([][]state, n)
 	for i := range n {
-		cands = inst.index.Candidates(x[i], y[i], inst.opts.Radius, inst.opts.MaxCandidates, accept, cands)
+		cands = inst.snap.Candidates(x[i], y[i], inst.opts.Radius, inst.opts.MaxCandidates, accept, cands)
 		cur := make([]state, 0, len(cands))
+		maxPrev := math.Inf(-1)
+		for j := range prev {
+			if prev[j].score > maxPrev {
+				maxPrev = prev[j].score
+			}
+		}
 		for _, c := range cands {
 			emit := -0.5 * (c.Dist / inst.opts.Sigma) * (c.Dist / inst.opts.Sigma)
 			s := state{snap: c, score: math.Inf(-1), prev: -1}
@@ -173,8 +183,9 @@ func (inst *Matcher) Match(x, y []float64, accept func(polyline int32) bool) (ou
 				}
 				if s.prev < 0 {
 					// Unreachable from the previous lattice column: a fresh
-					// start, penalised so a reachable candidate wins.
-					s.score = emit - 1e6
+					// start, penalised relative to the previous column's best
+					// score so long continuous traces never lose to a restart.
+					s.score = maxPrev + emit - 1e6
 				}
 			}
 			cur = append(cur, s)
@@ -222,12 +233,20 @@ func (inst *Matcher) routeDistance(a, b Snap, straight float64) (d float64, arcs
 	if a.Polyline == b.Polyline {
 		fwd, bwd := inst.polylineArcs(a.Polyline)
 		delta := b.Fraction - a.Fraction
-		if (delta >= 0 && fwd >= 0) || (delta < 0 && bwd >= 0) {
-			a := fwd
-			if delta < 0 {
-				a = bwd
+		if delta == 0 {
+			if (fwd >= 0 && inst.length[fwd] != Inf) || (bwd >= 0 && inst.length[bwd] != Inf) {
+				return 0, nil, true
 			}
-			return math.Abs(delta) * float64(inst.length[a]), nil, true
+		} else if delta > 0 && fwd >= 0 && inst.length[fwd] != Inf {
+			dist := delta * float64(inst.length[fwd])
+			if dist <= bound {
+				return dist, nil, true
+			}
+		} else if delta < 0 && bwd >= 0 && inst.length[bwd] != Inf {
+			dist := -delta * float64(inst.length[bwd])
+			if dist <= bound {
+				return dist, nil, true
+			}
 		}
 	}
 	first, last := inst.tailOf(a.Polyline)
@@ -254,8 +273,12 @@ func (inst *Matcher) routeDistance(a, b Snap, straight float64) (d float64, arcs
 	if len(sources) == 0 || len(targets) == 0 {
 		return 0, nil, false
 	}
+	cutoff := Inf - 1
+	if bound < float64(cutoff) {
+		cutoff = uint32(math.Ceil(bound))
+	}
 	dist := make([]uint32, len(targets))
-	inst.dijk.OneToMany(inst.length, sources, targets, dist)
+	inst.dijk.OneToManyBounded(inst.length, sources, targets, cutoff, dist)
 	best := Inf
 	bestT := -1
 	for t := range targets {

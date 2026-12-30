@@ -8,6 +8,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func logSumExpPair(a, b float64) float64 {
+	if math.IsNaN(a) || math.IsNaN(b) {
+		return math.NaN()
+	}
+	if math.IsInf(a, 1) || math.IsInf(b, 1) {
+		return math.Inf(1)
+	}
+	if a == negInf {
+		return b
+	}
+	if b == negInf {
+		return a
+	}
+	if a > b {
+		return a + math.Log1p(math.Exp(b-a))
+	}
+	return b + math.Log1p(math.Exp(a-b))
+}
+
 func TestLogSumExpPairBasic(t *testing.T) {
 	// log(exp(0) + exp(0)) = log 2.
 	require.InDelta(t, math.Log(2), logSumExpPair(0, 0), 1e-15)

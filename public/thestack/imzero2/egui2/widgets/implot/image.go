@@ -27,7 +27,8 @@ func (p *Plot) Image(label string, pix []uint32, rows int, cols int, x0 float64,
 		p.fitY(y0)
 		p.fitY(y1)
 	}
-	p.series = append(p.series, seriesFrame{kind: kindImage, label: label, slot: p.assignSlot(label),
+	p.series = append(p.series, seriesFrame{kind: kindImage, label: label,
+		xAxis: p.activeXAxis(), yAxis: p.activeYAxis(), slot: p.assignSlot(label),
 		img: &imageFrame{pix: pix, rows: rows, cols: cols, x0: x0, y0: y0, x1: x1, y1: y1, version: version}})
 	return p
 }

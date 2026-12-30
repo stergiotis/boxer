@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/base64"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -54,12 +56,16 @@ func input(t *testing.T) Input {
 	cells := make([]Cell, len(nb.Cells))
 	for i := range nb.Cells {
 		cell := &nb.Cells[i]
+		if cell.Kind == mdnotebook.CellKindRecord {
+			cells[i] = Cell{Query: &Query{Name: cell.Name, Statement: cell.Body, Rows: 1, Reads: []string{"base"},
+				At: time.Date(2026, 12, 26, 22, 38, 45, 0, time.UTC)}}
+		}
 		if cell.Kind != mdnotebook.CellKindPresentation {
 			continue
 		}
 		switch cell.Renderer {
 		case "chart":
-			cells[i] = Cell{Title: "By hour", Picture: picture("n" + string(rune('0'+i)) + "-"),
+			cells[i] = Cell{Title: "By hour", Sources: []string{"totals"}, Caption: "Lag by hour & region", Picture: picture("n" + string(rune('0'+i)) + "-"),
 				Notes: []Note{{Tone: ToneWarning, Text: "reads totals, which was edited since collection"}}}
 		case "table":
 			cells[i] = Cell{Table: &Table{
@@ -75,7 +81,8 @@ func input(t *testing.T) Input {
 	return Input{
 		Notebook: nb,
 		Name:     "page.md",
-		Status:   Status{Label: "not sealed", Tone: ToneError, Detail: "data 3f9a…"},
+		Status:   Status{Label: "not sealed", Tone: ToneError, Detail: "computed 26 Dec 2026 22:38 UTC"},
+		Origin:   "Written from the notebook page.md. Its stored results are identified by 3f9a….",
 		Problems: []string{"cell 3: the record <totals> is not stored"},
 		Cells:    cells,
 		Files: fstest.MapFS{
@@ -127,16 +134,60 @@ func TestRenderIsInert(t *testing.T) {
 	require.NotContains(t, page, "other.md")
 	require.Contains(t, page, "a neighbour")
 	require.Contains(t, page, "Another note")
-	// A figure is its value.
-	require.Contains(t, page, `<span class="nb-val" title="totals.mean_ms">302.2 ms</span>`)
+	// A figure is its value, and leads to its query.
+	require.Contains(t, page, `<a class="nb-val" href="#query:totals" title="mean_ms of the query totals, computed 26 Dec 2026 22:38 UTC">302.2 ms</a>`)
 	// Files of the notebook are embedded; one that is not there is its
 	// alternative text.
 	require.Contains(t, page, `<img src="data:image/png;base64,`+dotPNG+`" alt="a dot">`)
 	require.Contains(t, page, `<span class="nb-missing">gone</span>`)
 	require.Contains(t, page, `<audio controls preload="metadata" src="data:audio/`)
-	// The record cell shows nothing; its statement is not in the page.
-	require.NotContains(t, page, "SELECT 1 AS hours")
 	require.Equal(t, 0, strings.Count(page, "NBCELL"))
+}
+
+// A page leads from a figure and a picture to the query, which stands folded
+// with what is known of its result; every link into the page has a target.
+func TestRenderLeadsToTheQueries(t *testing.T) {
+	in := input(t)
+	got, err := Render(in)
+	require.NoError(t, err)
+	page := string(got)
+	require.Contains(t, page, `<details class="nb-query" id="query:totals">`)
+	require.Contains(t, page, `<summary>Query <code>totals</code> <span class="nb-weak">1 row · computed 26 Dec 2026 22:38 UTC</span></summary>`)
+	require.Contains(t, page, `<pre><code>SELECT 1 AS hours</code></pre>`)
+	require.Contains(t, page, `From <a href="#query:totals" title="1 row · computed 26 Dec 2026 22:38 UTC"><code>totals</code></a>`)
+	require.Contains(t, page, `Reads <code>base</code>.`, "a query the page does not hold is named and not linked")
+	for _, m := range regexp.MustCompile(`href="#([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		require.Equal(t, 1, strings.Count(page, ` id="`+m[1]+`"`), m[1])
+	}
+
+	require.Contains(t, page, `role="group" aria-label="Lag by hour &amp; region"`)
+	require.Contains(t, page, `<p class="nb-caption">Lag by hour &amp; region</p>`)
+
+	// A statement is text, whatever it holds.
+	for i := range in.Cells {
+		if in.Cells[i].Query != nil {
+			in.Cells[i].Query.Statement = "SELECT '</code></pre><script>x</script>'"
+		}
+	}
+	got, err = Render(in)
+	require.NoError(t, err)
+	require.NotContains(t, string(got), "<script")
+}
+
+// Without the queries the page holds no statement, and nothing links to one.
+func TestRenderWithoutTheQueries(t *testing.T) {
+	in := input(t)
+	for i := range in.Cells {
+		in.Cells[i].Query = nil
+	}
+	got, err := Render(in)
+	require.NoError(t, err)
+	page := string(got)
+	require.NotContains(t, page, "SELECT 1 AS hours")
+	require.NotContains(t, page, "<details")
+	require.NotContains(t, page, "#query:")
+	require.NotContains(t, page, `class="nb-source"`)
+	require.Contains(t, page, `<span class="nb-val" title="mean_ms of the query totals">302.2 ms</span>`)
 }
 
 func TestRenderTable(t *testing.T) {
@@ -163,8 +214,8 @@ func TestRenderMarksAPictureWiderThanThePage(t *testing.T) {
 	got, err = Render(in)
 	require.NoError(t, err)
 	page := string(got)
-	require.Equal(t, strings.Count(page, `<div class="nb-picture`), strings.Count(page, `<div class="nb-picture nb-wide">`))
-	require.Contains(t, page, `<div class="nb-picture nb-wide">`)
+	require.Equal(t, strings.Count(page, `<div class="nb-picture`), strings.Count(page, `<div class="nb-picture nb-wide"`))
+	require.Contains(t, page, `<div class="nb-picture nb-wide"`)
 }
 
 func TestRenderRefusesAnIdDefinedInTwoPictures(t *testing.T) {
@@ -211,7 +262,32 @@ func TestRenderKV(t *testing.T) {
 	page := string(got)
 	require.Contains(t, page, `<dl class="nb-kv">`)
 	require.Contains(t, page, `<dt>setups</dt><dd>27</dd>`)
-	require.Contains(t, page, `<a href="https://example.org/docs">docs</a>`)
+	require.Contains(t, page, `<a href="https://example.org/docs" rel="noopener noreferrer">docs</a>`)
 	require.Contains(t, page, `<dt>unsafe</dt><dd>click</dd>`)
 	require.NotContains(t, page, "javascript:")
+}
+
+func TestRenderSVGSanitizationAndTextIds(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte("---\nnotebook: 1\n---\n\n```sql chart\nSELECT 1\n```\n\n```sql chart\nSELECT 2\n```\n"))
+	require.NoError(t, err)
+	cells := make([]Cell, len(nb.Cells))
+	idx := 0
+	for i := range nb.Cells {
+		if nb.Cells[i].Kind != mdnotebook.CellKindPresentation {
+			continue
+		}
+		if idx == 0 {
+			cells[i] = Cell{Picture: []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40"><script>alert(1)</script><style>body{display:none}</style><a HREF='javascript:alert(2)'><text>literal id="same"</text></a></svg>`)}
+		} else {
+			cells[i] = Cell{Picture: []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40"><text>literal id="same"</text></svg>`)}
+		}
+		idx++
+	}
+	got, err := Render(Input{Notebook: nb, Cells: cells})
+	require.NoError(t, err, "literal id=\"same\" inside <text> must not fail uniqueIds")
+	page := string(got)
+	require.NotContains(t, page, "<script")
+	require.NotContains(t, page, "display:none")
+	require.NotContains(t, page, "javascript:")
+	require.Contains(t, page, `HREF="#"`)
 }

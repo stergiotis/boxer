@@ -1,6 +1,7 @@
 package auditrec
 
 import (
+	"bytes"
 	"context"
 	"strconv"
 	"strings"
@@ -104,7 +105,7 @@ func (inst *Recorder[B]) VerifySeals(ctx context.Context, run string) (broken ev
 	}
 	var seals []evidence.Seal
 	sealById := make(map[uint64]evidence.Seal)
-	present := make(map[uint64]string)
+	items := make(map[uint64][]byte)
 	opts := recordstore.ScanOpts{ExtraPredicate: "has(" + inst.cols.Symbol + ", " + marshalling.EscapeString(run) + ")"}
 	for r, serr := range inst.st.ScanRows(ctx, opts) {
 		if serr != nil {
@@ -116,7 +117,7 @@ func (inst *Recorder[B]) VerifySeals(ctx context.Context, run string) (broken ev
 		if r.Seal.Has {
 			s := r.Seal.Val.Seal
 			if prev, dup := sealById[r.Id]; dup {
-				if prev.Digest != s.Digest || prev.Prev != s.Prev || len(prev.Rows) != len(s.Rows) {
+				if prev.Digest != s.Digest || prev.Prev != s.Prev || prev.Scheme != s.Scheme || len(prev.Rows) != len(s.Rows) {
 					return evidence.SealBreak{Seal: r.Id, Why: evidence.SealBreakDigest}, nil, nil, nil
 				}
 				continue
@@ -128,13 +129,12 @@ func (inst *Recorder[B]) VerifySeals(ctx context.Context, run string) (broken ev
 		if r.Item == nil {
 			return broken, nil, nil, eb.Build().Uint64("row", r.Id).Errorf("auditrec: a row without its canonical item")
 		}
-		d := inst.scheme.RowDigest(r.Item)
-		if prev, dup := present[r.Id]; dup && prev != d {
+		if prev, dup := items[r.Id]; dup && !bytes.Equal(prev, r.Item) {
 			return evidence.SealBreak{Row: r.Id, Why: evidence.SealBreakRowDigest}, nil, nil, nil
 		}
-		present[r.Id] = d
+		items[r.Id] = r.Item
 	}
-	broken, unnamed = evidence.VerifySeals(inst.scheme, "", seals, present)
+	broken, unnamed = evidence.VerifySealItems(inst.scheme, "", seals, items)
 	if broken.Why != evidence.SealBreakNone || inst.cfg.anchors == nil {
 		return
 	}
@@ -143,7 +143,7 @@ func (inst *Recorder[B]) VerifySeals(ctx context.Context, run string) (broken ev
 	if aerr != nil {
 		return broken, unnamed, nil, eh.Errorf("auditrec: read the stream's anchors: %w", aerr)
 	}
-	unanchored = evidence.VerifySealAnchors(ordered, anchor.HeadsOf(rows, inst.scheme.Name()))
+	unanchored = evidence.VerifySealAnchors(ordered, anchor.HeadsOfLineage(rows, evidence.LineageOf(inst.scheme)))
 	return
 }
 

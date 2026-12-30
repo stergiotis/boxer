@@ -41,6 +41,9 @@ type Config struct {
 	// destination outside it is a sink with the declared egress clearance
 	// (ADR-0312 §SD1). Nil is cell.Defaults.
 	Cell *cell.Declaration
+	// ExitBudget meters outbound non-local fetch bytes (law L19, ADR-0438 §SD4).
+	// Nil leaves egress unmetered.
+	ExitBudget cell.ExitBudgetI
 }
 
 // cellOf is the service's declaration, or the defaults.
@@ -167,7 +170,8 @@ func (inst *Service) resolve(spec DestinationSpec) (r *resolved) {
 		return
 	}
 	// No redirect across the destination's edge: a redirect is a second
-	// request, and it must lie under the same prefixes as the first.
+	// request, and it must lie under the same prefixes as the first and stay
+	// clear of planted canaries/shingles above this destination's clearance.
 	r.client = &http.Client{
 		Transport: tr,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -176,6 +180,11 @@ func (inst *Service) resolve(spec DestinationSpec) (r *resolved) {
 			}
 			if _, merr := matchURL(r.prefixes, req.URL.String()); merr != nil {
 				return eb.Build().Str("url", recordedURL(req.URL)).Errorf("redirect: %w", merr)
+			}
+			decl := inst.cellOf()
+			clearance := decl.EgressClearance(r.local)
+			if leaks := decl.Leaks(egressLeakSurface(req.URL), clearance); len(leaks) > 0 {
+				return eb.Build().Str("url", recordedURL(req.URL)).Errorf("redirect carries canary above destination clearance")
 			}
 			return nil
 		},
@@ -234,6 +243,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		inst.refuse(msg, "destination "+name+" is unavailable: "+r.err.Error(), rec)
 		return
 	}
+	recLevel := agentrun.LevelPerson
 	if req.OnBehalfTask != "" {
 		ref := inst.delegation.Load()
 		if ref == nil {
@@ -253,6 +263,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		// coordinator declared it on the call, and the sender cannot
 		// lower it by declaring less on the fetch the call caused.
 		req.Tier = max(req.Tier, cc.Tier)
+		recLevel = agentrun.LevelE(cc.Level)
 		if ok, why := ref.d.AllowDestination(cc.Task, cc.Epoch, DelegationDestination(name)); !ok {
 			inst.refuse(msg, "agent-caused work: "+why, rec)
 			return
@@ -268,42 +279,54 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		return
 	}
 	rec.URL = recordedURL(u)
-	// The sensitivity wall (ADR-0262 §SD4, the ADR-0145 rule): a request
-	// composed from sealed data goes to a loopback destination and
-	// nowhere else.
-	if rec.Sensitivity == queryengine.SensitivityConfined && !r.local {
-		inst.refuse(msg, "the request derives from sealed data that must not leave this box, and destination "+name+" is not loopback", rec)
-		return
+	baseCtx := msg.Context()
+	if baseCtx == nil {
+		baseCtx = context.Background()
 	}
-	// The same wall in tiers (ADR-0312 §SD4): the destination is a sink
-	// with a clearance when it is outside the cell; the tier the caller
-	// declares must not exceed it. Sealed data never reaches this line
-	// for a remote destination (the wall above refused it), so the
-	// confined raising only matters for a loopback destination, where
-	// the clearance is RED and it never refuses: this wall is the
-	// labelled content's, the same shape as the model route's.
+	// Unified cell exit gate (ADR-0262 §SD4, ADR-0312 §SD4, ADR-0438 §SD4):
+	// enforces hard confinement, canaries/shingles (law L10), dual-lattice
+	// clearance, and optional outbound exit budget (law L19).
 	decl := inst.cellOf()
-	tier := decl.TierOf(agentrun.TierE(req.Tier), rec.Sensitivity == queryengine.SensitivityConfined)
-	rec.Tier = tier
+	confined := rec.Sensitivity == queryengine.SensitivityConfined
 	clearance := decl.EgressClearance(r.local)
 	sink := cell.Sink{Kind: cell.SinkKindEgress, Edge: name, Clearance: clearance}
-	if d, _, _ := cell.Decide(agentrun.Label{Tier: tier}, sink, decl.Approvals); d != harness.DecisionAllow {
-		// Not Decide's own reason: it offers the recorded justification of a
-		// tool call, and a fetch has no such way round the wall.
-		inst.refuse(msg, "the request is "+tier.String()+", above the clearance ("+clearance.String()+") of destination "+name+", a sink of the cell", rec)
+	budgetAccount := string(msg.Sender)
+	if rec.Task != "" {
+		budgetAccount = rec.Task
+	}
+	exitDec := cell.GateExit(baseCtx, cell.ExitRequest{
+		Decl:           decl,
+		Sink:           sink,
+		Label:          agentrun.Label{Level: recLevel, Tier: agentrun.TierE(req.Tier)},
+		Confined:       confined,
+		StrictConfined: true,
+		Local:          r.local,
+		Payload:        egressLeakSurface(u),
+		Bytes:          int64(len(u.String())),
+		BudgetAccount:  budgetAccount,
+		Budget:         inst.cfg.ExitBudget,
+	})
+	rec.Tier = exitDec.Effective.Tier
+	if exitDec.Decision != harness.DecisionAllow {
+		switch {
+		case confined && !r.local && len(exitDec.LeakedScopes) == 0:
+			inst.refuse(msg, "the request derives from sealed data that must not leave this box, and destination "+name+" is not loopback", rec)
+		case len(exitDec.LeakedScopes) > 0:
+			inst.refuse(msg, "the request URL carries content planted under "+strings.Join(exitDec.LeakedScopes, ", ")+", above the clearance ("+clearance.String()+") of destination "+name, rec)
+		case exitDec.Effective.Tier > clearance:
+			inst.refuse(msg, "the request is "+exitDec.Effective.Tier.String()+", above the clearance ("+clearance.String()+") of destination "+name+", a sink of the cell", rec)
+		default:
+			inst.refuse(msg, exitDec.Reason, rec)
+		}
 		return
 	}
-	if scopes := decl.Leaks(u.String(), clearance); len(scopes) > 0 {
-		inst.refuse(msg, "the request URL carries content planted under "+strings.Join(scopes, ", ")+", above the clearance ("+clearance.String()+") of destination "+name, rec)
-		return
+	exitSent := false
+	if exitDec.ReleaseBudget != nil {
+		defer func() { exitDec.ReleaseBudget(exitSent) }()
 	}
 	if refuse := inst.cfg.Trail.Admit(); refuse != nil {
 		inst.refuse(msg, refuse.Error(), rec)
 		return
-	}
-	baseCtx := msg.Context()
-	if baseCtx == nil {
-		baseCtx = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(baseCtx, r.dest.Timeout)
 	defer cancel()
@@ -314,6 +337,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			defer c2()
 		}
 	}
+	exitSent = true
 	started := time.Now()
 	rep := inst.exchange(ctx, r, rec.Method, u.String())
 	rec.Elapsed = time.Since(started)
@@ -330,6 +354,40 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	lg.Str("sender", string(msg.Sender)).Str("destination", name).Str("url", rec.URL).Bool("ok", rep.Ok).
 		Int32("status", rep.Status).Int("bytes", rec.Bytes).Str("reason", rep.Reason).Dur("elapsed", rec.Elapsed).Msg("httpegress: fetch")
 	inst.reply(msg.Reply, rep)
+}
+
+var urlDelimToSpace = strings.NewReplacer("/", " ", "?", " ", "&", " ", "=", " ", "+", " ", "-", " ", "_", " ", ".", " ")
+
+// egressLeakSurface expands u into raw, percent-decoded, and delimiter-split
+// forms so canary and protected-body shingle detection catches percent-encoded
+// and URL-delimited exfiltration attempts.
+func egressLeakSurface(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	raw := u.String()
+	var b strings.Builder
+	b.Grow(len(raw) * 3)
+	b.WriteString(raw)
+	if p, err := url.PathUnescape(u.EscapedPath()); err == nil && p != "" {
+		b.WriteByte('\n')
+		b.WriteString(p)
+		b.WriteByte('\n')
+		b.WriteString(urlDelimToSpace.Replace(p))
+	}
+	if q, err := url.QueryUnescape(u.RawQuery); err == nil && q != "" {
+		b.WriteByte('\n')
+		b.WriteString(q)
+		b.WriteByte('\n')
+		b.WriteString(urlDelimToSpace.Replace(q))
+	}
+	if f, err := url.PathUnescape(u.EscapedFragment()); err == nil && f != "" {
+		b.WriteByte('\n')
+		b.WriteString(f)
+		b.WriteByte('\n')
+		b.WriteString(urlDelimToSpace.Replace(f))
+	}
+	return b.String()
 }
 
 // exchange runs one request under the destination's policy.

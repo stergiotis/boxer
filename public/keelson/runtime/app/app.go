@@ -342,6 +342,14 @@ type BusInboxI interface {
 	SubscribeInbox(handler MsgHandlerFunc) (inbox string, unsubscribe func(), err error)
 }
 
+// BusReplyI is the optional capability-bound reply interface of a bus client
+// (ADR-0438 §SD2): receiving a request message with msg.Reply grants the
+// authority to answer that live reply inbox once, without declaring an ambient
+// _INBOX.> publish capability.
+type BusReplyI interface {
+	Reply(msg *Msg, payload []byte) (err error)
+}
+
 // MsgHandlerFunc is the per-message callback handed to Subscribe. The Msg
 // pointer is owned by the bus and must not be retained past the handler
 // return.

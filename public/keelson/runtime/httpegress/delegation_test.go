@@ -3,6 +3,8 @@ package httpegress
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/cell"
 )
 
 type fakeDelegation struct {
@@ -108,4 +111,81 @@ func TestAnAgentCausedFetchCarriesTheRunsAttestedTier(t *testing.T) {
 	if errors.As(err, &refused) {
 		assert.NotContains(t, refused.Reason, "above the clearance", "a GREEN run passes the GREEN wall; what fails is the unreachable origin")
 	}
+}
+
+type stubHTTPExitBudget struct {
+	limit    int64
+	reserved int64
+	sent     int64
+}
+
+func (inst *stubHTTPExitBudget) ReserveExitBytes(_ context.Context, _ string, bytes int64) (func(bool), error) {
+	if inst.reserved+bytes > inst.limit {
+		return nil, errors.New("byte budget exceeded")
+	}
+	inst.reserved += bytes
+	return func(sent bool) {
+		if sent {
+			inst.sent += bytes
+		} else {
+			inst.reserved -= bytes
+		}
+	}, nil
+}
+
+// TestExitBudgetMetersAndRefusesEgress verifies that httpegress enforces
+// cell.ExitBudgetI via cell.GateExit on non-local destinations and skips it on
+// local loopback destinations.
+func TestExitBudgetMetersAndRefusesEgress(t *testing.T) {
+	srv, _ := origin(t)
+	remote := spec("remote", Destination{Prefixes: []string{"https://tiles.example/"}})
+	cli, svc, _ := serve(t, []DestinationSpec{spec("tiles", Destination{Prefixes: []string{srv.URL + "/tiles/"}}), remote}, "tiles", "remote")
+	budget := &stubHTTPExitBudget{limit: 10}
+	svc.cfg.ExitBudget = budget
+	ctx := context.Background()
+
+	// Local loopback fetch ignores external exit budget.
+	res, err := cli.Fetch(ctx, "tiles", Request{URL: srv.URL + "/tiles/long-local-path"})
+	require.NoError(t, err)
+	assert.Equal(t, "hello", string(res.Body))
+	assert.Zero(t, budget.reserved)
+
+	// Non-local fetch exceeding 10-byte budget is refused by GateExit before dialing.
+	var refused *RefusedError
+	_, err = cli.Fetch(ctx, "remote", Request{URL: "https://tiles.example/exceeds-ten-bytes"})
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Contains(t, refused.Reason, "exit budget refused")
+}
+
+// TestEgressRefusesPercentEncodedAndRedirectCanaries verifies that httpegress
+// catches percent-encoded canaries in URLs via egressLeakSurface and canaries
+// injected into HTTP redirect targets inside CheckRedirect.
+func TestEgressRefusesPercentEncodedAndRedirectCanaries(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tiles/bounce" {
+			http.Redirect(w, r, "/tiles/out?leak=CANARY-RED-999", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(srv.Close)
+
+	cli, svc, _ := serve(t, []DestinationSpec{spec("tiles", Destination{Prefixes: []string{srv.URL + "/tiles/"}})}, "tiles")
+	// Treat the test server destination as external so EgressClearance(false)
+	// (default GREEN) governs both the initial URL and the redirect target.
+	svc.dests["tiles"].local = false
+	decl := cell.Defaults()
+	decl.Canaries = []cell.Canary{{Scope: "vault", Tier: agentrun.TierRed, Token: "CANARY-RED-999"}}
+	svc.cfg.Cell = &decl
+
+	var refused *RefusedError
+	// Percent-encoded canary (%2D = '-') in query must be detected and refused.
+	_, err := cli.Fetch(context.Background(), "tiles", Request{URL: srv.URL + "/tiles/q?v=CANARY%2DRED%2D999"})
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Contains(t, refused.Reason, "vault")
+
+	// Redirect target carrying a canary above clearance must be refused.
+	_, err = cli.Fetch(context.Background(), "tiles", Request{URL: srv.URL + "/tiles/bounce"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "redirect carries canary")
 }

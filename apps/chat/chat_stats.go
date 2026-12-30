@@ -277,6 +277,8 @@ func turnsArrow(turns []turnStat) (stream []byte, err error) {
 // statsSql is the buffer the play window opens with.
 const statsSql = `-- This chat window's turns, from the person's send to the answer.
 -- keelson('chat_calls') holds one row per model call,
+-- keelson('chat_context') the context length trajectory and compaction events
+-- across the full conversation,
 -- keelson('chat_surface') the agent surface: one row per window operation,
 -- launchable app and desktop verb, with its status and calls, and
 -- keelson('chat_flow') the flow as the Analytics panel drew it: one row per
@@ -293,31 +295,59 @@ SELECT
 FROM keelson('chat_turns')
 ORDER BY at`
 
-// statsPublishers hold one window's two datasets; each republishes onto
+// contextStatsSql opens play on the context-length history when a resumed
+// conversation has journal entries without any turn recorded in this window.
+const contextStatsSql = `-- Context length and compaction events across the full conversation.
+SELECT
+    seq,
+    kind,
+    call,
+    turn,
+    round,
+    lane,
+    prompt_tokens,
+    estimated_tokens,
+    after_tokens,
+    fixed_tokens,
+    uncompacted_tokens,
+    limit_tokens,
+    trigger_tokens,
+    target_tokens,
+    note
+FROM keelson('chat_context')
+ORDER BY seq`
+
+// statsPublishers hold one window's ad-hoc datasets; each republishes onto
 // the handle it holds.
 type statsPublishers struct {
 	calls   *adhocdata.Publisher
 	turns   *adhocdata.Publisher
 	surface *adhocdata.Publisher
 	flow    *adhocdata.Publisher
+	context *adhocdata.Publisher
 }
 
 func newStatsPublishers() (p statsPublishers) {
 	// Each window publishes under its own aliases (ADR-0288 §SD3); the play
 	// window it opens reads them under the base names.
 	return statsPublishers{calls: adhocdata.NewWindowPublisher(aliasCalls), turns: adhocdata.NewWindowPublisher(aliasTurns),
-		surface: adhocdata.NewWindowPublisher(aliasSurface), flow: adhocdata.NewWindowPublisher(aliasFlow)}
+		surface: adhocdata.NewWindowPublisher(aliasSurface), flow: adhocdata.NewWindowPublisher(aliasFlow),
+		context: adhocdata.NewWindowPublisher(aliasContext)}
 }
 
-// openStatsInPlay publishes s, and the surface's cells when there are any,
-// and opens a play window on them. It makes bus round trips, so it runs off
-// the render thread.
-func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s chatStats, cells []surfaceCell, flow *flowRunModel) (note string, err error) {
-	if len(s.turns) == 0 {
+// openStatsInPlay publishes s, and the surface's cells, flow spans and context
+// history when there are any, and opens a play window on them. It makes bus
+// round trips, so it runs off the render thread.
+func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s chatStats, cells []surfaceCell, flow *flowRunModel, ctxHist *contextModel) (note string, err error) {
+	hasContext := ctxHist != nil && len(ctxHist.calls)+len(ctxHist.events) > 0
+	if len(s.turns) == 0 && !hasContext {
 		err = eh.Errorf("no turn to show yet")
 		return
 	}
-	datasets := []string{aliasTurns, aliasCalls}
+	var datasets []string
+	if len(s.turns) > 0 {
+		datasets = append(datasets, aliasTurns, aliasCalls)
+	}
 	if flow != nil && len(flow.spans) > 0 {
 		var spans []byte
 		spans, err = flowArrow(flow)
@@ -329,6 +359,18 @@ func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s 
 			return
 		}
 		datasets = append(datasets, aliasFlow)
+	}
+	if hasContext {
+		var ctxStream []byte
+		ctxStream, err = contextArrow(ctxHist)
+		if err != nil {
+			return
+		}
+		if _, err = pubs.context.Publish(ctx, bus, ctxStream); err != nil {
+			err = eb.Build().Str("dataset", aliasContext).Errorf("publish: %w", err)
+			return
+		}
+		datasets = append(datasets, aliasContext)
 	}
 	if len(cells) > 0 {
 		var surface []byte
@@ -342,21 +384,24 @@ func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s 
 		}
 		datasets = append(datasets, aliasSurface)
 	}
-	calls, err := callsArrow(s.calls)
-	if err != nil {
-		return
-	}
-	turns, err := turnsArrow(s.turns)
-	if err != nil {
-		return
-	}
-	if _, err = pubs.calls.Publish(ctx, bus, calls); err != nil {
-		err = eb.Build().Str("dataset", aliasCalls).Errorf("publish: %w", err)
-		return
-	}
-	if _, err = pubs.turns.Publish(ctx, bus, turns); err != nil {
-		err = eb.Build().Str("dataset", aliasTurns).Errorf("publish: %w", err)
-		return
+	if len(s.turns) > 0 {
+		var calls, turns []byte
+		calls, err = callsArrow(s.calls)
+		if err != nil {
+			return
+		}
+		turns, err = turnsArrow(s.turns)
+		if err != nil {
+			return
+		}
+		if _, err = pubs.calls.Publish(ctx, bus, calls); err != nil {
+			err = eb.Build().Str("dataset", aliasCalls).Errorf("publish: %w", err)
+			return
+		}
+		if _, err = pubs.turns.Publish(ctx, bus, turns); err != nil {
+			err = eb.Build().Str("dataset", aliasTurns).Errorf("publish: %w", err)
+			return
+		}
 	}
 	scoped := make([]string, 0, len(datasets))
 	for _, base := range datasets {
@@ -367,19 +412,38 @@ func openStatsInPlay(ctx context.Context, bus app.BusI, pubs statsPublishers, s 
 			scoped = append(scoped, pubs.calls.Alias())
 		case aliasFlow:
 			scoped = append(scoped, pubs.flow.Alias())
+		case aliasContext:
+			scoped = append(scoped, pubs.context.Alias())
 		default:
 			scoped = append(scoped, pubs.surface.Alias())
 		}
 	}
-	if err = requestPlayOnDatasets(ctx, bus, statsSql, scoped, datasets); err != nil {
+	sqlText := statsSql
+	if len(s.turns) == 0 {
+		sqlText = contextStatsSql
+	}
+	if err = requestPlayOnDatasets(ctx, bus, sqlText, scoped, datasets); err != nil {
 		return
 	}
-	note = fmt.Sprintf("opened in play: %d turns as %s, %d calls as %s", len(s.turns), aliasTurns, len(s.calls), aliasCalls)
-	if len(cells) > 0 {
-		note += fmt.Sprintf(", %d surface cells as %s", len(cells), aliasSurface)
-	}
-	if flow != nil && len(flow.spans) > 0 {
-		note += fmt.Sprintf(", %d flow spans as %s", len(flow.spans), aliasFlow)
+	if len(s.turns) > 0 {
+		note = fmt.Sprintf("opened in play: %d turns as %s, %d calls as %s", len(s.turns), aliasTurns, len(s.calls), aliasCalls)
+		if len(cells) > 0 {
+			note += fmt.Sprintf(", %d surface cells as %s", len(cells), aliasSurface)
+		}
+		if flow != nil && len(flow.spans) > 0 {
+			note += fmt.Sprintf(", %d flow spans as %s", len(flow.spans), aliasFlow)
+		}
+		if hasContext {
+			note += fmt.Sprintf(", %d context points as %s", len(ctxHist.calls)+len(ctxHist.events), aliasContext)
+		}
+	} else {
+		note = fmt.Sprintf("opened in play: %d context points as %s", len(ctxHist.calls)+len(ctxHist.events), aliasContext)
+		if flow != nil && len(flow.spans) > 0 {
+			note += fmt.Sprintf(", %d flow spans as %s", len(flow.spans), aliasFlow)
+		}
+		if len(cells) > 0 {
+			note += fmt.Sprintf(", %d surface cells as %s", len(cells), aliasSurface)
+		}
 	}
 	return
 }

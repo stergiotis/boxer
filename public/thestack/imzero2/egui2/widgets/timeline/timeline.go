@@ -1,8 +1,13 @@
 // Package timeline is a semi-retained widget (ADR-0267) for interval events
 // on a calendar axis. It packs IntervalEvents into non-overlapping lanes
 // (greedy left-to-right) and paints them as filled rectangles on a
-// PaintCanvas, with a calendar-aware tick axis along the bottom and
-// optional rollover context rows (year / date) above the ticks.
+// PaintCanvas, with a calendar-aware tick axis along the bottom and a row of
+// dates under it.
+//
+// A drag pans, Ctrl+scroll zooms and a double-click takes the view back
+// ([Timeline.ResetView]). A click selects a bar, a mark or a lane, and the
+// arrow keys go on from there. Overlapping intervals of one lane share its
+// height.
 //
 // Basic usage:
 //
@@ -47,6 +52,7 @@ import (
 	"iter"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
@@ -88,8 +94,8 @@ type Visuals struct {
 	LaneHeight float32
 	LaneGap    float32
 	AxisHeight float32
-	// RolloverRowH is the height of each year and date row under the ticks;
-	// 0 leaves the rows out, for a strip whose host shows the date elsewhere.
+	// RolloverRowH is the height of the date row under the ticks; 0 leaves it
+	// out, for a strip whose host shows the date elsewhere.
 	RolloverRowH float32
 	// CornerRadius rounds the interval bars, and only those: the bands, the
 	// rug marks and the annotation flags each carry their own (0, 0, and a
@@ -122,7 +128,9 @@ type Visuals struct {
 	// NowLineColor: the two can be on screen together, and a replay parked
 	// three hours back with both drawn in the same ink would read as one
 	// event twice rather than as two different instants.
-	PlayheadColor     color.Color
+	PlayheadColor color.Color
+	// AnnotationFgColor inks the number on a flag. The zero value picks, per
+	// flag, whichever of the theme's two extremes reads better on its hue.
 	AnnotationFgColor color.Color
 	// LaneCursorColor tints the horizontal lane cursor — the rule marking
 	// the click-selected lane. Defaults to the same faint border token the
@@ -216,7 +224,6 @@ func DefaultVisuals() (v Visuals) {
 	// playhead marks a moment that is not now, and the palette should say so
 	// before the axis has to be read.
 	v.PlayheadColor = color.Hex(styletokens.WarningDefault.AsHex()).Keep()
-	v.AnnotationFgColor = color.Hex(styletokens.NeutralTextExtreme.AsHex()).Keep()
 	v.LaneCursorColor = color.Hex(styletokens.NeutralBorderFaint.AsHex()).Keep()
 	// Brush palette. The track is the panel ground the strip sits on; the
 	// committed fill is the selection accent at low alpha so the availability
@@ -252,12 +259,6 @@ const (
 	tickLabelOffsetY         float32 = 8
 	tickLabelFontSize        float32 = 11
 	rolloverLabelFontSize    float32 = 10
-	tooltipFontSize          float32 = 11
-	tooltipLineHeight        float32 = 14
-	tooltipPaddingX          float32 = 6
-	tooltipPaddingY          float32 = 4
-	tooltipCursorOffsetX     float32 = 10
-	tooltipCursorOffsetY     float32 = -8
 	minZoomMul               float32 = 0.05
 	maxZoomMul               float32 = 20.0
 	rugMarkWidthPx           float32 = 1.0
@@ -270,12 +271,16 @@ const (
 	rugDensityMinTint float32 = 0.3
 	labelPaddingX     float32 = 8
 	labelBandMaxW     float32 = 200
+	// labelBandMaxShare is the most of the canvas the lane names take: on a
+	// narrow pane the axis is what the reader came for.
+	labelBandMaxShare float32 = 0.35
 	crosshairWidthPx  float32 = 1
 	// laneCursorWidthPx is the stroke of the horizontal lane cursor. Held
 	// at the vertical crosshair's weight on purpose: the two read as one
 	// pair of orthogonal locators rather than as two competing marks.
 	laneCursorWidthPx       float32 = 1
 	selectionStrokeWidthPx  float32 = 2
+	hoverStrokeWidthPx      float32 = 1
 	annotationGap           float32 = 4
 	annotationFlagPaddingY  float32 = 2
 	annotationFlagCornerR   float32 = 2
@@ -368,12 +373,17 @@ func (vl verticalLayout) clipToAxis(x0, x1 float32) (cx0, cx1 float32, ok bool) 
 // annotationMaxFlagRows). Computed once per frame in renderBody — after
 // the tick map (x positions need it) and before computeVerticalLayout
 // (the band height needs rowCount) — then threaded to paintAnnotations
-// and hitTestAnnotation so paint and click geometry can't drift.
+// and flagAt so paint and click geometry can't drift.
 type flagLayout struct {
-	anns     []*layout.Annotation
-	xs       []float32
+	anns []*layout.Annotation
+	xs   []float32
+	// flagXs are the flags' centers: xs, but for a flag the canvas would cut
+	// at an end, which stands inside it with its dash still on the instant.
+	flagXs   []float32
 	rows     []int32
 	rowCount int32
+	// labels is empty until placeFlagLabels ran, and parallel to anns after.
+	labels []flagLabel
 }
 
 // computeFlagLayout resolves screen-x for every annotation, filters to
@@ -390,6 +400,8 @@ func (inst *Timeline) computeFlagLayout(tm layout.TickMap, axisStartPx, axisEndP
 	}
 	fl.anns = make([]*layout.Annotation, 0, len(inst.annotations))
 	fl.xs = make([]float32, 0, len(inst.annotations))
+	fl.flagXs = make([]float32, 0, len(inst.annotations))
+	margin := inst.visuals.AnnotationFlagW/2 + annotationSelectionInsetPx
 	centers := make([]float64, 0, len(inst.annotations))
 	for _, a := range inst.annotations {
 		if a == nil {
@@ -400,8 +412,10 @@ func (inst *Timeline) computeFlagLayout(tm layout.TickMap, axisStartPx, axisEndP
 			continue
 		}
 		fl.anns = append(fl.anns, a)
+		flagX := max(min(x, axisEndPx-margin), margin)
 		fl.xs = append(fl.xs, x)
-		centers = append(centers, float64(x))
+		fl.flagXs = append(fl.flagXs, flagX)
+		centers = append(centers, float64(flagX))
 	}
 	fl.rows, fl.rowCount = layout.PackFlagRows(centers, float64(inst.visuals.AnnotationFlagW), annotationMaxFlagRows)
 	return
@@ -511,6 +525,23 @@ type Timeline struct {
 	interactivePin bool
 	viewMinMS      int64
 	viewMaxMS      int64
+	// home is the range the caller set, which ResetView goes back to; without
+	// one that is the extent of the data. moved is true once a pan, a zoom or
+	// an arrow key took the view off it.
+	home                 bool
+	homeMinMS, homeMaxMS int64
+	moved                bool
+
+	// tracks spreads the overlapping bars of each lane (see overlapTracks);
+	// parallel to laneAssn.Lanes.
+	tracks [][]barTrack
+	// The words of the marks on screen, kept between frames.
+	intervalWords   textCache[layout.IntervalEvent]
+	annotationWords textCache[layout.Annotation]
+	// keyFrameID is the frame that captures the canvas's keys, 0 while there
+	// is none; keyAt is the interval the arrow keys went to last.
+	keyFrameID uint64
+	keyAt      *layout.IntervalEvent
 
 	// Drag-pan state. dragging turns true on the frame a press lands on the
 	// canvas and stays true until the button releases; lastPtrX is the global
@@ -603,7 +634,8 @@ type Timeline struct {
 // [Timeline.Opts]; the three marked "read at New" shape state the widget
 // builds once and are not re-read.
 type Options struct {
-	// TimeZone localises the tick axis and the rollover rows; nil is UTC.
+	// TimeZone localises the tick axis, the date row and every time a tooltip
+	// says; nil is UTC.
 	// Two readouts of one instant in different zones is a defect the user
 	// has to decode, so match the zone of the controls beside the timeline.
 	TimeZone *time.Location
@@ -611,8 +643,13 @@ type Options struct {
 	// own pane probe answers; 0 is 1024. After that the widget fits its
 	// width to its pane; its height is always content-driven.
 	ContainerWidth float32
-	// NotInteractive renders read-only: no pan, zoom or hover tooltip.
+	// NotInteractive renders read-only: no pan, zoom, selection, keys or hover
+	// tooltip.
 	NotInteractive bool
+	// NoFlagLabels leaves an annotation's label off its flag, for a host that
+	// lists the labels beside the timeline. By default a label is drawn where
+	// its row has room for it.
+	NoFlagLabels bool
 	// BackgroundBands, when set, yields shaded ranges (weekends, office
 	// hours, maintenance windows) for the current view; they paint under
 	// every other glyph. Called once per frame; yield only bands that
@@ -665,8 +702,8 @@ type Options struct {
 
 // Events is what one Render produced from the previous frame's input.
 type Events struct {
-	// SelectionChanged is true on a frame a primary click changed the
-	// selection — including a click that cleared it — and Selection is the
+	// SelectionChanged is true on a frame a primary click or a key changed the
+	// selection — including one that cleared it — and Selection is the
 	// new value. Programmatic selection (SelectAnnotationByNumber,
 	// ClearSelection, SetIntervals, …) is the host's own doing and is not
 	// reported.
@@ -713,7 +750,10 @@ func New(ids *c.WidgetIdStack, scopeKey string, intervals []*layout.IntervalEven
 // ladder changed.
 func (inst *Timeline) applyOpts() {
 	o := &inst.Opts
-	inst.loc = o.TimeZone
+	if inst.loc != o.TimeZone {
+		inst.loc = o.TimeZone
+		inst.dropWords()
+	}
 	inst.containerW = o.ContainerWidth
 	if inst.containerW <= 0 {
 		inst.containerW = defaultContainerW
@@ -778,6 +818,8 @@ func (inst *Timeline) annotationReserved() (yes bool) {
 // degrades to SelectionNone once the packer reshuffles it. See laneRef.
 func (inst *Timeline) SetIntervals(intervals []*layout.IntervalEvent) {
 	inst.intervals = intervals
+	inst.intervalWords.drop()
+	inst.keyAt = nil
 	if inst.selection.Kind == SelectionInterval {
 		inst.selection = SelectionInfo{}
 	}
@@ -847,6 +889,7 @@ func (inst *Timeline) Playhead() (tMS int64, ok bool) {
 // SelectAnnotationByNumber afterward.
 func (inst *Timeline) SetAnnotations(annotations []*layout.Annotation) {
 	inst.annotations = annotations
+	inst.annotationWords.drop()
 	if inst.selection.Kind == SelectionAnnotation {
 		inst.selection = SelectionInfo{}
 	}
@@ -1062,16 +1105,40 @@ func (inst *Timeline) SetRange(t0, t1 time.Time) {
 	if t0.IsZero() && t1.IsZero() {
 		inst.explicitRange = false
 		inst.interactivePin = false
+		inst.home, inst.moved = false, false
 		return
 	}
 	if !t1.After(t0) {
 		panic(fmt.Sprintf("timeline: SetRange requires t1 after t0 (got %v, %v)", t0, t1))
 	}
+	inst.setHome(inst.timeToUnits(t0), inst.timeToUnits(t1))
+}
+
+// setHome shows a range the caller set and remembers it for ResetView.
+func (inst *Timeline) setHome(from, to int64) {
 	inst.explicitRange = true
 	inst.interactivePin = false
-	inst.viewMinMS = inst.timeToUnits(t0)
-	inst.viewMaxMS = inst.timeToUnits(t1)
+	inst.viewMinMS, inst.viewMaxMS = from, to
+	inst.home, inst.homeMinMS, inst.homeMaxMS = true, from, to
+	inst.moved = false
 }
+
+// ResetView undoes the pans and zooms of the person at the timeline: the view
+// goes back to the range the caller set last, or to the extent of the data. A
+// double-click on a moved view does the same, unless Options.LockedView.
+func (inst *Timeline) ResetView() {
+	if inst.home {
+		inst.setHome(inst.homeMinMS, inst.homeMaxMS)
+		return
+	}
+	inst.explicitRange = false
+	inst.interactivePin = false
+	inst.moved = false
+}
+
+// ViewMoved reports whether a pan or a zoom took the view off the range
+// [Timeline.ResetView] goes back to.
+func (inst *Timeline) ViewMoved() (yes bool) { return inst.moved }
 
 // SetRangeUnits is [Timeline.SetRange] in the axis's own values — counts of
 // the unit on an offset axis, epoch milliseconds on the calendar. A host that
@@ -1080,10 +1147,7 @@ func (inst *Timeline) SetRangeUnits(from, to int64) {
 	if to <= from {
 		panic(fmt.Sprintf("timeline: SetRangeUnits requires to after from (got %d, %d)", from, to))
 	}
-	inst.explicitRange = true
-	inst.interactivePin = false
-	inst.viewMinMS = from
-	inst.viewMaxMS = to
+	inst.setHome(from, to)
 }
 
 // ViewRangeUnits is [Timeline.ViewRange] in the axis's own values.
@@ -1183,7 +1247,7 @@ func (inst *Timeline) Render() (ev Events) {
 	inst.events = Events{}
 	inst.applyOpts()
 	for range c.IdScope(inst.ids.PrepareStr(inst.scopeKey)) {
-		inst.renderBody()
+		inst.keyed(inst.renderBody)
 	}
 	return inst.events
 }
@@ -1200,7 +1264,8 @@ func (inst *Timeline) renderBody() {
 	if cur, ok := stateMgr.GetCanvasCursor(canvasH); ok {
 		cp.HoverX, cp.HoverY = cur.PosX, cur.PosY
 	}
-	cp.Clicked = stateMgr.GetResponse(canvasH).HasPrimaryClicked()
+	resp := stateMgr.GetResponse(canvasH)
+	cp.Clicked = resp.HasPrimaryClicked()
 	// ADR-0140: read the wheel scoped to THIS canvas (only non-identity when the
 	// pointer was over us last frame), not the global zoom register that any
 	// hovered canvas would also see.
@@ -1220,49 +1285,82 @@ func (inst *Timeline) renderBody() {
 	// inst.intervals), and pan needs labelW to know the true axis width, so
 	// both run before the input block rather than after it.
 	inst.laneAssn = layout.PackLanes(inst.intervals)
-	labelW := inst.computeLabelW()
+	inst.packTracks()
+	labelW := inst.computeLabelW(effW)
 	// Width auto-fit is a layout concern, not an interaction one, which is why
 	// the probe above is unconditional: a non-interactive timeline — e.g. the
 	// Detail pane's read-only strip — would otherwise be stuck at the fallback
 	// width and overspill a narrow pane, clipping its right edge (the newest
 	// event). Only the pan/zoom input handling here is gated on interactivity.
 	if inst.interactionEnabled && !inst.lockedView {
+		if inst.moved && resp.HasDoubleClicked() {
+			// The second click of the pair takes the view back and selects
+			// nothing.
+			inst.ResetView()
+			cp.Clicked = false
+		}
 		inst.applyZoomInput(wheel, labelW, effW)
 		inst.applyPanInput(stateMgr, labelW, effW)
+	}
+	if inst.interactionEnabled {
+		if resp.HasPrimaryClicked() {
+			inst.focusKeys()
+		}
+		inst.handleKeys(stateMgr)
 	}
 
 	viewMinMS, viewMaxMS := inst.computeViewRange()
 
 	tm := inst.computeTickMap(viewMinMS, viewMaxMS, float64(labelW), float64(effW))
 	fl := inst.computeFlagLayout(tm, labelW, effW)
-	vl := inst.computeVerticalLayout(len(tm.RolloverRows), fl.rowCount, labelW, effW)
+	inst.placeFlagLabels(&fl, labelW, effW)
+	dateRow := inst.dateRow(tm)
+	rows := 0
+	if dateRow != nil {
+		rows = 1
+	}
+	vl := inst.computeVerticalLayout(rows, fl.rowCount, labelW, effW)
+
+	hovering := inst.interactionEnabled && cursorInsideCanvas(cp, effW, vl.totalH)
+	onAxis := hovering && cp.HoverX >= vl.axisStartPx
+	var h hit
+	if hovering {
+		h = inst.hitAt(tm, fl, vl, cp.HoverX, cp.HoverY)
+		// Left of the axis only the lane names are a target.
+		if cp.Clicked && (onAxis || h.kind == hitLane) {
+			inst.dispatchClick(tm, fl, vl, cp.HoverX, cp.HoverY)
+		}
+	}
 
 	inst.paintBackgroundBands(tm, vl, viewMinMS, viewMaxMS)
 	if inst.rugReserved() {
 		inst.paintRug(tm, vl, viewMinMS, viewMaxMS)
 	}
 	inst.paintLaneCursor(vl)
-	inst.paintLanes(tm, vl)
-	inst.paintLaneLabels(vl)
-	inst.paintAxis(tm, vl)
-	inst.paintRolloverRows(tm, vl)
-	inst.paintAnnotations(fl, vl)
+	inst.paintLanes(tm, vl, h)
+	inst.paintLaneLabels(vl, h)
+	var chip axisChip
+	inst.cursorTimeValid = onAxis
+	if onAxis {
+		inst.cursorTimeMS = tm.MapXToMS(float64(cp.HoverX))
+		chip = inst.cursorChip(vl, cp.HoverX, viewMinMS, viewMaxMS)
+	}
+	inst.paintAxis(tm, vl, chip)
+	inst.paintDateRow(dateRow, vl, viewMinMS, viewMaxMS)
+	inst.paintAnnotations(fl, vl, h)
 	inst.paintNowLine(tm, vl, viewMinMS, viewMaxMS)
 	// After the now line: when a replay is parked at the present the two
 	// coincide, and the mark the user is steering is the one that must stay
 	// legible.
 	inst.paintPlayhead(tm, vl, viewMinMS, viewMaxMS)
+	inst.paintEmptyNote(vl, viewMinMS, viewMaxMS)
 
-	if inst.interactionEnabled && cursorInsideCanvas(cp, effW, vl.totalH) && cp.HoverX >= vl.axisStartPx {
-		inst.cursorTimeMS = tm.MapXToMS(float64(cp.HoverX))
-		inst.cursorTimeValid = true
+	if onAxis {
 		c.PaintLine(cp.HoverX, vl.topReserved, cp.HoverX, vl.axisBaselineY, inst.visuals.AxisColor, crosshairWidthPx).Send()
-		inst.paintHoverTooltip(tm, fl, vl, cp.HoverX, cp.HoverY)
-		if cp.Clicked {
-			inst.dispatchClick(tm, fl, vl, cp.HoverX, cp.HoverY)
-		}
-	} else {
-		inst.cursorTimeValid = false
+		inst.paintCursorChip(vl, chip)
+	}
+	if inst.interactionEnabled {
+		inst.declareRegions(tm, fl, vl, h, hovering, cp.HoverX)
 	}
 
 	canvas := c.PaintCanvas(inst.ids.PrepareStr(canvasIdKey), effW, vl.totalH).
@@ -1296,58 +1394,33 @@ func (inst *Timeline) renderBody() {
 	inst.lastViewPxWidth = int32(vl.axisEndPx - vl.axisStartPx)
 }
 
-// dispatchClick updates the selection state and fires the registered
-// click callbacks for a primary-click over the canvas. Annotation hits
-// take precedence over lane-bar hits, which take precedence over rug-strip
-// hits, which take precedence over bare-lane-row hits — mirroring the
-// visual z-order (annotations on top) and ending with the lane, the
-// coarsest target, so a bar always wins over the row carrying it.
-// Off-target clicks clear the selection. Clicking the already-selected
-// target toggles the selection off. cp.Clicked is edge-triggered by egui
-// (true only on the frame the release lands), so callers don't need to
-// debounce.
+// dispatchClick selects what a primary click landed on (see hitAt), clears the
+// selection when that is what was selected already, and clears it too on a
+// click that hit nothing. cp.Clicked is edge-triggered by egui (true only on
+// the frame the release lands), so callers don't need to debounce.
 func (inst *Timeline) dispatchClick(tm layout.TickMap, fl flagLayout, vl verticalLayout, cursorX, cursorY float32) {
-	if a := inst.hitTestAnnotation(fl, cursorX, cursorY); a != nil {
-		if inst.selection.Kind == SelectionAnnotation && inst.selection.Annotation == a {
-			inst.selection = SelectionInfo{}
-		} else {
-			inst.selection = SelectionInfo{Kind: SelectionAnnotation, Annotation: a}
-		}
-		inst.fireSelectionListener()
-		return
-	}
-	if ev, _ := inst.hitTestInterval(tm, vl, cursorX, cursorY); ev != nil {
-		if inst.selection.Kind == SelectionInterval && inst.selection.Interval == ev {
-			inst.selection = SelectionInfo{}
-		} else {
-			inst.selection = SelectionInfo{Kind: SelectionInterval, Interval: ev}
-		}
-		inst.fireSelectionListener()
-		return
-	}
-	if inst.rugReserved() && cursorY >= vl.rugTopY && cursorY <= vl.rugTopY+inst.visuals.RugStripH {
-		if b, _, ok := inst.hitTestRugBucket(tm, cursorX); ok {
-			if inst.selection.Kind == SelectionBucket && inst.selection.Bucket != nil && inst.selection.Bucket.StartMS == b.StartMS {
-				inst.selection = SelectionInfo{}
-			} else {
-				bucket := b
-				inst.selection = SelectionInfo{Kind: SelectionBucket, Bucket: &bucket}
-			}
-			inst.fireSelectionListener()
-			return
-		}
-	}
-	if idx, ok := inst.hitTestLane(vl, cursorY); ok {
-		if inst.selection.Kind == SelectionLane && inst.sameLane(inst.selLane, idx) {
-			inst.selection = SelectionInfo{}
-		} else {
-			inst.selection = SelectionInfo{Kind: SelectionLane}
-			inst.selLane = laneRef{hint: inst.laneAssn.Lanes[idx].Hint, index: idx}
-		}
-		inst.fireSelectionListener()
-		return
-	}
+	was, h := inst.selection, inst.hitAt(tm, fl, vl, cursorX, cursorY)
 	inst.selection = SelectionInfo{}
+	switch h.kind {
+	case hitAnnotation:
+		if was.Kind != SelectionAnnotation || was.Annotation != h.annotation {
+			inst.selection = SelectionInfo{Kind: SelectionAnnotation, Annotation: h.annotation}
+		}
+	case hitInterval:
+		if was.Kind != SelectionInterval || was.Interval != h.interval {
+			inst.selection = SelectionInfo{Kind: SelectionInterval, Interval: h.interval}
+		}
+	case hitBucket:
+		if was.Kind != SelectionBucket || was.Bucket == nil || was.Bucket.StartMS != h.bucket.StartMS {
+			bucket := h.bucket
+			inst.selection = SelectionInfo{Kind: SelectionBucket, Bucket: &bucket}
+		}
+	case hitLane:
+		if was.Kind != SelectionLane || !inst.sameLane(inst.selLane, h.lane) {
+			inst.selection = SelectionInfo{Kind: SelectionLane}
+			inst.selLane = laneRef{hint: inst.laneAssn.Lanes[h.lane].Hint, index: h.lane}
+		}
+	}
 	inst.fireSelectionListener()
 }
 
@@ -1362,9 +1435,8 @@ func (inst *Timeline) dispatchClick(tm layout.TickMap, fl flagLayout, vl vertica
 // excludes the trailing gap after the last lane, so the row band ends where
 // the lanes do.
 //
-// X is not consulted: the lane is a row, selectable anywhere along it.
-// renderBody only reaches dispatchClick for cursors at or right of
-// axisStartPx, which keeps clicks in the lane-label band inert.
+// X is not consulted: the lane is a row, selectable anywhere along it and at
+// its name.
 func (inst *Timeline) hitTestLane(vl verticalLayout, cursorY float32) (idx int32, ok bool) {
 	n := inst.laneAssn.LaneCount()
 	if n == 0 {
@@ -1441,7 +1513,9 @@ func (inst *Timeline) hitTestRugBucket(tm layout.TickMap, cursorX float32) (buck
 // lane labels — sized to the longest non-empty LaneHint. Returns 0 when
 // no lane has a hint, so the time axis still extends edge-to-edge in the
 // hintless case.
-func (inst *Timeline) computeLabelW() (w float32) {
+//
+// A name wider than the band is cut there; its lane's hit region has it whole.
+func (inst *Timeline) computeLabelW(effW float32) (w float32) {
 	// The hints are measured in the face and size paintLaneLabels draws
 	// them in (package textmetrics).
 	var widest float32
@@ -1455,24 +1529,45 @@ func (inst *Timeline) computeLabelW() (w float32) {
 		return
 	}
 	w = widest + 2*labelPaddingX
-	w = min(w, labelBandMaxW)
+	w = min(w, labelBandMaxW, effW*labelBandMaxShare)
 	return
 }
 
-// paintLaneLabels renders each lane's LaneHint in the left-edge band.
-// Lanes without a hint contribute no text; the band itself is not painted
-// (transparent over canvas background). Text is anchored left + middle.
-func (inst *Timeline) paintLaneLabels(vl verticalLayout) {
+// paintLaneLabels renders each lane's LaneHint in the left-edge band, cut to
+// it. Lanes without a hint contribute no text; the band itself is not painted
+// (transparent over canvas background). The name of the lane under the pointer
+// and of the selected one take the stronger ink.
+func (inst *Timeline) paintLaneLabels(vl verticalLayout, h hit) {
 	if vl.axisStartPx <= 0 {
 		return
 	}
+	strong := int32(-1)
+	if inst.selection.Kind == SelectionLane {
+		if idx, ok := inst.resolveLane(inst.selLane); ok {
+			strong = idx
+		}
+	}
+	font := textmetrics.Proportional(tickLabelFontSize)
+	room := vl.axisStartPx - 2*labelPaddingX
 	for laneIdx, lane := range inst.laneAssn.Lanes {
 		if lane.Hint == "" {
 			continue
 		}
+		col := inst.visuals.TickLabelColor
+		if int32(laneIdx) == strong || h.kind == hitLane && int32(laneIdx) == h.lane {
+			col = inst.visuals.RolloverColor
+		}
 		y := vl.laneBaseY + float32(laneIdx)*(inst.visuals.LaneHeight+inst.visuals.LaneGap) + inst.visuals.LaneHeight/2
-		c.PaintText(labelPaddingX, y, anchorLeft, anchorCenter, lane.Hint, tickLabelFontSize, inst.visuals.TickLabelColor).Send()
+		c.PaintText(labelPaddingX, y, anchorLeft, anchorCenter, fitText(lane.Hint, room, font), tickLabelFontSize, col).Send()
 	}
+}
+
+// fitText cuts a text to its room.
+func fitText(text string, room float32, font textmetrics.Font) (s string) {
+	if textmetrics.Width(text, font) <= room+0.5 {
+		return text
+	}
+	return textmetrics.Elide(text, room, font)
 }
 
 // effectiveContainerW returns the parent's available width as this instance's
@@ -1528,6 +1623,7 @@ func (inst *Timeline) applyZoomInput(wheel c.CanvasWheelValue, labelW, effW floa
 	newSpan := int64(max(min(float64(spanMS)*float64(mul), inst.maxViewSpanUnits()), 1))
 	inst.viewMinMS = anchorMS - int64(float64(anchorFrac)*float64(newSpan))
 	inst.viewMaxMS = inst.viewMinMS + newSpan
+	inst.moved = true
 }
 
 // maxViewSpanUnits bounds how far zoom-out can widen the view: maxViewSpanSeconds in
@@ -1579,8 +1675,8 @@ func (inst *Timeline) applyPanInput(stateMgr *c.StateManager, labelW, effW float
 // the view backwards in time, so content tracks the cursor.
 //
 // Unbounded by intent: the viewport is free to leave the data extent entirely,
-// matching the pan in widgets/layeredgraph/view. Hosts that want the view back
-// on the data call SetRange(time.Time{}, time.Time{}) to restore auto-fit.
+// matching the pan in widgets/layeredgraph/view. A double-click brings it back
+// (see ResetView).
 func (inst *Timeline) panBy(dx, labelW, effW float32) {
 	if dx == 0 {
 		return
@@ -1599,6 +1695,7 @@ func (inst *Timeline) panBy(dx, labelW, effW float32) {
 	deltaMS := int64(-float64(dx) * float64(spanMS) / float64(axisW))
 	inst.viewMinMS += deltaMS
 	inst.viewMaxMS += deltaMS
+	inst.moved = true
 }
 
 // pinToCurrentView materializes the auto-fit viewport into explicit
@@ -1638,6 +1735,7 @@ func (inst *Timeline) dropInteractivePin() {
 	if inst.interactivePin {
 		inst.explicitRange = false
 		inst.interactivePin = false
+		inst.moved = false
 	}
 }
 
@@ -1712,20 +1810,32 @@ func (inst *Timeline) barExtent(tm layout.TickMap, vl verticalLayout, ev *layout
 	return
 }
 
-func (inst *Timeline) paintLanes(tm layout.TickMap, vl verticalLayout) {
+// paintLanes draws the bars, then the outlines of the pointed-at and the
+// selected one, so no neighbour covers them.
+func (inst *Timeline) paintLanes(tm layout.TickMap, vl verticalLayout, h hit) {
+	type outline struct{ x0, y0, x1, y1 float32 }
+	var hovered, selected outline
 	for laneIdx, lane := range inst.laneAssn.Lanes {
-		y0 := vl.laneBaseY + float32(laneIdx)*(inst.visuals.LaneHeight+inst.visuals.LaneGap)
-		y1 := y0 + inst.visuals.LaneHeight
-		for _, ev := range lane.Items {
+		for i, ev := range lane.Items {
 			x0, x1, ok := inst.barExtent(tm, vl, ev)
 			if !ok {
 				continue
 			}
+			y0, y1 := inst.barY(vl, laneIdx, i)
 			c.PaintRectFilled(x0, y0, x1, y1, inst.visuals.CornerRadius, inst.intervalFill(ev)).Send()
-			if inst.selection.Kind == SelectionInterval && inst.selection.Interval == ev {
-				c.PaintRectStroke(x0, y0, x1, y1, inst.visuals.CornerRadius, inst.visuals.SelectionStrokeColor, selectionStrokeWidthPx).Send()
+			switch {
+			case inst.selection.Kind == SelectionInterval && inst.selection.Interval == ev:
+				selected = outline{x0, y0, x1, y1}
+			case h.kind == hitInterval && h.interval == ev:
+				hovered = outline{x0, y0, x1, y1}
 			}
 		}
+	}
+	if o := hovered; o != (outline{}) {
+		c.PaintRectStroke(o.x0, o.y0, o.x1, o.y1, inst.visuals.CornerRadius, inst.visuals.SelectionStrokeColor, hoverStrokeWidthPx).Send()
+	}
+	if o := selected; o != (outline{}) {
+		c.PaintRectStroke(o.x0, o.y0, o.x1, o.y1, inst.visuals.CornerRadius, inst.visuals.SelectionStrokeColor, selectionStrokeWidthPx).Send()
 	}
 }
 
@@ -1763,16 +1873,12 @@ func fadeAlpha(col color.Color, f float32) (out color.Color) {
 // the shared axisruler renderer, the same renderer the spectrumdisplay gutters
 // use. The geometry is unchanged from the hand-rolled version: baseline across
 // [axisStartPx, axisEndPx]; tick marks of tickMarkHeight; labels at
-// tickLabelOffsetY (= tickMarkHeight + LabelGap), centered. EdgeAnchor is off so
-// the end labels stay centered (the timeline reserves labelW on the left and
-// lets the right end overhang, as before). The calendar rollover rows are a
-// separate, time-specific concern and stay in paintRolloverRows.
-func (inst *Timeline) paintAxis(tm layout.TickMap, vl verticalLayout) {
-	ticks := make([]axisruler.Tick, len(tm.Ticks))
-	for i, tick := range tm.Ticks {
-		ticks[i] = axisruler.Tick{Pos: float32(tick.X), Label: tick.Label}
-	}
-	axisruler.Paint(axisruler.SideBottom, vl.axisBaselineY, vl.axisStartPx, vl.axisEndPx, ticks, axisruler.Style{
+// tickLabelOffsetY (= tickMarkHeight + LabelGap), centered but for one that
+// would run past an end of the axis, where the canvas cuts it: that one turns
+// inward. The date row is a separate, time-specific concern (paintDateRow).
+func (inst *Timeline) paintAxis(tm layout.TickMap, vl verticalLayout, chip axisChip) {
+	centred, edge := splitTicks(tm, vl, chip)
+	style := axisruler.Style{
 		AxisColor:   inst.visuals.AxisColor,
 		TickColor:   inst.visuals.TickMarkColor,
 		LabelColor:  inst.visuals.TickLabelColor,
@@ -1781,21 +1887,162 @@ func (inst *Timeline) paintAxis(tm layout.TickMap, vl verticalLayout) {
 		LabelGap:    tickLabelOffsetY - tickMarkHeight,
 		StrokeWidth: 1.0,
 		Baseline:    true,
-		EdgeAnchor:  false,
-	})
+	}
+	axisruler.Paint(axisruler.SideBottom, vl.axisBaselineY, vl.axisStartPx, vl.axisEndPx, centred, style)
+	if len(edge) > 0 {
+		style.Baseline = false
+		style.EdgeAnchor = true
+		for _, tick := range edge {
+			style.EdgePad = max(style.EdgePad, textmetrics.Width(tick.Label, textmetrics.Proportional(tickLabelFontSize)))
+		}
+		axisruler.Paint(axisruler.SideBottom, vl.axisBaselineY, vl.axisStartPx, vl.axisEndPx, edge, style)
+	}
 }
 
-func (inst *Timeline) paintRolloverRows(tm layout.TickMap, vl verticalLayout) {
-	if inst.visuals.RolloverRowH <= 0 {
-		return
-	}
-	for rowIdx, row := range tm.RolloverRows {
-		rowY := vl.rolloverStartY + float32(rowIdx)*inst.visuals.RolloverRowH
-		for _, run := range row.Runs {
-			cx := float32(run.StartX + (run.EndX-run.StartX)/2)
-			c.PaintText(cx, rowY, anchorCenter, anchorTop, run.Label, rolloverLabelFontSize, inst.visuals.RolloverColor).Send()
+// splitTicks parts the ticks whose centred label the canvas holds from those
+// it would cut at an end. Left of the axis the label band is room, too. The
+// label under the pointer's instant is left out.
+func splitTicks(tm layout.TickMap, vl verticalLayout, chip axisChip) (centred, edge []axisruler.Tick) {
+	centred = make([]axisruler.Tick, 0, len(tm.Ticks))
+	for _, t := range tm.Ticks {
+		tick := axisruler.Tick{Pos: float32(t.X), Label: t.Label}
+		half := textmetrics.Width(t.Label, textmetrics.Proportional(tickLabelFontSize)) / 2
+		if chip.text != "" && max(chip.x-tick.Pos, tick.Pos-chip.x) < chip.half+2*half {
+			tick.Label = "" // the instant under the pointer stands there
+		}
+		if tick.Label != "" && (tick.Pos < half || tick.Pos+half > vl.axisEndPx) {
+			edge = append(edge, tick)
+		} else {
+			centred = append(centred, tick)
 		}
 	}
+	return
+}
+
+// dateRow picks the row of dates drawn under the ticks, or nil for none. Every
+// row of the tick map says its period in full, so one is enough: the finest
+// with a label that fits its run, or else the coarsest.
+func (inst *Timeline) dateRow(tm layout.TickMap) (row *layout.RolloverRowAtX) {
+	if inst.visuals.RolloverRowH <= 0 || len(tm.RolloverRows) == 0 {
+		return
+	}
+	for i := len(tm.RolloverRows) - 1; i > 0; i-- {
+		for _, run := range tm.RolloverRows[i].Runs {
+			if dateLabelFits(run) {
+				return &tm.RolloverRows[i]
+			}
+		}
+	}
+	return &tm.RolloverRows[0]
+}
+
+func dateLabelFits(run layout.RolloverRunAtX) (yes bool) {
+	return textmetrics.Width(run.Label, textmetrics.Proportional(rolloverLabelFontSize))+4 <= float32(run.EndX-run.StartX)
+}
+
+// paintDateRow draws the dates under the ticks, a rule where one period ends
+// and the next begins, and once the zone the axis is read in.
+func (inst *Timeline) paintDateRow(row *layout.RolloverRowAtX, vl verticalLayout, viewMinMS, viewMaxMS int64) {
+	if row == nil {
+		return
+	}
+	font := textmetrics.Proportional(rolloverLabelFontSize)
+	var lastX float32
+	for i, run := range row.Runs {
+		if i > 0 {
+			x := float32(run.StartX)
+			c.PaintLine(x, vl.rolloverStartY, x, vl.rolloverStartY+inst.visuals.RolloverRowH, inst.visuals.AxisColor, 1).Send()
+		}
+		if len(row.Runs) > 1 && !dateLabelFits(run) {
+			continue
+		}
+		cx := float32(run.StartX + (run.EndX-run.StartX)/2)
+		c.PaintText(cx, vl.rolloverStartY, anchorCenter, anchorTop, run.Label, rolloverLabelFontSize, inst.visuals.RolloverColor).Send()
+		lastX = cx + textmetrics.Width(run.Label, font)/2
+	}
+	zone := inst.localTime(viewMinMS).Format("MST")
+	if to := inst.localTime(viewMaxMS).Format("MST"); to != zone {
+		zone += "/" + to
+	}
+	w := textmetrics.Width(zone, font)
+	switch {
+	case w+2*labelPaddingX <= vl.axisStartPx:
+		c.PaintText(labelPaddingX, vl.rolloverStartY, anchorLeft, anchorTop, zone, rolloverLabelFontSize, inst.visuals.TickLabelColor).Send()
+	case lastX+2*labelPaddingX+w <= vl.axisEndPx:
+		c.PaintText(vl.axisEndPx-labelPaddingX/2-w, vl.rolloverStartY, anchorLeft, anchorTop, zone, rolloverLabelFontSize, inst.visuals.TickLabelColor).Send()
+	}
+}
+
+// axisChip is the instant under the pointer as written on the axis: its text,
+// its centre and half its width. The zero value is none.
+type axisChip struct {
+	text    string
+	x, half float32
+}
+
+// cursorChip words the instant under the pointer and places it on the axis.
+func (inst *Timeline) cursorChip(vl verticalLayout, x float32, viewMinMS, viewMaxMS int64) (chip axisChip) {
+	axisPx := vl.axisEndPx - vl.axisStartPx
+	text := inst.readAxis(inst.cursorTimeMS, inst.viewSpan(viewMinMS, viewMaxMS), axisPx)
+	half := textmetrics.Width(text, textmetrics.Proportional(tickLabelFontSize))/2 + 4
+	if axisPx < 2*half {
+		return
+	}
+	return axisChip{text: text, half: half, x: min(max(x, vl.axisStartPx+half), vl.axisEndPx-half)}
+}
+
+func (inst *Timeline) paintCursorChip(vl verticalLayout, chip axisChip) {
+	if chip.text == "" {
+		return
+	}
+	y := vl.axisBaselineY + tickLabelOffsetY
+	c.PaintRectFilled(chip.x-chip.half, y-1, chip.x+chip.half, y+tickLabelFontSize+3, 0, inst.visuals.TooltipBgColor).Send()
+	c.PaintText(chip.x, y, anchorCenter, anchorTop, chip.text, tickLabelFontSize, inst.visuals.TooltipFgColor).Send()
+}
+
+// paintEmptyNote says so where the view holds no event, and how to get back
+// where the person moved it there.
+func (inst *Timeline) paintEmptyNote(vl verticalLayout, viewMinMS, viewMaxMS int64) {
+	text := inst.emptyNote(viewMinMS, viewMaxMS)
+	half := textmetrics.Width(text, textmetrics.Proportional(tickLabelFontSize))/2 + labelPaddingX
+	if text == "" || vl.laneAreaH < tickLabelFontSize+3 || 2*half > vl.axisEndPx-vl.axisStartPx {
+		return
+	}
+	x, y := (vl.axisStartPx+vl.axisEndPx)/2, vl.laneBaseY+vl.laneAreaH/2
+	// On its own ground: the lane cursor may run behind it.
+	c.PaintRectFilled(x-half, y-tickLabelFontSize/2-2, x+half, y+tickLabelFontSize/2+2, 0, inst.visuals.BgColor).Send()
+	c.PaintText(x, y, anchorCenter, anchorCenter, text, tickLabelFontSize, inst.visuals.TickLabelColor).Send()
+}
+
+func (inst *Timeline) emptyNote(viewMinMS, viewMaxMS int64) (text string) {
+	if len(inst.intervals) == 0 && len(inst.points) == 0 && len(inst.annotations) == 0 {
+		if inst.backgroundBands != nil {
+			for range inst.backgroundBands(viewMinMS, viewMaxMS) {
+				return // the bands are what it shows
+			}
+		}
+		return "No events"
+	}
+	for _, ev := range inst.intervals {
+		if ev != nil && ev.ToMS >= viewMinMS && ev.FromMS <= viewMaxMS {
+			return
+		}
+	}
+	for _, a := range inst.annotations {
+		if a != nil && a.TMS >= viewMinMS && a.TMS <= viewMaxMS {
+			return
+		}
+	}
+	for _, p := range inst.points {
+		if p != nil && p.TMS >= viewMinMS && p.TMS <= viewMaxMS {
+			return
+		}
+	}
+	text = "No events in this range"
+	if inst.moved && inst.interactionEnabled && !inst.lockedView {
+		text += " — double-click to go back"
+	}
+	return
 }
 
 // paintBackgroundBands iterates the registered BackgroundBandProducer
@@ -1883,7 +2130,7 @@ func (inst *Timeline) paintPlayhead(tm layout.TickMap, vl verticalLayout, viewMi
 // stroke wraps the flag when the annotation is currently selected. Drawn
 // after lanes + axis so flags and dashes layer over the data, matching
 // Grafana convention.
-func (inst *Timeline) paintAnnotations(fl flagLayout, vl verticalLayout) {
+func (inst *Timeline) paintAnnotations(fl flagLayout, vl verticalLayout, h hit) {
 	for i, a := range fl.anns {
 		x := fl.xs[i]
 		rgba := styletokens.QualitativeCycle(int(a.PaletteIdx))
@@ -1896,88 +2143,115 @@ func (inst *Timeline) paintAnnotations(fl flagLayout, vl verticalLayout) {
 			annotationDashLen, annotationGapLen, color.Hex(rgba.AsHex()), annotationStrokeW).Send()
 	}
 	for i, a := range fl.anns {
-		x := fl.xs[i]
+		x := fl.flagXs[i]
 		rgba := styletokens.QualitativeCycle(int(a.PaletteIdx))
 		col := color.Hex(rgba.AsHex())
 		flagY0, flagY1 := inst.flagRowY(fl.rows[i])
 		flagX0 := x - inst.visuals.AnnotationFlagW/2
 		flagX1 := x + inst.visuals.AnnotationFlagW/2
-		if inst.selection.Kind == SelectionAnnotation && inst.selection.Annotation == a {
+		var margin float32
+		switch {
+		case inst.selection.Kind == SelectionAnnotation && inst.selection.Annotation == a:
+			margin = annotationSelectionInsetPx
+		case h.kind == hitAnnotation && h.annotation == a:
+			margin = hoverStrokeWidthPx
+		}
+		if margin > 0 {
 			// Selection "stroke" via a back-fill rect underneath the flag.
 			// PaintRectStroke would paint with StrokeKind::Outside which
 			// clips against the canvas top edge. Two-fill emulation: paint
 			// a slightly larger rect in the stroke colour first, then the
 			// flag fill on top — the visible margin reads as the outline.
-			c.PaintRectFilled(flagX0-annotationSelectionInsetPx, flagY0-annotationSelectionInsetPx,
-				flagX1+annotationSelectionInsetPx, flagY1+annotationSelectionInsetPx,
+			c.PaintRectFilled(flagX0-margin, flagY0-margin, flagX1+margin, flagY1+margin,
 				annotationFlagCornerR, inst.visuals.SelectionStrokeColor).Send()
 		}
 		c.PaintRectFilled(flagX0, flagY0, flagX1, flagY1, annotationFlagCornerR, col).Send()
+		ink := inst.visuals.AnnotationFgColor
+		if ink == (color.Color{}) {
+			ink = inkOn(rgba)
+		}
 		c.PaintText(x, (flagY0+flagY1)/2, anchorCenter, anchorCenter,
-			fmt.Sprintf("%d", a.Number), annotationFlagFontSize, inst.visuals.AnnotationFgColor).Send()
+			strconv.Itoa(int(a.Number)), annotationFlagFontSize, ink).Send()
+		if i < len(fl.labels) && fl.labels[i].text != "" {
+			c.PaintText(fl.labels[i].x, (flagY0+flagY1)/2, anchorLeft, anchorCenter,
+				fl.labels[i].text, tickLabelFontSize, inst.visuals.TickLabelColor).Send()
+		}
 	}
 }
 
-// hitTestInterval returns the lane bar under (cursorX, cursorY) and the
-// owning lane's Hint, or nil + "" for a miss. Shared by dispatchClick and
-// hitTestTooltipText so the two paths can't drift — click and tooltip
-// always agree on what's under the cursor.
+// thinBarHitPx is how near a bar the pointer still takes it when it is on none:
+// an event of no length is drawn one point wide.
+const thinBarHitPx float32 = 3
+
+// hitTestInterval returns the bar under (cursorX, cursorY) or, where there is
+// none, the nearest of the row within thinBarHitPx, and the owning lane's
+// Hint; nil + "" is a miss.
 func (inst *Timeline) hitTestInterval(tm layout.TickMap, vl verticalLayout, cursorX, cursorY float32) (ev *layout.IntervalEvent, hint string) {
+	if cursorX < vl.axisStartPx || cursorX > vl.axisEndPx {
+		return
+	}
+	nearest := thinBarHitPx
 	for laneIdx, lane := range inst.laneAssn.Lanes {
 		y0 := vl.laneBaseY + float32(laneIdx)*(inst.visuals.LaneHeight+inst.visuals.LaneGap)
-		y1 := y0 + inst.visuals.LaneHeight
-		if cursorY < y0 || cursorY > y1 {
+		if cursorY < y0 || cursorY > y0+inst.visuals.LaneHeight {
 			continue
 		}
-		for _, item := range lane.Items {
+		for i, item := range lane.Items {
 			x0, x1, visible := inst.barExtent(tm, vl, item)
-			if visible && cursorX >= x0 && cursorX <= x1 {
-				ev = item
-				hint = lane.Hint
-				return
+			if !visible {
+				continue
+			}
+			if y0, y1 := inst.barY(vl, laneIdx, i); cursorY < y0 || cursorY > y1 {
+				continue
+			}
+			away := max(x0-cursorX, cursorX-x1, 0)
+			if away == 0 {
+				return item, lane.Hint
+			}
+			if away <= nearest {
+				nearest, ev, hint = away, item, lane.Hint
 			}
 		}
 	}
 	return
 }
 
-// hitTestAnnotation returns the annotation under the cursor, or nil.
-// Two tiers, mirroring the paint geometry of paintAnnotations:
-//
-//  1. Flag-rect hit — cursor inside a flag's stagger-row slab AND within
-//     the flag's x-extent. Row-aware, so near-coincident annotations
-//     whose flags stagger into different rows resolve to the flag
-//     actually under the cursor.
-//  2. Dash corridor — annotation x nearest to the cursor within
-//     annotationHitCorridorPx, at any height (the dashed line spans the
-//     canvas), for clicks on/near the dash below the flag band.
-//
-// Both tiers resolve ties toward the LAST slice entry, matching paint
-// z-order (later annotations paint on top). Only on-screen annotations
-// participate (fl holds the filtered set) — an off-view annotation is
-// not clickable. Used by both dispatchClick (precedence over interval/
-// bucket hits) and the hover tooltip path.
-func (inst *Timeline) hitTestAnnotation(fl flagLayout, cursorX, cursorY float32) (a *layout.Annotation) {
+// flagAt returns the annotation whose flag, or the label beside it, is under
+// the cursor. Flags stagger into rows, so near-coincident ones resolve to the
+// flag actually pointed at; of two on one spot it is the later, painted on top.
+func (inst *Timeline) flagAt(fl flagLayout, cursorX, cursorY float32) (a *layout.Annotation) {
 	halfW := inst.visuals.AnnotationFlagW / 2
 	for i, candidate := range fl.anns {
 		slabY0 := float32(fl.rows[i]) * inst.visuals.AnnotationBandH
-		slabY1 := slabY0 + inst.visuals.AnnotationBandH
-		if cursorY >= slabY0 && cursorY <= slabY1 &&
-			cursorX >= fl.xs[i]-halfW && cursorX <= fl.xs[i]+halfW {
+		if cursorY < slabY0 || cursorY > slabY0+inst.visuals.AnnotationBandH {
+			continue
+		}
+		x0, x1 := fl.extent(i, halfW)
+		if cursorX >= x0 && cursorX <= x1 {
 			a = candidate
 		}
 	}
-	if a != nil {
-		return
+	return
+}
+
+// extent is the horizontal extent of a flag with the label beside it.
+func (inst flagLayout) extent(i int, halfW float32) (x0, x1 float32) {
+	x0, x1 = inst.flagXs[i]-halfW, inst.flagXs[i]+halfW
+	if i < len(inst.labels) && inst.labels[i].text != "" {
+		l := inst.labels[i]
+		x0 = min(x0, l.x)
+		x1 = max(x1, l.x+textmetrics.Width(l.text, textmetrics.Proportional(tickLabelFontSize)))
 	}
-	nearestDist := annotationHitCorridorPx
+	return
+}
+
+// dashNear returns the annotation whose dash is nearest to the cursor within
+// reach, at any height. Only annotations on screen take part (fl holds the
+// filtered set); ties go to the later one, painted on top.
+func dashNear(fl flagLayout, cursorX, reach float32) (a *layout.Annotation) {
 	for i, candidate := range fl.anns {
-		dist := cursorX - fl.xs[i]
-		if dist < 0 {
-			dist = -dist
-		}
-		if dist <= nearestDist {
-			nearestDist = dist
+		if dist := max(cursorX-fl.xs[i], fl.xs[i]-cursorX); dist <= reach {
+			reach = dist
 			a = candidate
 		}
 	}
@@ -2062,126 +2336,9 @@ func (inst *Timeline) paintRugDensity(tm layout.TickMap, vl verticalLayout, rugY
 	}
 }
 
-// paintHoverTooltip hit-tests the cached cursor against interval bars and
-// the rug strip, emitting a tooltip Frame above the data when a hit lands.
-// Tooltips for individual intervals show LaneHint + UTC time range +
-// duration; rug-strip hits show either the single point (raw mode) or the
-// bucket count + window (density mode). One-frame lag relative to actual
-// cursor since both inputs come from last frame's StateManager cache.
-func (inst *Timeline) paintHoverTooltip(tm layout.TickMap, fl flagLayout, vl verticalLayout, cursorX, cursorY float32) {
-	text := inst.hitTestTooltipText(tm, fl, vl, cursorX, cursorY)
-	if text == "" {
-		return
-	}
-	inst.paintTooltipBlock(text, cursorX, cursorY, vl.axisEndPx, vl.totalH)
-}
-
-func (inst *Timeline) hitTestTooltipText(tm layout.TickMap, fl flagLayout, vl verticalLayout, cursorX, cursorY float32) (text string) {
-	if a := inst.hitTestAnnotation(fl, cursorX, cursorY); a != nil {
-		text = inst.formatAnnotationTooltip(a)
-		return
-	}
-	if ev, hint := inst.hitTestInterval(tm, vl, cursorX, cursorY); ev != nil {
-		text = inst.formatIntervalTooltip(ev, hint)
-		return
-	}
-	if inst.rugReserved() && cursorY >= vl.rugTopY && cursorY <= vl.rugTopY+inst.visuals.RugStripH {
-		if rug := inst.formatRugTooltip(tm, cursorX); rug != "" {
-			text = rug
-			return
-		}
-	}
-	if band, ok := inst.hitTestBackgroundBand(tm, cursorX); ok && band.Label != "" {
-		text = inst.formatBandTooltip(band)
-	}
-	return
-}
-
-func (inst *Timeline) formatBandTooltip(b layout.BackgroundBand) (text string) {
-	from := inst.formatValue(b.FromMS, "2006-01-02 15:04")
-	to := inst.formatValue(b.ToMS, "2006-01-02 15:04")
-	text = fmt.Sprintf("%s\n%s – %s", b.Label, from, to)
-	return
-}
-
-func (inst *Timeline) formatAnnotationTooltip(a *layout.Annotation) (text string) {
-	t := inst.formatValue(a.TMS, "2006-01-02 15:04:05")
-	if a.Label != "" {
-		text = fmt.Sprintf("#%d  %s\n%s", a.Number, a.Label, t)
-		return
-	}
-	text = fmt.Sprintf("#%d\n%s", a.Number, t)
-	return
-}
-
-func (inst *Timeline) formatIntervalTooltip(ev *layout.IntervalEvent, hint string) (text string) {
-	from := inst.formatValue(ev.FromMS, "2006-01-02 15:04:05")
-	to := inst.formatValue(ev.ToMS, "15:04:05")
-	dur := time.Duration(ev.DurationMS()) * inst.unitOrMS()
-	text = fmt.Sprintf("%s – %s\n%s", from, to, dur)
-	if hint != "" {
-		text = hint + "\n" + text
-	}
-	if ev.Note != "" {
-		text += "\n" + ev.Note
-	}
-	return
-}
-
-func (inst *Timeline) formatRugTooltip(tm layout.TickMap, cursorX float32) (text string) {
-	b, scaleMS, ok := inst.hitTestRugBucket(tm, cursorX)
-	if !ok {
-		return
-	}
-	start := inst.formatValue(b.StartMS, "2006-01-02 15:04:05")
-	end := inst.formatValue(b.StartMS+scaleMS, "15:04:05")
-	text = fmt.Sprintf("%s – %s\n%d event(s)", start, end, b.Count)
-	return
-}
-
-func (inst *Timeline) paintTooltipBlock(text string, cursorX, cursorY, effW, totalH float32) {
-	lines := splitLines(text)
-	if len(lines) == 0 {
-		return
-	}
-	var widest float32
-	for _, line := range lines {
-		widest = max(widest, textmetrics.Width(line, textmetrics.Proportional(tooltipFontSize)))
-	}
-	boxW := widest + 2*tooltipPaddingX
-	boxH := float32(len(lines))*tooltipLineHeight + 2*tooltipPaddingY
-
-	x0 := cursorX + tooltipCursorOffsetX
-	y0 := cursorY + tooltipCursorOffsetY - boxH
-	if x0+boxW > effW {
-		x0 = cursorX - tooltipCursorOffsetX - boxW
-	}
-	x0 = max(x0, 0)
-	x0 = min(x0, effW-boxW)
-	y0 = max(y0, 0)
-	y0 = min(y0, totalH-boxH)
-
-	c.PaintRectFilled(x0, y0, x0+boxW, y0+boxH, 3, inst.visuals.TooltipBgColor).Send()
-	for i, line := range lines {
-		tx := x0 + tooltipPaddingX
-		ty := y0 + tooltipPaddingY + float32(i)*tooltipLineHeight
-		c.PaintText(tx, ty, anchorLeft, anchorTop, line, tooltipFontSize, inst.visuals.TooltipFgColor).Send()
-	}
-}
-
-func splitLines(s string) (out []string) {
-	if s == "" {
-		return
-	}
-	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			out = append(out, s[start:i])
-			start = i + 1
-		}
-	}
-	out = append(out, s[start:])
-	return
+func (inst *Timeline) dropWords() {
+	inst.intervalWords.drop()
+	inst.annotationWords.drop()
 }
 
 func (inst *Timeline) computeViewRange() (v0, v1 int64) {
@@ -2279,13 +2436,4 @@ func (inst *Timeline) computeTickMap(v0, v1 int64, axisStartPx, axisEndPx float6
 		return layout.ComputeOffsetTickMap(v0, v1, inst.unitOrMS(), axisStartPx, axisEndPx)
 	}
 	return layout.ComputeTickMap(inst.unitsToTime(v0), inst.unitsToTime(v1), axisStartPx, axisEndPx, inst.loc, timeticks.TimeStep{})
-}
-
-// formatValue renders an axis value for a tooltip: with the calendar layout
-// on the calendar, as an offset with millisecond precision otherwise.
-func (inst *Timeline) formatValue(v int64, calendarLayout string) (s string) {
-	if inst.offsetAxis {
-		return timeticks.FormatOffset(time.Duration(v)*inst.unitOrMS(), time.Millisecond)
-	}
-	return time.UnixMilli(v).UTC().Format(calendarLayout)
 }

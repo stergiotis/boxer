@@ -34,9 +34,15 @@ func (inst *coordinator) sealedReadHold(ctx context.Context, h string, windows [
 	}
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	batch := inst.readBatchActive
 	var sealed []string
 	for _, w := range listed {
-		if !w.Confined || inst.sealedWarned[w.Instance] {
+		if !w.Confined {
+			continue
+		}
+		alreadyWarned := inst.sealedWarned[w.Instance]
+		heldThisBatch := batch != 0 && inst.sealedHeldBatch[w.Instance] == batch
+		if alreadyWarned && !heldThisBatch {
 			continue
 		}
 		for _, asked := range windows {
@@ -45,6 +51,12 @@ func (inst *coordinator) sealedReadHold(ctx context.Context, h string, windows [
 					inst.sealedWarned = make(map[uint64]bool, 2)
 				}
 				inst.sealedWarned[w.Instance] = true
+				if batch != 0 {
+					if inst.sealedHeldBatch == nil {
+						inst.sealedHeldBatch = make(map[uint64]uint64, 2)
+					}
+					inst.sealedHeldBatch[w.Instance] = batch
+				}
 				sealed = append(sealed, strconv.FormatUint(w.Instance, 10))
 			}
 		}

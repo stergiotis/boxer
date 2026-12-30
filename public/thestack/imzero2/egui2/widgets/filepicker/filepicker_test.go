@@ -3,7 +3,9 @@ package filepicker
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -151,8 +153,8 @@ func TestNew_DefaultsAndOptions(t *testing.T) {
 				t.Error("expected z.txt to be rejected by go|md filter")
 			}
 		}
-		if inst.filterDesc() != "go md" {
-			t.Errorf("filterDesc: got %q, want %q", inst.filterDesc(), "go md")
+		if inst.keepLabel() != ".go or .md files" {
+			t.Errorf("keepLabel: got %q, want %q", inst.keepLabel(), ".go or .md files")
 		}
 		if _, ok := inst.fsys().(fstest.MapFS); !ok {
 			t.Errorf("expected MapFS backend, got %T", inst.fsys())
@@ -266,8 +268,8 @@ func TestCanCommit(t *testing.T) {
 			t.Error("expected canCommit=false without selection")
 		}
 		selectRows(inst, []fsbrowser.Entry{dirRow("x/d"), fileRow("x/y")}, "x/d")
-		if inst.canCommit() {
-			t.Error("expected canCommit=false with only a directory selected")
+		if !inst.canCommit() || len(inst.commitPaths()) != 0 {
+			t.Error("a selected directory can be gone into, and is no pick")
 		}
 		selectRows(inst, []fsbrowser.Entry{dirRow("x/d"), fileRow("x/y")}, "x/y")
 		if !inst.canCommit() {
@@ -522,7 +524,7 @@ func TestPrimaryButtonFor(t *testing.T) {
 	}{
 		{ModeOpen, "Open", ActionOpen},
 		{ModeSave, "Save", ActionSave},
-		{ModePickFolder, "Pick This Folder", ActionPickFolder},
+		{ModePickFolder, "Pick this folder", ActionPickFolder},
 		// Unknown mode falls through to Open — keeps the footer
 		// renderable even if a future mode lands without updating
 		// the switch.
@@ -625,8 +627,8 @@ func TestWithGlobFilter(t *testing.T) {
 		if inst.filterPred() != nil {
 			t.Error("expected fileFilter to remain nil when all patterns whitespace/empty")
 		}
-		if inst.filterDesc() != "" {
-			t.Errorf("filterDesc: got %q, want empty", inst.filterDesc())
+		if inst.keepLabel() != "" {
+			t.Errorf("keepLabel: got %q, want empty", inst.keepLabel())
 		}
 	})
 	t.Run("matches-basename-not-path", func(t *testing.T) {
@@ -655,8 +657,8 @@ func TestWithFilter(t *testing.T) {
 		if inst.filterPred()(testDirEntry{name: "_skip.go"}) {
 			t.Error("expected _skip.go to be hidden")
 		}
-		if inst.filterDesc() != "no underscore" {
-			t.Errorf("filterDesc: got %q", inst.filterDesc())
+		if inst.keepLabel() != "files that pass “no underscore”" {
+			t.Errorf("keepLabel: got %q", inst.keepLabel())
 		}
 	})
 	t.Run("an-unset-filter-leaves-the-extensions", func(t *testing.T) {
@@ -674,8 +676,8 @@ func TestWithFilter(t *testing.T) {
 		if inst.filterPred()(testDirEntry{name: "data.bin"}) {
 			t.Error("expected ext filter to be discarded")
 		}
-		if inst.filterDesc() != "*.go" {
-			t.Errorf("filterDesc: got %q, want *.go", inst.filterDesc())
+		if inst.keepLabel() != "files named *.go" {
+			t.Errorf("keepLabel: got %q", inst.keepLabel())
 		}
 	})
 }
@@ -875,7 +877,7 @@ func TestCanCommit_SaveRejectsDirectoryAndEscapingNames(t *testing.T) {
 		{"work", "../../x", false},
 		{"", "/", false},
 	} {
-		inst := New(testIds, "a", Options{Mode: ModeSave})
+		inst := New(testIds, "a", Options{Mode: ModeSave, FS: fstest.MapFS{"work/proj/sub/x": {}}})
 		inst.st.SetDir(tc.dir)
 		inst.filename = tc.name
 		if got := inst.canCommit(); got != tc.ok {
@@ -883,6 +885,146 @@ func TestCanCommit_SaveRejectsDirectoryAndEscapingNames(t *testing.T) {
 		}
 		if paths := inst.commitPaths(); (len(paths) == 1) != tc.ok {
 			t.Errorf("dir %q name %q: commitPaths=%v", tc.dir, tc.name, paths)
+		}
+	}
+}
+
+// Open with a directory selected goes into it, and commits nothing; the footer
+// says so before the press.
+func TestOpenGoesIntoTheSelectedDirectory(t *testing.T) {
+	inst := New(testIds, "a", Options{Mode: ModeOpen, FS: fstest.MapFS{"docs/a.go": {}, "b.md": {}}})
+	if inst.canCommit() || inst.opensFolder() {
+		t.Fatal("nothing is selected")
+	}
+	rows := []fsbrowser.Entry{dirRow("docs"), fileRow("b.md")}
+	selectRows(inst, rows, "docs")
+	if !inst.canCommit() || !inst.opensFolder() {
+		t.Fatal("a selected directory can be opened")
+	}
+	if verb, object, _ := inst.footerStatus(); verb+object != "Goes into docs" {
+		t.Errorf("footer: %q", verb+object)
+	}
+	selectRows(inst, rows, "b.md")
+	if inst.opensFolder() {
+		t.Error("a file is committed")
+	}
+	inst.Opts.Mode = ModePickFolder
+	selectRows(inst, rows, "docs")
+	if inst.opensFolder() {
+		t.Error("a folder pick commits the directory")
+	}
+}
+
+// The footer says where a save goes or why the name typed cannot be saved to,
+// and the button is enabled in just the first case.
+func TestSaveStatus(t *testing.T) {
+	at := time.Date(2026, 3, 4, 5, 6, 0, 0, time.Local)
+	fsys := fstest.MapFS{
+		"out/report.md": &fstest.MapFile{Data: make([]byte, 2048), ModTime: at},
+		"out/sub/a.txt": &fstest.MapFile{Data: []byte("x")},
+	}
+	inst := New(testIds, "status", Options{Mode: ModeSave, FS: fsys, StartDir: "out", DisplayRoot: "/srv"})
+	inst.Show()
+	for _, tc := range []struct {
+		name, want string
+		ok         bool
+	}{
+		{"new.md", "Saves to /srv/out/new.md", true},
+		{"report.md", "Replaces the file (2.0 KiB of 2026-03-04 05:06) report.md", true},
+		{"sub/a.txt", "Replaces the file (1 B) a.txt", true},
+		{" ", "Type a file name.", false},
+		{"..", "Not a file name here: ..", false},
+		{"sub", "There is a folder of that name: sub", false},
+		{"nowhere/a.txt", "There is no folder /srv/out/nowhere", false},
+		{"report.md/a.txt", "There is no folder /srv/out/report.md", false},
+	} {
+		inst.SetFilename(tc.name)
+		verb, object, _ := inst.footerStatus()
+		if verb+object != tc.want {
+			t.Errorf("%q: footer %q, want %q", tc.name, verb+object, tc.want)
+		}
+		if got := inst.canCommit(); got != tc.ok {
+			t.Errorf("%q: canCommit %v, want %v", tc.name, got, tc.ok)
+		}
+	}
+}
+
+// Enter saves under a new name at once and over a file the second time; a
+// key held down does not count as the second press, nor does one under
+// another name.
+func TestEnterAsksBeforeItReplaces(t *testing.T) {
+	fsys := fstest.MapFS{"a.md": &fstest.MapFile{}, "b.md": &fstest.MapFile{}}
+	inst := New(testIds, "enter", Options{Mode: ModeSave, FS: fsys})
+	inst.Show()
+	step := func(name string, repeat, want bool) {
+		t.Helper()
+		inst.SetFilename(name)
+		if got := inst.enterSaves(repeat); got != want {
+			t.Fatalf("Enter on %q (repeat %v): saves=%v, want %v", name, repeat, got, want)
+		}
+	}
+	step("new.md", false, true)
+	step("", false, false)
+	step("a.md", false, false)
+	step("a.md", true, false)
+	if verb, _, _ := inst.footerStatus(); verb != "Press Enter again to replace " {
+		t.Errorf("footer after the first Enter: %q", verb)
+	}
+	step("b.md", false, false)
+	step("a.md", false, false)
+	step("a.md", false, true)
+	inst.Hide()
+	inst.Show()
+	step("a.md", false, false)
+}
+
+// A link that leads nowhere is listed and cannot be opened.
+func TestOpenRefusesABrokenLink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink("nowhere", filepath.Join(root, "gone.md")); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	inst := New(testIds, "a", Options{Mode: ModeOpen, FS: os.DirFS(root)})
+	selectRows(inst, []fsbrowser.Entry{fileRow("gone.md")}, "gone.md")
+	inst.refreshStat()
+	if inst.canCommit() || !inst.missing("gone.md") {
+		t.Error("the target is not there")
+	}
+	if verb, object, caution := inst.footerStatus(); verb+object != "No file there any more: gone.md" || !caution {
+		t.Errorf("footer: %q", verb+object)
+	}
+}
+
+// The pane gives way to the listing in a dialog too narrow for both.
+func TestStatPaneNeedsRoom(t *testing.T) {
+	inst := New(testIds, "a", Options{Mode: ModeOpen})
+	if !inst.showsStatPane() {
+		t.Error("drawn until the width is known")
+	}
+	for w, want := range map[float32]bool{520: false, 800: true} {
+		if inst.bodyW = w; inst.showsStatPane() != want {
+			t.Errorf("width %v: %v, want %v", w, !want, want)
+		}
+	}
+}
+
+func TestStemRunes(t *testing.T) {
+	for name, want := range map[string]int{"report.md": 6, "naïve.txt": 5, "Makefile": 8, ".profile": 8, "": 0, "a.tar.gz": 5} {
+		if got := stemRunes(name); got != want {
+			t.Errorf("%q: %d, want %d", name, got, want)
+		}
+	}
+}
+
+// Links are followed over the default file system, the whole one, and over a
+// host's own only when the host says so.
+func TestFollowLinksDefault(t *testing.T) {
+	for _, tc := range []struct {
+		opts Options
+		want bool
+	}{{Options{}, true}, {Options{FS: fstest.MapFS{}}, false}, {Options{FS: fstest.MapFS{}, FollowLinks: true}, true}} {
+		if got := New(testIds, "a", tc.opts).followLinks(); got != tc.want {
+			t.Errorf("FS set %v, FollowLinks %v: %v", tc.opts.FS != nil, tc.opts.FollowLinks, got)
 		}
 	}
 }

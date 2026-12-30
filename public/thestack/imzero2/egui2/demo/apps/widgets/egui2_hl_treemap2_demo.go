@@ -1,8 +1,7 @@
 package widgets
 
 import (
-	"fmt"
-
+	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
@@ -38,6 +37,7 @@ func init() {
 				tm: treemap.New(ids, "tm2-demo", makeSampleTree(), treemap.Options{
 					AnimationDuration: 0.28,
 					Coloring:          treemap.DepthColoring(stretchedDepthPalette()),
+					FormatValue:       treemapDemoLines,
 				}),
 			}
 			return
@@ -64,8 +64,9 @@ func init() {
 					// A value line under each name exercises the two-line
 					// label path on hatched cells (paintLabelsAboveHatch).
 					CellLabel: func(n *layout.Node) string {
-						return fmt.Sprintf("%.0f lines", n.TotalSize())
+						return treemapDemoLines(n.TotalSize())
 					},
+					FormatValue: treemapDemoLines,
 					InitialPath: childPath(root, "src", "backend"),
 				}),
 			}
@@ -79,6 +80,11 @@ func init() {
 			state.(*treemap2DemoState).tm.Render(700, 360)
 		},
 	})
+}
+
+// treemapDemoLines writes a size of the sample tree, which counts lines.
+func treemapDemoLines(v float64) string {
+	return humanize.Comma(int64(v)) + " lines"
 }
 
 // stretchedDepthPalette picks from Batlow's bright half. The default

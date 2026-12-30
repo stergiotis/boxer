@@ -1,7 +1,8 @@
 package trailviewer
 
 import (
-	"crypto/sha256"
+	"crypto/sha3"
+	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"os/user"
@@ -72,16 +73,33 @@ func ParseMark(s string) (m MarkE, ok bool) {
 }
 
 // principalDomain separates the reviewer's reference from any other hash of
-// the same inputs.
-const principalDomain = "boxer/trailviewer/review-principal/v1"
+// the same inputs (ADR-0443 §SD6, proposed).
+const principalDomain = "boxer/trailviewer/review-principal/v2"
+
+// reviewerPrincipal hashes optional key, OS user name, and host name under
+// cSHAKE256 into a 128-bit pseudonymous reviewer reference. With a non-empty
+// deployment key (BOXER_TRAILVIEWER_PRINCIPAL_KEY), readers without the key
+// cannot confirm candidate user/host pairs; without a key, the reference is
+// correlation-only and confirmable by guessing low-entropy inputs.
+func reviewerPrincipal(key string, name string, host string) string {
+	h := sha3.NewCSHAKE256(nil, []byte(principalDomain))
+	var lenBuf [8]byte
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(key)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = h.Write([]byte(key))
+	for _, part := range []string{name, host} {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	var out [16]byte
+	_, _ = h.Read(out[:])
+	return "os-" + hex.EncodeToString(out[:])
+}
 
 // osPrincipal is the person's principal on a review mark: a pseudonymous
 // reference to the OS user of the process on this host, never the user's
-// name. It is the first 16 bytes, hex, of SHA-256 over the domain
-// separator, the OS user name and the host name, each followed by a NUL;
-// so a reader can tell two reviewers apart and match one reviewer's marks
-// on one host, and cannot read who it is without the inputs. The tree has
-// no helper yielding such a reference; this is the viewer's own.
+// name. Set BOXER_TRAILVIEWER_PRINCIPAL_KEY to key the hash against offline
+// dictionary confirmation of low-entropy user and host names.
 var osPrincipal = sync.OnceValue(func() string {
 	name := ""
 	if u, err := user.Current(); err == nil {
@@ -91,12 +109,7 @@ var osPrincipal = sync.OnceValue(func() string {
 		name = os.Getenv("USER") //boxer:lint disable=CS011 reason="USER is the operating system's login name, not a boxer config var; read only as the fallback when user.Current has no name"
 	}
 	host, _ := os.Hostname()
-	h := sha256.New()
-	for _, part := range []string{principalDomain, name, host} {
-		h.Write([]byte(part))
-		h.Write([]byte{0})
-	}
-	return "os-" + hex.EncodeToString(h.Sum(nil)[:16])
+	return reviewerPrincipal(PrincipalKeyEnv.Get(), name, host)
 })
 
 // MarkRowArgs marks one row.

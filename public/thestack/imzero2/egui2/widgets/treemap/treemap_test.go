@@ -565,14 +565,14 @@ func TestDefaultStyle_Visuals(t *testing.T) {
 			},
 		},
 		{
-			name:  "frontier leaf → hatched",
+			name:  "frontier leaf → its full colour, no hatch",
 			state: CellStateFrontier | CellStateLeaf,
 			check: func(t *testing.T, v CellVisuals) {
-				if !v.UseDimFill {
-					t.Error("frontier leaf should use dim fill")
+				if v.UseDimFill {
+					t.Error("frontier leaf should use the full fill, the one a legend shows")
 				}
-				if v.Hatch.IsZero() {
-					t.Error("frontier leaf should have hatch")
+				if !v.Hatch.IsZero() {
+					t.Error("frontier leaf should not have hatch")
 				}
 			},
 		},
@@ -848,26 +848,5 @@ func TestAnimMachine_CancelIsIdempotent(t *testing.T) {
 	m.Cancel()
 	if m.State() != AnimStateIdle {
 		t.Errorf("State() = %v, want idle", m.State())
-	}
-}
-
-// formatBytes tops out at the largest suffix instead of indexing past the
-// table; +Inf must terminate rather than divide forever.
-func TestFormatBytes_LargeAndNonFinite(t *testing.T) {
-	cases := []struct {
-		in   float64
-		want string
-	}{
-		{512, "512 B"},
-		{2048, "2.00 KB"},
-		{math.Pow(1024, 6), "1.00 EB"},
-		{math.Pow(1024, 8), "1.00 YB"},
-		{math.Pow(1024, 9), "1024.00 YB"},
-		{math.Inf(1), "+Inf YB"},
-	}
-	for _, tc := range cases {
-		if got := formatBytes(tc.in); got != tc.want {
-			t.Errorf("formatBytes(%g): got %q want %q", tc.in, got, tc.want)
-		}
 	}
 }

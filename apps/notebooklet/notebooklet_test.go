@@ -52,7 +52,7 @@ func TestMintedManifestsHoldToThePanesCaps(t *testing.T) {
 	reg := app.NewRegistry()
 	report := bookOf(t, "samples", samples.FS()).Mint(reg, zerolog.Nop())
 	require.Empty(t, report.Errs)
-	require.Equal(t, 3, report.Total(), "the three samples")
+	require.Equal(t, len(samples.Names()), report.Total(), "every sample")
 	allowed := map[string]bool{windowopen.OpenSubject: true}
 	for _, cp := range notebook.EmbedCaps() {
 		allowed[cp.Pattern] = true
@@ -237,11 +237,84 @@ func TestAFailedRunIsOnTheWindowsBoard(t *testing.T) {
 	e, ok := w.board().Snapshot().Source(w.pane.ProblemSource()).Worst()
 	require.True(t, ok)
 	assert.Equal(t, "run_failed", e.Code)
-	assert.Contains(t, e.CauseText, "the server is gone")
+	require.Len(t, e.Items, 5, "each query says why")
+	assert.Contains(t, e.Items[0], "the server is gone")
 	assert.Contains(t, w.pane.State().LastErr, "the server is gone")
 
 	fail = false
 	runOnce()
 	assert.True(t, w.board().Snapshot().Empty())
 	assert.Empty(t, w.pane.State().LastErr)
+}
+
+func TestRunLiveSettlesAfterOneFrameSyncAndKeepsReadingRevisionStableOnFailure(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	def, err := Find("report")
+	require.NoError(t, err)
+	w := newWindow(def)
+	fail := true
+	answer := storedServer(t, def)
+	w.run = func(ctx context.Context, statement string) ([]byte, error) {
+		if fail {
+			return nil, errors.New("boom")
+		}
+		return answer(ctx, statement)
+	}
+	w.build()
+	require.NotNil(t, w.pane)
+	h := w.Operations()
+
+	revBefore := h.ResourceValue(resReading)
+	raw, err := buscodec.Encode(struct{}{})
+	require.NoError(t, err)
+	call := app.OperationCall{Writer: "task:t", Key: "k1"}
+	_, err = h.ApplyCommand(call, notebook.OperationRunLive, raw)
+	require.NoError(t, err)
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		w.pane.Poll()
+		started, ended := w.pane.Runs()
+		if started > 0 && ended == started {
+			break
+		}
+		require.True(t, time.Now().Before(deadline))
+		time.Sleep(2 * time.Millisecond)
+	}
+	// A failed run leaves the earlier reading on screen, so resReading does not drift.
+	assert.Equal(t, revBefore, h.ResourceValue(resReading))
+
+	// First SettleAsync call after completion holds 1 frame for snapshot sync, second settles with refusal.
+	asyncH := h.(app.OperationsAsyncI)
+	settled, _, sErr := asyncH.SettleAsync(call, notebook.OperationRunLive, raw)
+	assert.False(t, settled, "first SettleAsync waits one frame for snapshot refresh")
+	assert.NoError(t, sErr)
+	settled, _, sErr = asyncH.SettleAsync(call, notebook.OperationRunLive, raw)
+	assert.True(t, settled)
+	require.Error(t, sErr)
+	assert.Contains(t, sErr.Error(), "boom")
+
+	// A succeeding run also holds 1 frame and settles with live reading.
+	fail = false
+	call2 := app.OperationCall{Writer: "task:t", Key: "k2"}
+	_, err = h.ApplyCommand(call2, notebook.OperationRunLive, raw)
+	require.NoError(t, err)
+	for {
+		w.pane.Poll()
+		started, ended := w.pane.Runs()
+		if started >= 2 && ended == started {
+			break
+		}
+		require.True(t, time.Now().Before(deadline))
+		time.Sleep(2 * time.Millisecond)
+	}
+	settled, _, sErr = asyncH.SettleAsync(call2, notebook.OperationRunLive, raw)
+	assert.False(t, settled)
+	assert.NoError(t, sErr)
+	settled, res, sErr := asyncH.SettleAsync(call2, notebook.OperationRunLive, raw)
+	assert.True(t, settled)
+	require.NoError(t, sErr)
+	st, err := buscodec.Decode[notebook.LiveState](res)
+	require.NoError(t, err)
+	assert.Equal(t, "live", st.Reading)
 }

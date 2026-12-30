@@ -128,25 +128,43 @@ func (inst *Dijkstra) OneToAll(w Metric, sources []Source, cutoff uint32) iter.S
 }
 
 // OneToMany fills out[i] with the distance to targets[i], [Inf] where
-// unreachable, stopping once every target has settled.
+// unreachable, stopping once every distinct target has settled. Duplicate
+// targets all receive their settled distance.
 func (inst *Dijkstra) OneToMany(w Metric, sources []Source, targets []int32, out []uint32) {
+	inst.OneToManyBounded(w, sources, targets, Inf, out)
+}
+
+// OneToManyBounded fills out[i] with the distance to targets[i], [Inf] where
+// unreachable or beyond cutoff, stopping once every distinct target has
+// settled or the heap minimum exceeds cutoff.
+func (inst *Dijkstra) OneToManyBounded(w Metric, sources []Source, targets []int32, cutoff uint32, out []uint32) {
 	inst.begin(sources)
-	remaining := len(targets)
-	want := make(map[int32]int32, len(targets))
+	if len(targets) == 0 {
+		return
+	}
+	nextIdx := make([]int32, len(targets))
+	head := make(map[int32]int32, len(targets))
+	remaining := 0
 	for i, t := range targets {
 		out[i] = Inf
-		want[t] = int32(i)
+		if prev, exists := head[t]; exists {
+			nextIdx[i] = prev
+		} else {
+			nextIdx[i] = -1
+			remaining++
+		}
+		head[t] = int32(i)
 	}
-	for remaining > 0 {
+	for remaining > 0 && inst.heap.len() > 0 && inst.heap.peek() <= cutoff {
 		v, d, more := inst.step(w)
 		if !more {
 			return
 		}
-		if i, isTarget := want[v]; isTarget {
-			if out[i] == Inf {
-				remaining--
+		if idx, isTarget := head[v]; isTarget {
+			remaining--
+			for ; idx >= 0; idx = nextIdx[idx] {
+				out[idx] = d
 			}
-			out[i] = d
 		}
 	}
 }

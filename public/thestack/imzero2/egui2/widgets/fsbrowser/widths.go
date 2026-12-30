@@ -32,6 +32,10 @@ const (
 	// columns have room above their floors to give: a file is picked by its
 	// name, and a size or a time cut short is the smaller loss.
 	fillNameWidth float32 = 120
+	// readableNameWidth is what the name column is to have before a column
+	// beside it is drawn at all: the outline's indent, disclosure and icon,
+	// and a file name of some twenty letters.
+	readableNameWidth float32 = 200
 )
 
 // MinColumnWidth is the drag floor for the density: content plus both cell
@@ -50,34 +54,80 @@ func cellInset(density styletokens.DensityE) float32 {
 	return styletokens.PaddingTight(density)
 }
 
+// declaredWidth is a host column's width as declared, or the default.
+func declaredWidth(col Column) float32 {
+	if col.Width <= 0 {
+		return defaultColumnWidth
+	}
+	return col.Width
+}
+
+// leaveOutColumns is the input without the columns that have no room beside
+// a readable name in a table paneW wide: the time goes first, then the size,
+// then the host's from the last to the first. It goes by the declared widths,
+// so a pane made wider brings a column back and a drag of one column never
+// takes another away. Without FillWidth the table scrolls sideways and every
+// column is drawn; so it is before the pane has been measured.
+func (in Input) leaveOutColumns(paneW float32) Input {
+	if !in.FillWidth || paneW <= 0 {
+		return in
+	}
+	room := paneW - fillSlack - readableNameWidth - defaultSizeWidth - defaultTimeWidth
+	for _, col := range in.Columns {
+		room -= declaredWidth(col)
+	}
+	if room < 0 {
+		in.noTime = true
+		room += defaultTimeWidth
+	}
+	if room < 0 {
+		in.noSize = true
+		room += defaultSizeWidth
+	}
+	for room < 0 && len(in.Columns) > 0 {
+		last := len(in.Columns) - 1
+		room += declaredWidth(in.Columns[last])
+		in.Columns = in.Columns[:last]
+	}
+	return in
+}
+
 // widthColumns names the columns for the resolver, in emission order.
 func (in Input) widthColumns(view string) []colwidth.Column {
-	cols := make([]colwidth.Column, 0, builtinColumns+len(in.Columns))
-	cols = append(cols,
-		colwidth.Column{Name: "name", Type: "fsname" + view},
-		colwidth.Column{Name: "size", Type: "bytes" + view},
-		colwidth.Column{Name: "modified", Type: "time" + view},
-	)
+	cols := make([]colwidth.Column, 0, in.builtinColumns()+len(in.Columns))
+	cols = append(cols, colwidth.Column{Name: "name", Type: "fsname" + view})
+	if !in.noSize {
+		cols = append(cols, colwidth.Column{Name: "size", Type: "bytes" + view})
+	}
+	if !in.noTime {
+		cols = append(cols, colwidth.Column{Name: "modified", Type: "time" + view})
+	}
 	for _, col := range in.Columns {
 		t := col.WidthType
 		if t == "" {
 			t = "host"
 		}
-		cols = append(cols, colwidth.Column{Name: col.Header, Type: t + view})
+		name := col.WidthName
+		if name == "" {
+			name = col.Header
+		}
+		cols = append(cols, colwidth.Column{Name: name, Type: t + view})
 	}
 	return cols
 }
 
 // widthDefaults is what the columns are without an override.
 func (in Input) widthDefaults() []float64 {
-	out := make([]float64, 0, builtinColumns+len(in.Columns))
-	out = append(out, float64(defaultNameWidth), float64(defaultSizeWidth), float64(defaultTimeWidth))
+	out := make([]float64, 0, in.builtinColumns()+len(in.Columns))
+	out = append(out, float64(defaultNameWidth))
+	if !in.noSize {
+		out = append(out, float64(defaultSizeWidth))
+	}
+	if !in.noTime {
+		out = append(out, float64(defaultTimeWidth))
+	}
 	for _, col := range in.Columns {
-		w := col.Width
-		if w <= 0 {
-			w = defaultColumnWidth
-		}
-		out = append(out, float64(w))
+		out = append(out, float64(declaredWidth(col)))
 	}
 	return out
 }

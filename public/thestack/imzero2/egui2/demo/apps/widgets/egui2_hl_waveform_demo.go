@@ -3,7 +3,6 @@ package widgets
 import (
 	"context"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -21,6 +20,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/waveform"
@@ -32,10 +32,10 @@ import (
 // shape a voice recording has at a glance; the right is a chirp. The sink
 // opens as the device-less Null clock, so pressing play moves the playhead
 // without a sound device; 'output device' swaps the PulseAudio sink in (M3).
-// 'twelve hours' opens a 12 h synthetic track whose peaks build in the
-// background while it draws (M4); 'open' loads a file from disk through the
-// sniffing decoder — WAV natively, everything else through ffmpeg. The readout
-// lines under the canvas are what the headless scene asserts on.
+// 'Open 12 hours of test signal' opens a 12 h synthetic track whose peaks build in the
+// background while it draws (M4); 'Open' loads a file from disk through the
+// sniffing decoder — WAV natively, everything else through ffmpeg. The lines
+// in the Readings fold are what the headless scene asserts on.
 // =============================================================================
 
 const (
@@ -82,12 +82,9 @@ type waveformDemoState struct {
 	// edit (stable-pointer rule).
 	device      bool
 	deviceErr   string
-	rate        float64
-	volume      float64
 	path        string
 	openErr     string
 	source      string // what the track is: the short synthetic, the 12 h one, or a file
-	wallClock   bool
 	editRegions bool
 
 	// tasks is the host's task API (nil in the tour and headless lanes): a
@@ -121,10 +118,10 @@ func init() {
 			"Zoom in far enough and the columns give way to the samples themselves, " +
 			"fetched off the frame thread. The track here is synthetic — a gated tone on " +
 			"the left, a chirp on the right. It opens on the device-less clock, so play " +
-			"moves the playhead without audio hardware; 'output device' swaps in the " +
-			"output the host gives (ADR-0372) and plays through it, with rate and volume. " +
-			"'twelve hours' opens a 12 h synthetic track whose peaks build in the " +
-			"background while you scroll it; 'open' loads a recording from disk (WAV " +
+			"moves the playhead without audio hardware; 'Play through the output device' " +
+			"swaps in the output the host gives (ADR-0372). " +
+			"'Open 12 hours of test signal' opens a 12 h synthetic track whose peaks build in the " +
+			"background while you scroll it; 'Open' loads a recording from disk (WAV " +
 			"natively, other formats through ffmpeg), its peaks cached for the next open.",
 		BusInit: func(ctx context.Context, ids *c.WidgetIdStack, bus runtimeapp.BusI) (state any) {
 			var tasks task.TaskApiI
@@ -204,7 +201,7 @@ func waveformDemoAnnotations(tb audiotrack.TimeBase, frames int64) (l waveform.L
 }
 
 func newWaveformDemoState(ids *c.WidgetIdStack, tasks task.TaskApiI) (st *waveformDemoState) {
-	st = &waveformDemoState{ids: ids, rate: 1, volume: 1, tasks: tasks}
+	st = &waveformDemoState{ids: ids, tasks: tasks}
 	format := pcm.Format{SampleRate: 48000, Channels: 2}
 	frames := format.DurationToFrames(waveformDemoSeconds * time.Second)
 	src, err := pcm.NewSynthSource(format, frames, waveformDemoSignal(format, frames))
@@ -266,8 +263,7 @@ func (st *waveformDemoState) setTrack(tr *audiotrack.Track, source string, synth
 	st.source = source
 	st.player = waveform.New(st.ids, "waveform-demo", tr, waveform.Options{})
 	st.player.SetReadout(waveform.ReadoutRelative)
-	st.wallClock, st.editRegions = false, false
-	c.CurrentApplicationState.StateManager.OverrideDatabindingBPtr(&st.wallClock)
+	st.editRegions = false
 	c.CurrentApplicationState.StateManager.OverrideDatabindingBPtr(&st.editRegions)
 	// A file carries no detector output; the synthetic tracks carry the
 	// layers a detector would have produced over their signal.
@@ -291,11 +287,8 @@ func (st *waveformDemoState) setTrack(tr *audiotrack.Track, source string, synth
 	}
 	st.hasClick = false
 	st.device, st.deviceErr = false, ""
-	st.rate, st.volume = 1, 1
 	sm := c.CurrentApplicationState.StateManager
 	sm.OverrideDatabindingBPtr(&st.device)
-	sm.OverrideDatabindingF64Ptr(&st.rate)
-	sm.OverrideDatabindingF64Ptr(&st.volume)
 }
 
 // openTwelveHours opens a 12 h synthetic stereo track building in the
@@ -347,96 +340,11 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 		return
 	}
 	p := st.player
-	c.Label("Click to seek, drag to pan, wheel to scroll, Ctrl+wheel to zoom; Space plays.").Send()
-	c.Separator().Horizontal().Send()
+	p.RenderTransport(waveform.TransportOptions{Volume: true, Rate: true, WallClock: true})
+	c.Label(waveform.GestureHint).Wrap().Send()
 
-	for range c.HorizontalTop().KeepIter() {
-		playLabel := icons.PhPlay + " Play"
-		if p.IsPlaying() {
-			playLabel = icons.PhPause + " Pause"
-		}
-		if c.Button(ids.PrepareStr("wf-play"), c.Atoms().Text(playLabel).Keep()).SendResp().HasPrimaryClicked() {
-			p.TogglePlay()
-		}
-		if c.Button(ids.PrepareStr("wf-rewind"), c.Atoms().Text(icons.PhSkipBack+" Start").Keep()).SendResp().HasPrimaryClicked() {
-			p.SeekTo(0)
-		}
-		if c.Button(ids.PrepareStr("wf-fit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
-			p.FitAll()
-		}
-		if c.Button(ids.PrepareStr("wf-zoom-in"), c.Atoms().Text(icons.PhMagnifyingGlassPlus+" Zoom in").Keep()).SendResp().HasPrimaryClicked() {
-			p.ZoomBy(4)
-		}
-		if c.Button(ids.PrepareStr("wf-zoom-out"), c.Atoms().Text(icons.PhMagnifyingGlassMinus+" Zoom out").Keep()).SendResp().HasPrimaryClicked() {
-			p.ZoomBy(0.25)
-		}
-		// A fixed zoom, so a drag of N pixels is a known offset: at 48 kHz,
-		// 480 frames per pixel is 10 ms per pixel.
-		if c.Button(ids.PrepareStr("wf-zoom-10ms"), c.Atoms().Text("10 ms/px").Keep()).SendResp().HasPrimaryClicked() {
-			v := p.View()
-			v.FramesPerPx = 480
-			p.SetView(v)
-		}
-	}
-	for range c.HorizontalTop().KeepIter() {
-		if c.Checkbox(ids.PrepareStr("wf-device"), st.device, "output device").SendRespVal(&st.device).HasChanged() {
-			st.setDevice()
-		}
-		if c.SliderF64(ids.PrepareStr("wf-rate"), st.rate, 0.5, 2.0).Text("rate").FixedDecimals(2).SendRespVal(&st.rate).HasChanged() {
-			// Snap to 0.05 steps: a slider released at "1.00" must mean exactly
-			// 1.0, since a rate a hair off unity keeps the sink resampling.
-			st.rate = math.Round(st.rate*20) / 20
-			c.CurrentApplicationState.StateManager.OverrideDatabindingF64Ptr(&st.rate)
-			if err := st.tr.Sink().SetRate(st.rate); err != nil {
-				log.Warn().Err(err).Msg("waveform demo: rate rejected")
-			}
-		}
-		if c.SliderF64(ids.PrepareStr("wf-volume"), st.volume, 0, 1).Text("volume").SendRespVal(&st.volume).HasChanged() {
-			if err := st.tr.Sink().SetVolume(st.volume); err != nil {
-				log.Warn().Err(err).Msg("waveform demo: volume rejected")
-			}
-		}
-		if c.Checkbox(ids.PrepareStr("wf-wallclock"), st.wallClock, "wall clock").SendRespVal(&st.wallClock).HasChanged() {
-			mode := waveform.ReadoutRelative
-			if st.wallClock {
-				mode = waveform.ReadoutAbsolute
-			}
-			st.player.SetReadout(mode)
-		}
-		// With editing off a drag pans; on, a drag on a region moves or
-		// resizes it (SD8) — a mode, so the two gestures never compete.
-		if c.Checkbox(ids.PrepareStr("wf-edit"), st.editRegions, "edit regions").SendRespVal(&st.editRegions).HasChanged() {
-			for i := range st.layers.Regions {
-				st.layers.Regions[i].Editable = st.editRegions
-			}
-		}
-	}
-	if st.deviceErr != "" {
-		c.Label("no output device: " + st.deviceErr).Selectable(false).Send()
-	} else if st.device {
-		// An output whose samples are played elsewhere may have nobody
-		// listening yet; the playhead moves all the same.
-		if yes, reason := audioout.Audible(st.tr.Sink()); !yes {
-			c.Label("silent: " + reason).Selectable(false).Send()
-		}
-	}
-	for range c.HorizontalTop().KeepIter() {
-		if c.Button(ids.PrepareStr("wf-12h"), c.Atoms().Text(icons.PhClock+" Twelve hours").Keep()).SendResp().HasPrimaryClicked() {
-			st.openTwelveHours()
-		}
-		c.TextEdit(ids.PrepareStr("wf-path"), st.path, false).HintText("path to a recording (wav, flac, mp3, opus, …)").DesiredWidth(420).SendRespVal(&st.path)
-		if c.Button(ids.PrepareStr("wf-open"), c.Atoms().Text(icons.PhFolderOpen+" Open").Keep()).SendResp().HasPrimaryClicked() {
-			st.openFile()
-		}
-	}
-	if st.openErr != "" {
-		c.Label("open failed: " + st.openErr).Selectable(false).Send()
-	}
-	c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
-
-	// A button above may have swapped the track; draw the current player,
-	// the lanes locked under it (SD8) and the minimap (SD10).
-	p = st.player
+	// The lanes are locked under the player (SD8), the minimap under both
+	// (SD10).
 	ev := p.RenderFillWidth(waveformDemoHeight, waveformDemoWidth)
 	if ev.RegionEdit != nil {
 		e := ev.RegionEdit
@@ -452,6 +360,9 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 	} else if ev.MarkerClicked >= 0 {
 		st.lastLayerClick = fmt.Sprintf("marker %d", ev.MarkerClicked)
 	}
+	if f, ok := p.Clicked(); ok {
+		st.lastClick, st.hasClick = f, true
+	}
 	if st.lanes != nil {
 		st.lanes.Render(p)
 	}
@@ -466,15 +377,73 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 		if bp.TotalFrames > 0 {
 			frac = float32(float64(bp.BuiltFrames) / float64(bp.TotalFrames))
 		}
-		note := "peaks building in the background"
+		note := "reading the track to draw it"
 		if bp.Err != nil {
 			note = "build stopped: " + bp.Err.Error()
 		}
-		if jobprogress.Render(jobprogress.Input{Title: "peaks", Fraction: frac, EtaMs: bp.EtaMs, Note: note, Ids: ids, ScopeKey: "wf-cancel-build", Cancel: true}).CancelClicked {
+		if jobprogress.Render(jobprogress.Input{Title: "Waveform", Fraction: frac, EtaMs: bp.EtaMs, Note: note, Ids: ids, ScopeKey: "wf-cancel-build", Cancel: true}).CancelClicked {
 			st.tr.CancelBuild()
 		}
 	}
 
+	st.renderTrackControls(ids)
+	for range c.CollapsingHeader(ids.PrepareStr("wf-readings"), c.WidgetText().Text("Readings").Keep()).KeepIter() {
+		st.renderReadings(ids, bp)
+	}
+}
+
+// renderTrackControls is what the demo adds to the player: whether a drag
+// edits, where the sound goes, and which track is open.
+func (st *waveformDemoState) renderTrackControls(ids *c.WidgetIdStack) {
+	sectionhead.New("Track").Send()
+	for range c.HorizontalWrapped().KeepIter() {
+		c.Label("Recording").Selectable(false).Send()
+		c.TextEdit(ids.PrepareStr("wf-path"), st.path, false).AccessibleName("Path to a recording").
+			HintText("path to a file (wav, flac, mp3, opus, …)").DesiredWidth(360).SendRespVal(&st.path)
+		if c.Button(ids.PrepareStr("wf-open"), c.Atoms().Text(icons.PhFolderOpen+" Open").Keep()).SendResp().HasPrimaryClicked() {
+			st.openFile()
+		}
+		if c.Button(ids.PrepareStr("wf-12h"), c.Atoms().Text(icons.PhClock+" Open 12 hours of test signal").Keep()).Kind(c.ButtonKindGhost).SendResp().HasPrimaryClicked() {
+			st.openTwelveHours()
+		}
+	}
+	if st.openErr != "" {
+		c.Label("The recording cannot be opened: " + st.openErr).Wrap().Send()
+	}
+	for range c.HorizontalWrapped().KeepIter() {
+		if c.Checkbox(ids.PrepareStr("wf-device"), st.device, "Play through the output device").SendRespVal(&st.device).HasChanged() {
+			st.setDevice()
+		}
+		// With editing off a drag pans; on, a drag on a region moves or
+		// resizes it (SD8) — a mode, so the two gestures never compete.
+		if c.Checkbox(ids.PrepareStr("wf-edit"), st.editRegions, "Drag regions to edit them").SendRespVal(&st.editRegions).HasChanged() {
+			for i := range st.layers.Regions {
+				st.layers.Regions[i].Editable = st.editRegions
+			}
+		}
+	}
+	if st.deviceErr != "" {
+		c.Label("No output device: " + st.deviceErr).Wrap().Send()
+	} else if st.device {
+		// An output whose samples are played elsewhere may have nobody
+		// listening yet; the playhead moves all the same.
+		if yes, reason := audioout.Audible(st.tr.Sink()); !yes {
+			c.Label("Silent: " + reason).Wrap().Send()
+		}
+	}
+}
+
+// renderReadings is what the player reports, in numbers: for whoever builds
+// on the widget, and for the scenes that check it.
+func (st *waveformDemoState) renderReadings(ids *c.WidgetIdStack, bp audiotrack.BuildProgress) {
+	p := st.player
+	// A fixed zoom, so a drag of N pixels is a known offset: at 48 kHz, 480
+	// frames per pixel is 10 ms per pixel.
+	if c.Button(ids.PrepareStr("wf-zoom-10ms"), c.Atoms().Text("Zoom to 10 ms per pixel").Keep()).Kind(c.ButtonKindGhost).SendResp().HasPrimaryClicked() {
+		v := p.View()
+		v.FramesPerPx = 480
+		p.SetView(v)
+	}
 	state := "paused"
 	if p.IsPlaying() {
 		state = "playing"
@@ -493,10 +462,6 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 		hover = "hover: " + p.FormatOffset(f)
 	}
 	c.Label(hover).Selectable(false).Send()
-	if f, ok := p.Clicked(); ok {
-		st.lastClick = f
-		st.hasClick = true
-	}
 	click := "clicked: —"
 	if st.hasClick {
 		click = "clicked: " + p.FormatOffset(st.lastClick)

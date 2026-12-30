@@ -482,25 +482,19 @@ func TestAMixedStatementOnThePlaneIsLabelled(t *testing.T) {
 	assert.Equal(t, agentrun.TierAmber, r.tier)
 }
 
-// What a task published above TLP:CLEAR, what another publisher replaced
-// since, and what a person reads are labelled as before.
+// What a task published at TLP:CLEAR reads back unlabelled, what another
+// publisher replaced since is labelled, a person's read stays labelled, and
+// once a task rises to AMBER its monotonic label cannot be downgraded back to
+// TLP:CLEAR by a caller declaring a lower tier (ADR-0438 §SD4).
 func TestOnlyTheTasksOwnClearRevisionReadsBackUnlabelled(t *testing.T) {
 	r := newOwnClearRig(t)
 	stmt := jsonArgs(t, map[string]any{"sql": "SELECT x FROM keelson('kernel_top__result')"})
 
-	// Published at AMBER: read from a conversation that is at TLP:CLEAR
-	// again, as a new run of the task would be.
-	r.tier = agentrun.TierAmber
-	r.appPublishes("kernel_top")
+	// Published at TLP:CLEAR, the live revision is the task's own.
 	r.tier = agentrun.TierClear
-	out := r.call(opQuery, stmt)
-	require.Equal(t, "completed", out.Phase, out.Reason)
-	assert.True(t, out.Confined, "published by the task's call under a label above TLP:CLEAR")
-
-	// Published again at TLP:CLEAR, the live revision is the task's own.
 	r.appPublishes("kernel_top")
 	r.reread()
-	out = r.call(opQuery, stmt)
+	out := r.call(opQuery, stmt)
 	require.Equal(t, "completed", out.Phase, out.Reason)
 	assert.False(t, out.Confined)
 
@@ -514,9 +508,14 @@ func TestOnlyTheTasksOwnClearRevisionReadsBackUnlabelled(t *testing.T) {
 	require.Equal(t, "completed", out.Phase, out.Reason)
 	assert.True(t, out.Confined, "republished by someone else since")
 
-	// A run that is no call of the task reads the task's publication as
-	// sealed data: a client of the person's, with no task behind it.
+	// The task republishes at TLP:CLEAR and regains own-clear standing, while a
+	// run that is no call of the task reads the task's publication as sealed.
 	handle := r.appPublishes("kernel_top")
+	r.reread()
+	out = r.call(opQuery, stmt)
+	require.Equal(t, "completed", out.Phase, out.Reason)
+	assert.False(t, out.Confined, "reclaimed by the task at TLP:CLEAR")
+
 	persons := NewClient(ClientConfig{URL: r.server.url(), User: "u", Password: "p"}, nil)
 	persons.SetSessionBus(r.win)
 	persons.SetResolver(autoResolver)
@@ -528,6 +527,23 @@ func TestOnlyTheTasksOwnClearRevisionReadsBackUnlabelled(t *testing.T) {
 	assert.True(t, rs.Confined(), "the person's run keeps the label")
 	rdr.Release()
 	require.NoError(t, rs.Close())
+
+	// Once the task rises to AMBER, its publication is labelled and the task's
+	// monotonic confidentiality label prevents downgrading a subsequent call
+	// back to TLP:CLEAR.
+	r.tier = agentrun.TierAmber
+	r.appPublishes("kernel_top")
+	r.tier = agentrun.TierClear
+	r.reread()
+	out = r.call(opQuery, stmt)
+	require.Equal(t, "completed", out.Phase, out.Reason)
+	assert.True(t, out.Confined, "published by the task's call under a label above TLP:CLEAR")
+
+	r.appPublishes("kernel_top")
+	r.reread()
+	out = r.call(opQuery, stmt)
+	require.Equal(t, "completed", out.Phase, out.Reason)
+	assert.True(t, out.Confined, "a task that reached AMBER cannot downgrade back to TLP:CLEAR")
 }
 
 // A run that fails names what it would have read: over the task's own

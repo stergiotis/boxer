@@ -62,7 +62,7 @@ func newFixture(t *testing.T) (f *fixture) {
 	require.NoError(t, err)
 	require.NoError(t, w.Start(context.Background()))
 	t.Cleanup(w.Stop)
-	f.consumer = wb.NewClient(bus.NewClient("apps/consumer", wb.ClientCaps()))
+	f.consumer = wb.NewClient(bus.NewClient("apps/consumer", wb.ClientCapsFor("mgr.")))
 	// The tables answer empty: the fixture is about the verbs, and a
 	// window that reads nothing must still refresh clean.
 	stubTables(t, bus, func(table string, _ string) any {
@@ -291,13 +291,60 @@ func TestListRecord(t *testing.T) {
 	assert.NotSame(t, rec, inst.listRecord(jobsRecKey{refreshed: at, kind: "x", n: 1}, jobs), "a filter rebuilds it")
 	defer inst.listRec.Release()
 
-	cols := jobGridColumns(jobs, at)
+	cols := jobGridColumns(jobs, at, allJobWidths(), false)
 	attempt := cols[4].Cell(0)
 	assert.Equal(t, "1/3", attempt.Text, "the cell shows the job's text; the record holds the attempt to sort by")
 	assert.False(t, attempt.LeftAlign, "numbers centre")
 	state := cols[0].Cell(0)
 	assert.True(t, state.Toned, "the state cell keeps its tone")
 	assert.True(t, state.LeftAlign)
+}
+
+func allJobWidths() (w [jobColumnCount]float32) {
+	for i, col := range jobColumns {
+		w[i] = col.width
+	}
+	return
+}
+
+// The list has the columns its pane has room for: the four a person scans for
+// always, and nothing past the pane's edge.
+func TestJobWidths(t *testing.T) {
+	kind, subject := textWidth("tender.download"), textWidth("digest-2026-12-32")
+	sum := func(w [jobColumnCount]float32) (s float32) {
+		for _, x := range w {
+			s += x
+		}
+		return
+	}
+	for _, tc := range []struct {
+		pane  float32
+		last  int
+		brief bool
+	}{{400, jobWhen, true}, {460, jobWhen, true}, {540, jobWhen, false}, {640, jobAttempt, false}, {880, jobError, false}, {1600, jobRun, false}} {
+		w, brief := jobWidths(tc.pane, kind, subject)
+		assert.Equal(t, tc.brief, brief, "%v", tc.pane)
+		assert.LessOrEqual(t, sum(w), tc.pane-gridMargin+0.1, "%v", tc.pane)
+		for i := range w {
+			assert.Equal(t, i <= tc.last, w[i] > 0, "%v: %s", tc.pane, jobColumns[i].header)
+		}
+	}
+	w, _ := jobWidths(2000, textWidth(strings.Repeat("x", 500)), subject)
+	assert.EqualValues(t, nameMax, w[jobKind], "one long name does not take the list")
+}
+
+// A worker's row keeps who it is and what it does; the foot says the rest.
+func TestWorkerWidthsAndWords(t *testing.T) {
+	host, doing := textWidth("cell-a"), textWidth("this process: takes no jobs")
+	w := workerWidths(368, host, doing)
+	assert.Zero(t, w[workerKinds])
+	assert.LessOrEqual(t, w[workerHost]+w[workerDoing], float32(368-gridMargin))
+	w = workerWidths(1000, host, doing)
+	assert.Positive(t, w[workerRun])
+
+	assert.Equal(t, []string{"Takes a, b from every queue, at most 2 of a kind at once.", "Run r1, started Sep 15 09:00:00.000 UTC"},
+		workerSays(workerRow{RunId: "r1", Kinds: []string{"a", "b"}, MaxWorkers: 2, StartedAt: "2026-09-15T09:00:00Z"}))
+	assert.Equal(t, "Takes no kind of job from q, at most 1 of a kind at once.", workerSays(workerRow{Queues: []string{"q"}, MaxWorkers: 1})[0])
 }
 
 // A dragged width survives the app: observed after the settle window, it
@@ -310,7 +357,7 @@ func TestColumnWidthsPersist(t *testing.T) {
 	res, err := colwidth.New(t.Context(), store, colwidth.Opts{AppId: appId, MinPoints: minW, MaxPoints: maxW, Debounce: time.Millisecond})
 	require.NoError(t, err)
 	require.NoError(t, res.Load())
-	cols := recordtable.WidthColumns(jobsSchema, jobGridColumns(nil, time.Now()), "", false)
+	cols := recordtable.WidthColumns(jobsSchema, jobGridColumns(nil, time.Now(), allJobWidths(), false), "", false)
 	// A column's identity is its header and its type, not its place, so a
 	// width dragged before the columns were reordered is still found.
 	assert.Equal(t, []colwidth.Column{
@@ -368,7 +415,7 @@ func TestSplitState(t *testing.T) {
 	// is re-asserted for two frames.
 	exact, w = s.frame(700, true, 300, true)
 	assert.True(t, exact)
-	assert.Equal(t, float32(300), w, "drawn clamped so the detail keeps its minimum")
+	assert.Equal(t, float32(700-minDetail), w, "drawn clamped so the detail keeps its minimum")
 	exact, _ = s.frame(700, true, 290, true)
 	assert.True(t, exact)
 	exact, _ = s.frame(700, true, 290, true)
@@ -387,7 +434,7 @@ func TestSplitState(t *testing.T) {
 	assert.False(t, exact)
 	exact, w = narrow.frame(880, true, 640, true)
 	assert.True(t, exact)
-	assert.Equal(t, float32(480), w)
+	assert.Equal(t, float32(880-minDetail), w)
 	assert.Equal(t, float32(defaultSplit), narrow.Width)
 
 	assert.Equal(t, "540.0", string(encodeSplit(540)))
@@ -554,11 +601,39 @@ func TestTrailRecord(t *testing.T) {
 	defer inst.trailRec.Release()
 	assert.Equal(t, int64(1), inst.trailRec.NumRows())
 
-	cols := trailGridColumns(events)
+	cols := trailGridColumns(events, trailWidths(1000))
 	assert.Equal(t, "2", cols[2].Cell(0).Text)
 	assert.False(t, cols[2].Cell(0).LeftAlign, "numbers centre")
 	assert.True(t, cols[1].Cell(0).Toned, "the state cell keeps its tone")
-	assert.Equal(t, "boom", cols[4].Cell(0).Text, "the error cell shows the first line")
+	assert.Equal(t, "boom", cols[3].Cell(0).Text, "the error's first line goes before the note")
+	assert.Equal(t, "boom\nmore\nn", cols[3].Cell(0).Hover)
+}
+
+// The trail has the columns its pane has room for and never scrolls sideways.
+func TestTrailWidths(t *testing.T) {
+	for _, tc := range []struct {
+		pane      float32
+		note, run bool
+	}{{0, false, false}, {368, false, false}, {500, true, false}, {760, true, true}, {1400, true, true}} {
+		w := trailWidths(tc.pane)
+		assert.Equal(t, tc.note, w[trailNote] > 0, "%v", tc.pane)
+		assert.Equal(t, tc.run, w[trailRun] > 0, "%v", tc.pane)
+		var sum float32
+		for _, x := range w {
+			sum += x
+		}
+		if tc.pane > 0 {
+			assert.LessOrEqual(t, sum, tc.pane-gridMargin, "%v", tc.pane)
+		}
+		assert.Len(t, trailGridColumns(&eventCols{}, w), 3+btoi(tc.note)+btoi(tc.run))
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // With no worker on the bus the list read fails: a condition on the board

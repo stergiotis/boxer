@@ -271,10 +271,10 @@ func (inst *Store) AppendApplied(ctx context.Context, h t.PatchHash) (err error)
 // batch. A crash mid-write leaves a prefix of whole lines plus at most one
 // torn line, which Open repairs.
 func (inst *Store) AppendAppliedBatch(ctx context.Context, hs []t.PatchHash) (err error) {
-	if len(hs) == 0 {
+	if err = inst.checkLog(); err != nil {
 		return
 	}
-	if err = inst.checkLog(); err != nil {
+	if len(hs) == 0 {
 		return
 	}
 	f, oerr := os.OpenFile(inst.appliedPath(), os.O_WRONLY|os.O_APPEND, 0o644)

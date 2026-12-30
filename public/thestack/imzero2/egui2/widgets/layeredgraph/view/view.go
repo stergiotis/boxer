@@ -12,9 +12,17 @@
 // shapes in Go over the widget's one canvas, so hover and click on nodes and
 // edges are reported back without a sense region per element (ADR-0228 §SD6).
 // The reported interaction is from the previous frame (immediate-mode
-// one-frame lag). What the Go pick cannot give a node — a tooltip at the
-// pointer, an accessible name, keyboard focus — a host asks for through
-// RenderOpts.NodeRegion, which declares a hit region per node (ADR-0149).
+// one-frame lag).
+//
+// With a ViewState the drawing is operated the way graphview is: a drag pans,
+// ctrl+scroll zooms at the pointer, a double-click on empty canvas shows the
+// whole graph again, and while it has the keyboard the arrows go from node to
+// node, Space clicks one, Escape lets go of the selection and Home shows the
+// whole graph (keys.go).
+//
+// The nodes of a graph that is not too large carry their labels as accessible
+// names, and an edge says at the pointer which nodes it joins (regions.go). A host that has more to say about
+// a node declares the regions itself, through RenderOpts.NodeRegion.
 package view
 
 import (
@@ -26,6 +34,7 @@ import (
 	cam "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/camera"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/layeredgraph"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/spatialnav"
 )
 
 // Style holds the colours and metrics used to paint a Layout. A zero Style is
@@ -96,8 +105,9 @@ func DefaultStyle() Style {
 type RenderOpts struct {
 	Style Style
 	// CanvasW/CanvasH: target canvas size in pixels. When both are > 0 the
-	// layout is scaled uniformly to fit and centred. When 0, the canvas is the
-	// layout's natural bounding box.
+	// layout is scaled uniformly to fit and centred, but enlarged no further
+	// than maxFitLabelPx. When 0, the canvas is the layout's natural bounding
+	// box.
 	CanvasW, CanvasH float32
 	// MinLabelPx, when > 0, stops fitting from shrinking node labels below
 	// this many pixels: a layout that would be fitted smaller is drawn at the
@@ -133,10 +143,23 @@ type RenderOpts struct {
 	// Style.Rounding, so a hairline stays a hairline when the drawing is
 	// scaled down to fit. Optional.
 	EdgeWidth func(e *layeredgraph.EdgeLayout) (w float32, ok bool)
+	// Selected is the id of the node the host has selected, "" for none. The
+	// node, the edges that meet it and the nodes at their other ends keep
+	// their strength and everything else recedes, so that a selection in a
+	// dense graph can be read; a node without edges makes nothing recede. The
+	// node's own mark is the host's, through NodeFill, and an edge that
+	// EdgeStroke gives a colour keeps it.
+	Selected string
+	// SpreadRanks moves the ranks apart where the canvas has room to spare in
+	// the direction the graph grows in (layeredgraph.Spread). It applies only
+	// when CanvasW and CanvasH are set, and is not meant for use with
+	// MinLabelPx, whose drawing runs past the canvas as it is.
+	SpreadRanks bool
 	// State, when non-nil, enables interactive pan/zoom: Render reads pointer
-	// drag (pan) and the zoom gesture (Ctrl+scroll / pinch / +/-) over the
-	// canvas and updates it in place. The caller holds one ViewState per graph
-	// across frames and passes its address. Nil keeps the static fit-to-view.
+	// drag (pan), the zoom gesture (Ctrl+scroll / pinch / +/-) and the
+	// double-click over the canvas, and the keys while the drawing is focused,
+	// and updates it in place. The caller holds one ViewState per graph across
+	// frames and passes its address. Nil keeps the static fit-to-view.
 	State *ViewState
 	// NodeRegion, when set, gives each node it answers for a hit region over
 	// the node's painted shape (ADR-0149's hit regions): the region's Label
@@ -145,7 +168,9 @@ type RenderOpts struct {
 	// shows the tooltip at the pointer, above the page. Regions sense hover
 	// only, so the pick above still reports Hovered and Clicked, and a drag
 	// still pans; Enter or Space on a focused node is reported as a click on
-	// it. Returning ok=false declares none for that node. Optional.
+	// it. Returning ok=false declares none for that node. It replaces the
+	// names, the edge tooltip and all keys of this package, so the drawing has
+	// no keyboard then unless the host makes nodes Focusable. Optional.
 	NodeRegion func(id string) (r NodeRegion, ok bool)
 }
 
@@ -167,6 +192,49 @@ type ViewState struct {
 	lastPtrX float32
 	lastPtrY float32
 	dragging bool
+
+	// cursor is the node the keyboard is on, by id so that it survives a new
+	// layout. byClick says that a click put it there and no key has been
+	// pressed since.
+	cursor  string
+	byClick bool
+	focused bool
+	spread  spreadCache
+}
+
+// showAll goes back to the fitted view.
+func (vs *ViewState) showAll() { vs.Zoom, vs.PanX, vs.PanY = 1, 0, 0 }
+
+// zoomAt multiplies the zoom by factor, within its limits, and keeps the canvas
+// point (x, y) over the same place of the drawing in a canvas centred on
+// (ccx, ccy).
+func (vs *ViewState) zoomAt(factor, x, y, ccx, ccy float64) {
+	z := vs.Zoom
+	vs.Zoom = min(max(z*factor, minUserZoom), maxUserZoom)
+	f := vs.Zoom / z
+	vs.PanX = (x-ccx)*(1-f) + vs.PanX*f
+	vs.PanY = (y-ccy)*(1-f) + vs.PanY*f
+}
+
+// minUserZoom and maxUserZoom bound the user's zoom, a multiple of the fit.
+const (
+	minUserZoom = 0.2
+	maxUserZoom = 5.0
+)
+
+// spreadCache is the last spread layout: Spread copies the layout, and its
+// inputs change only with a new layout or a resized pane.
+type spreadCache struct {
+	src  *layeredgraph.Layout
+	w, h float32
+	out  *layeredgraph.Layout
+}
+
+func (sc *spreadCache) of(lay *layeredgraph.Layout, w, h float32) *layeredgraph.Layout {
+	if sc.out == nil || sc.src != lay || sc.w != w || sc.h != h {
+		*sc = spreadCache{src: lay, w: w, h: h, out: layeredgraph.Spread(lay, float64(w), float64(h))}
+	}
+	return sc.out
 }
 
 // Magnitude stroke widths, in pixels. The minimum is the default edge stroke,
@@ -237,6 +305,9 @@ type RenderResult struct {
 	// HoveredEdge and ClickedEdge are edge IDs (layeredgraph.EdgeLayout.ID).
 	HoveredEdge string
 	ClickedEdge string
+	// Cleared reports a click on empty canvas, or Escape, while
+	// RenderOpts.Selected named a node: the gesture that lets go of it.
+	Cleared bool
 }
 
 // Render paints lay and returns hover/click hit-testing. idBase namespaces
@@ -256,18 +327,13 @@ func Render(idBase uint64, lay *layeredgraph.Layout, opts RenderOpts) RenderResu
 		st = DefaultStyle()
 	}
 
-	sm := c.CurrentApplicationState.StateManager
-	// The floor is the scale at which a node label of the layout's font —
-	// the smallest a node is laid out at — reaches MinLabelPx.
-	var minScale float64
-	if opts.MinLabelPx > 0 {
-		labelPt := float64(st.NodeFontSize)
-		if lay.FontSize > 0 {
-			labelPt = lay.FontSize
+	if opts.SpreadRanks {
+		if opts.State != nil {
+			lay = opts.State.spread.of(lay, opts.CanvasW, opts.CanvasH)
+		} else {
+			lay = layeredgraph.Spread(lay, float64(opts.CanvasW), float64(opts.CanvasH))
 		}
-		minScale = float64(opts.MinLabelPx) / labelPt
 	}
-	scale, offX, offY, canvasW, canvasH := fitFloor(lay, opts.CanvasW, opts.CanvasH, minScale)
 
 	// Wrap the whole render pass in an IdScope so canvas + per-node ids are
 	// regular stack-derived ids (not absolute ids). PaintCanvas/PaintSenseRegion
@@ -275,229 +341,312 @@ func Render(idBase uint64, lay *layeredgraph.Layout, opts RenderOpts) RenderResu
 	wis := c.NewWidgetIdStack()
 	var res RenderResult
 	for range c.IdScope(wis.PrepareHighEntropy(idBase)) {
-		// User pan/zoom (opt-in via opts.State) composes on top of fit-to-view as a
-		// single affine: screen = p*(scale*zoom) + offset, zoom about the canvas
-		// centre, then panned. Input is read from the previous frame's canvas
-		// response (drag) and the zoom-gesture register, both scoped to the canvas.
-		canvasHandle := widgethandle.Make(wis.PrepareStr("canvas").Derive())
-		canvasResp := sm.GetResponse(canvasHandle)
-		zoom, panX, panY := 1.0, 0.0, 0.0
-		if vs := opts.State; vs != nil {
-			resp := canvasResp
-			// ADR-0140: the wheel is scoped to this canvas by the .CaptureZoom() on
-			// the PaintCanvas below — GetCanvasWheel is non-identity only when the
-			// pointer was over us last frame, so there is no separate
-			// contains-pointer gate and no read of the global zoom register that a
-			// sibling canvas would also see.
-			if zd := sm.GetCanvasWheel(canvasHandle).Zoom; zd > 0 && zd != 1 {
-				z := vs.Zoom
-				if z <= 0 {
-					z = 1
-				}
-				vs.Zoom = min(max(z*float64(zd), 0.2), 5.0)
-			}
-			// Pan while the primary button is held after a press that began on this
-			// canvas. HasIsPointerButtonDown stays true even once the cursor leaves
-			// the rect, and we track the GLOBAL pointer (GetPointer) — not the
-			// per-canvas hover register — so the drag continues past the canvas edge
-			// and isn't clobbered by another canvas drained later in the frame.
-			gp := sm.GetPointer()
-			if resp.HasIsPointerButtonDown() && gp.Valid {
-				if vs.dragging {
-					vs.PanX += float64(gp.X - vs.lastPtrX)
-					vs.PanY += float64(gp.Y - vs.lastPtrY)
-				}
-				vs.dragging = true
-				vs.lastPtrX, vs.lastPtrY = gp.X, gp.Y
-			} else {
-				vs.dragging = false
-			}
-			if vs.Zoom <= 0 {
-				vs.Zoom = 1
-			}
-			zoom, panX, panY = vs.Zoom, vs.PanX, vs.PanY
+		if opts.State == nil || opts.NodeRegion != nil {
+			res = renderCanvas(wis, lay, &opts, st, keyInput{cursor: -1})
+			continue
 		}
-		// The fitted placement, the user's zoom about the canvas centre and
-		// the user's pan are one affine, which is what the shared camera is
-		// (ADR-0228 §SD5). The limits are opened wide because this view has
-		// never bounded its fit — a tiny layout in a large canvas scales as
-		// far as it must — and the user's zoom is bounded separately, above,
-		// as a multiplier.
-		ccx, ccy := float64(canvasW)/2, float64(canvasH)/2
-		cm := cam.Camera{
-			Zoom: float32(scale), PanX: float32(offX), PanY: float32(offY),
-			MinZoom: unboundedMinZoom, MaxZoom: unboundedMaxZoom,
+		kf := c.Frame(wis.PrepareStr("keys")).CaptureKeys(uint64(spatialnav.KeyMask(true, opts.Selected != "")))
+		ki := opts.State.applyKeys(kf.Id(), lay, opts.Selected)
+		for range kf.KeepIter() {
+			res = renderCanvas(wis, lay, &opts, st, ki)
 		}
-		cm.ZoomAround(float32(zoom), float32(ccx), float32(ccy))
-		cm.Translate(float32(panX), float32(panY))
-		escale := float64(cm.Zoom)
-		tf := func(p layeredgraph.Point) (x, y float32) {
-			return cm.ToScreen(float32(p.X), float32(p.Y))
+		if res.Clicked != "" && ki.clicked == "" {
+			// The Frame does not sense clicks, which would take them from the
+			// canvas, so the keyboard is asked for here.
+			opts.State.cursor, opts.State.byClick = res.Clicked, true
+			c.RequestFocus(kf.Id())
 		}
-		// The painted extent of every node, which the pick tests and the paint
-		// below reuses (ADR-0228 §SD6).
-		boxes := make([]nodeBox, len(lay.Nodes))
-		for i, n := range lay.Nodes {
-			cx, cy := tf(n.Center)
-			boxes[i] = nodeBox{
-				shape: n.Shape, cx: cx, cy: cy,
-				w: float32(n.W * escale), h: float32(n.H * escale),
-			}
-		}
+	}
+	return res
+}
 
-		// Hit-test in Go against the previous frame's input, over the one
-		// canvas, rather than with a sense region per node: the region form
-		// costs a ui.interact per node per frame and puts the priority rule in
-		// an emission order (ADR-0224 §SD3's reasoning, applied here by
-		// ADR-0228 §SD6). A widget that picks from registers is also one that
-		// can be hosted in a canvas it does not own.
-		//
-		// Each edge's colour and width come from the hooks first: the pick
-		// tolerates a wide stroke more, and the paint uses both.
-		edgeCols := make([]color.Color, len(lay.Edges))
-		edgeWidths := make([]float32, len(lay.Edges))
+// renderCanvas is Render inside the widget's scope: the input, the painting
+// and the canvas itself.
+func renderCanvas(wis *c.WidgetIdStack, lay *layeredgraph.Layout, opts *RenderOpts, st Style, ki keyInput) (res RenderResult) {
+	sm := c.CurrentApplicationState.StateManager
+	// The floor is the scale at which a node label of the layout's font —
+	// the smallest a node is laid out at — reaches MinLabelPx.
+	var minScale float64
+	if opts.MinLabelPx > 0 {
+		minScale = float64(opts.MinLabelPx) / labelPt(lay, st)
+	}
+	scale, offX, offY, canvasW, canvasH := fitFloor(lay, opts.CanvasW, opts.CanvasH, minScale)
+	if m := max(maxFitLabelPx/labelPt(lay, st), minScale); opts.CanvasW > 0 && opts.CanvasH > 0 && scale > m {
+		scale = m
+		offX, offY = (float64(canvasW)-lay.Width*m)/2, (float64(canvasH)-lay.Height*m)/2
+	}
+
+	// User pan/zoom (opt-in via opts.State) composes on top of fit-to-view as a
+	// single affine: screen = p*(scale*zoom) + offset, zoom about the canvas
+	// centre, then panned; a zoom at the pointer is one that also pans. Input
+	// is read from the previous frame's canvas response (drag) and the
+	// zoom-gesture register, both scoped to the canvas.
+	canvasHandle := widgethandle.Make(wis.PrepareStr("canvas").Derive())
+	canvasResp := sm.GetResponse(canvasHandle)
+	zoom, panX, panY := 1.0, 0.0, 0.0
+	ccx, ccy := float64(canvasW)/2, float64(canvasH)/2
+	px, py, posOk := canvasPointer(sm, canvasHandle)
+	if vs := opts.State; vs != nil {
+		if vs.Zoom <= 0 {
+			vs.Zoom = 1
+		}
+		resp := canvasResp
+		// ADR-0140: the wheel is scoped to this canvas by the .CaptureZoom() on
+		// the PaintCanvas below — GetCanvasWheel is non-identity only when the
+		// pointer was over us last frame, so there is no separate
+		// contains-pointer gate and no read of the global zoom register that a
+		// sibling canvas would also see.
+		if zd := sm.GetCanvasWheel(canvasHandle).Zoom; zd > 0 && zd != 1 {
+			x, y := ccx, ccy
+			if posOk {
+				x, y = float64(px), float64(py)
+			}
+			vs.zoomAt(float64(zd), x, y, ccx, ccy)
+		}
+		// Pan while the primary button is held after a press that began on this
+		// canvas. HasIsPointerButtonDown stays true even once the cursor leaves
+		// the rect, and we track the GLOBAL pointer (GetPointer) — not the
+		// per-canvas hover register — so the drag continues past the canvas edge
+		// and isn't clobbered by another canvas drained later in the frame.
+		gp := sm.GetPointer()
+		if resp.HasIsPointerButtonDown() && gp.Valid {
+			if vs.dragging {
+				vs.PanX += float64(gp.X - vs.lastPtrX)
+				vs.PanY += float64(gp.Y - vs.lastPtrY)
+			}
+			vs.dragging = true
+			vs.lastPtrX, vs.lastPtrY = gp.X, gp.Y
+		} else {
+			vs.dragging = false
+		}
+		zoom, panX, panY = vs.Zoom, vs.PanX, vs.PanY
+	}
+	// The fitted placement, the user's zoom about the canvas centre and
+	// the user's pan are one affine, which is what the shared camera is
+	// (ADR-0228 §SD5). The limits are opened wide because the fit and the
+	// user's zoom are bounded above.
+	cm := cam.Camera{
+		Zoom: float32(scale), PanX: float32(offX), PanY: float32(offY),
+		MinZoom: unboundedMinZoom, MaxZoom: unboundedMaxZoom,
+	}
+	cm.ZoomAround(float32(zoom), float32(ccx), float32(ccy))
+	cm.Translate(float32(panX), float32(panY))
+	if ki.moved {
+		// The keyboard may be on a node that is out of sight: follow it.
+		n := &lay.Nodes[ki.cursor]
+		x, y := cm.ToScreen(float32(n.Center.X), float32(n.Center.Y))
+		dx := spatialnav.Reveal(x, float32(n.W)*cm.Zoom/2, canvasW)
+		dy := spatialnav.Reveal(y, float32(n.H)*cm.Zoom/2, canvasH)
+		opts.State.PanX, opts.State.PanY = opts.State.PanX+float64(dx), opts.State.PanY+float64(dy)
+		cm.Translate(dx, dy)
+	}
+	escale := float64(cm.Zoom)
+	tf := func(p layeredgraph.Point) (x, y float32) {
+		return cm.ToScreen(float32(p.X), float32(p.Y))
+	}
+	// The painted extent of every node, which the pick tests and the paint
+	// below reuses (ADR-0228 §SD6).
+	boxes := make([]nodeBox, len(lay.Nodes))
+	for i, n := range lay.Nodes {
+		cx, cy := tf(n.Center)
+		boxes[i] = nodeBox{
+			shape: n.Shape, cx: cx, cy: cy,
+			w: float32(n.W * escale), h: float32(n.H * escale),
+		}
+	}
+
+	// Hit-test in Go against the previous frame's input, over the one
+	// canvas, rather than with a sense region per node: the region form
+	// costs a ui.interact per node per frame and puts the priority rule in
+	// an emission order (ADR-0224 §SD3's reasoning, applied here by
+	// ADR-0228 §SD6). A widget that picks from registers is also one that
+	// can be hosted in a canvas it does not own.
+	//
+	// Each edge's colour and width come from the hooks first: the pick
+	// tolerates a wide stroke more, and the paint uses both.
+	edgeCols := make([]color.Color, len(lay.Edges))
+	edgeWidths := make([]float32, len(lay.Edges))
+	declared := make([]bool, len(lay.Edges)) // the host gave it a colour
+	for i := range lay.Edges {
+		e := &lay.Edges[i]
+		edgeCols[i] = st.EdgeStroke
+		if opts.EdgeStroke != nil {
+			if c2, ok := opts.EdgeStroke(e); ok {
+				edgeCols[i], declared[i] = c2, true
+			}
+		}
+		edgeWidths[i] = st.EdgeStrokeW
+		if opts.EdgeWidth != nil {
+			if w, ok := opts.EdgeWidth(e); ok {
+				edgeWidths[i] = w
+			}
+		}
+	}
+
+	hovered, hoveredEdge, sharedEdge := -1, -1, false
+	if posOk && canvasResp.HasContainsPointer() {
+		hovered, hoveredEdge, sharedEdge = pickAt(boxes, lay.Edges, edgeWidths, tf, px, py)
+	}
+	clicked := canvasResp.HasPrimaryClicked()
+	if hovered >= 0 {
+		res.Hovered = lay.Nodes[hovered].ID
+		if clicked {
+			res.Clicked = res.Hovered
+		}
+	}
+	if hoveredEdge >= 0 {
+		res.HoveredEdge = lay.Edges[hoveredEdge].ID
+		if clicked {
+			res.ClickedEdge = res.HoveredEdge
+		}
+	}
+	if clicked && hovered < 0 && hoveredEdge < 0 {
+		res.Cleared = opts.Selected != ""
+		if vs := opts.State; vs != nil && canvasResp.HasDoubleClicked() {
+			vs.showAll()
+			c.RequestRepaint() // this frame is already placed
+		}
+	}
+	if ki.clicked != "" && res.Clicked == "" {
+		res.Clicked = ki.clicked
+	}
+	res.Cleared = res.Cleared || ki.cleared
+
+	// The keyboard's cursor stands in for the pointer.
+	on := hovered
+	if on < 0 && ki.shown {
+		on = ki.cursor
+	}
+	em := newEmphasis(lay, opts.Selected, on, hoveredEdge)
+
+	// Edge labels paint at the size the layout reserved for them, as
+	// node labels do; Style.EdgeFontSize is the fallback.
+	edgeFontPt := st.EdgeFontSize
+	if lay.EdgeFontSize > 0 {
+		edgeFontPt = float32(lay.EdgeFontSize)
+	}
+
+	// Edges first, so nodes paint over the spline ends; of the edges, those
+	// brought out last, so that none of the others crosses over them.
+	for _, front := range [...]bool{false, true} {
 		for i := range lay.Edges {
+			if em.edgeOut(i) != front {
+				continue
+			}
 			e := &lay.Edges[i]
-			edgeCols[i] = st.EdgeStroke
-			if opts.EdgeStroke != nil {
-				if c2, ok := opts.EdgeStroke(e); ok {
-					edgeCols[i] = c2
-				}
-			}
-			edgeWidths[i] = st.EdgeStrokeW
-			if opts.EdgeWidth != nil {
-				if w, ok := opts.EdgeWidth(e); ok {
-					edgeWidths[i] = w
-				}
-			}
-		}
-
-		px, py, posOk := canvasPointer(sm, canvasHandle)
-		hovered, hoveredEdge := -1, -1
-		if posOk && canvasResp.HasContainsPointer() {
-			hovered, hoveredEdge = pickAt(boxes, lay.Edges, edgeWidths, tf, px, py)
-		}
-		clicked := canvasResp.HasPrimaryClicked()
-		if hovered >= 0 {
-			res.Hovered = lay.Nodes[hovered].ID
-			if clicked {
-				res.Clicked = res.Hovered
-			}
-		}
-		if hoveredEdge >= 0 {
-			res.HoveredEdge = lay.Edges[hoveredEdge].ID
-			if clicked {
-				res.ClickedEdge = res.HoveredEdge
-			}
-		}
-
-		// Edge labels paint at the size the layout reserved for them, as
-		// node labels do; Style.EdgeFontSize is the fallback.
-		edgeFontPt := st.EdgeFontSize
-		if lay.EdgeFontSize > 0 {
-			edgeFontPt = float32(lay.EdgeFontSize)
-		}
-
-		// Edges first, so nodes paint over the spline ends.
-		for i := range lay.Edges {
-			e := &lay.Edges[i]
-			col := edgeCols[i]
-			if i == hoveredEdge {
-				col = st.Highlight
-			}
-			drawEdge(e, tf, col, edgeWidths[i], st)
+			col, w := em.edgeStroke(i, edgeCols[i], edgeWidths[i], declared[i], i == hoveredEdge, st)
+			drawEdge(e, tf, col, w, st)
 			// The middle label has room reserved for it by the layout, so
 			// it paints with its edge, under the nodes.
 			if e.LabelPos != nil && e.Label != "" {
 				lx, ly := tf(*e.LabelPos)
-				paintLabel(lx, ly, 1, e.Label, edgeFontPt*float32(escale), st.EdgeText)
+				paintLabel(lx, ly, 1, e.Label, edgeFontPt*float32(escale), em.edgeInk(i, st))
 			}
 		}
-
-		// Nodes. Paint node labels at the layout's font size when the engine
-		// reported one, so the text matches the boxes it was sized to fit;
-		// Style.NodeFontSize is the fallback for a Layout without one.
-		nodeFontPt := st.NodeFontSize
-		if lay.FontSize > 0 {
-			nodeFontPt = float32(lay.FontSize)
-		}
-		for i, n := range lay.Nodes {
-			b := boxes[i]
-			cx, cy, w, h := b.cx, b.cy, b.w, b.h
-			// A node whose weight scaled its font was laid out at that size,
-			// so paint it there — the same no-drift reason the layout-wide
-			// size wins over the style's (ADR-0167 §SD3).
-			fontPt := nodeFontPt
-			if n.FontSize > 0 {
-				fontPt = float32(n.FontSize)
-			}
-			fill := st.NodeFill
-			if opts.NodeFill != nil {
-				if c2, ok := opts.NodeFill(n.ID); ok {
-					fill = c2
-				}
-			}
-			txt := st.NodeText
-			if opts.NodeText != nil {
-				if c2, ok := opts.NodeText(n.ID); ok {
-					txt = c2
-				}
-			}
-			if n.IsRowNode() {
-				drawRowNode(&lay.Nodes[i], b, tf, fontPt*float32(escale), float32(escale), st, opts.RowFill, fill, txt, i == hovered)
-				continue
-			}
-			drawNode(n.Shape, cx, cy, w, h, st, fill, i == hovered)
-			paintLabel(cx, cy, 1, n.Label, fontPt*float32(escale), txt)
-		}
-
-		// End labels last: the engine places them without reserving room, so
-		// one may overlap a node, and painted under it it would be cut off.
-		for i := range lay.Edges {
-			e := &lay.Edges[i]
-			for _, l := range [...]struct {
-				pos  *layeredgraph.Point
-				text string
-			}{{e.HeadLabelPos, e.HeadLabel}, {e.TailLabelPos, e.TailLabel}} {
-				if l.pos != nil && l.text != "" {
-					lx, ly := tf(*l.pos)
-					paintLabel(lx, ly, 1, l.text, edgeFontPt*float32(escale), st.EdgeText)
-				}
-			}
-		}
-
-		// Hit regions, keyed on the node id so focus survives a re-layout
-		// that reorders the nodes. They are resolved after the last paint
-		// command, so declaring them here, after the paint, changes no
-		// z-order.
-		if opts.NodeRegion != nil {
-			for range c.IdScope(wis.PrepareStr("regions")) {
-				for i, n := range lay.Nodes {
-					r, ok := opts.NodeRegion(n.ID)
-					if !ok {
-						continue
-					}
-					if declareRegion(wis.PrepareStr(n.ID), boxes[i], r).HasPrimaryClicked() && res.Clicked == "" {
-						res.Clicked = n.ID
-					}
-				}
-			}
-		}
-
-		// Drain into the canvas, which senses in every case: it carries the
-		// hover and the click the per-node regions used to, and the drag and
-		// the wheel when pan/zoom is on.
-		cv := c.PaintCanvas(wis.PrepareStr("canvas"), canvasW, canvasH).
-			Background(st.Background).Sense(true, true, true)
-		if opts.State != nil {
-			// CaptureZoom (ADR-0140) scopes the zoom gesture to this canvas; Render
-			// reads it back via GetCanvasWheel. Scroll is left uncaptured — pan is
-			// drag-based, so plain wheel stays free for an enclosing pane.
-			cv = cv.CaptureZoom()
-		}
-		cv.Send()
 	}
 
+	// Nodes. Paint node labels at the layout's font size when the engine
+	// reported one, so the text matches the boxes it was sized to fit;
+	// Style.NodeFontSize is the fallback for a Layout without one.
+	nodeFontPt := st.NodeFontSize
+	if lay.FontSize > 0 {
+		nodeFontPt = float32(lay.FontSize)
+	}
+	for i, n := range lay.Nodes {
+		b := boxes[i]
+		cx, cy, w, h := b.cx, b.cy, b.w, b.h
+		// A node whose weight scaled its font was laid out at that size,
+		// so paint it there — the same no-drift reason the layout-wide
+		// size wins over the style's (ADR-0167 §SD3).
+		fontPt := nodeFontPt
+		if n.FontSize > 0 {
+			fontPt = float32(n.FontSize)
+		}
+		fill := st.NodeFill
+		if opts.NodeFill != nil {
+			if c2, ok := opts.NodeFill(n.ID); ok {
+				fill = c2
+			}
+		}
+		txt := st.NodeText
+		if opts.NodeText != nil {
+			if c2, ok := opts.NodeText(n.ID); ok {
+				txt = c2
+			}
+		}
+		nst, rowFill := st, opts.RowFill
+		if em.quietNode(i) {
+			fill, txt = recede(fill, st.Background), recede(txt, st.Background)
+			nst = st.receded()
+			if rowFill != nil {
+				rowFill = func(nodeID, rowID string) (col color.Color, ok bool) {
+					col, ok = opts.RowFill(nodeID, rowID)
+					return recede(col, st.Background), ok
+				}
+			}
+		}
+		ring := i == on
+		if n.IsRowNode() {
+			drawRowNode(&lay.Nodes[i], b, tf, fontPt*float32(escale), float32(escale), nst, rowFill, fill, txt, ring)
+			continue
+		}
+		drawNode(n.Shape, cx, cy, w, h, nst, fill, ring)
+		paintLabel(cx, cy, 1, n.Label, fontPt*float32(escale), txt)
+	}
+
+	// End labels last: the engine places them without reserving room, so
+	// one may overlap a node, and painted under it it would be cut off.
+	for i := range lay.Edges {
+		e := &lay.Edges[i]
+		for _, l := range [...]struct {
+			pos  *layeredgraph.Point
+			text string
+		}{{e.HeadLabelPos, e.HeadLabel}, {e.TailLabelPos, e.TailLabel}} {
+			if l.pos != nil && l.text != "" {
+				lx, ly := tf(*l.pos)
+				paintLabel(lx, ly, 1, l.text, edgeFontPt*float32(escale), em.edgeInk(i, st))
+			}
+		}
+	}
+
+	// Hit regions, keyed on the node id so focus survives a re-layout
+	// that reorders the nodes. They are resolved after the last paint
+	// command, so declaring them here, after the paint, changes no
+	// z-order.
+	if opts.NodeRegion != nil {
+		for range c.IdScope(wis.PrepareStr("regions")) {
+			for i, n := range lay.Nodes {
+				r, ok := opts.NodeRegion(n.ID)
+				if !ok {
+					continue
+				}
+				if declareRegion(wis.PrepareStr(n.ID), boxes[i], r).HasPrimaryClicked() && res.Clicked == "" {
+					res.Clicked = n.ID
+				}
+			}
+		}
+	} else {
+		dragging := opts.State != nil && opts.State.dragging
+		declareNames(wis, lay, boxes)
+		tip := ""
+		if !dragging && !sharedEdge {
+			tip = pointerTip(lay, hovered, hoveredEdge, labelPt(lay, st), escale)
+		}
+		declareTip(wis, canvasW, canvasH, tip)
+	}
+
+	// Drain into the canvas, which senses in every case: it carries the
+	// hover and the click the per-node regions used to, and the drag and
+	// the wheel when pan/zoom is on.
+	cv := c.PaintCanvas(wis.PrepareStr("canvas"), canvasW, canvasH).
+		Background(st.Background).Sense(true, true, true)
+	if opts.State != nil {
+		// CaptureZoom (ADR-0140) scopes the zoom gesture to this canvas; Render
+		// reads it back via GetCanvasWheel. Scroll is left uncaptured — pan is
+		// drag-based, so plain wheel stays free for an enclosing pane.
+		cv = cv.CaptureZoom()
+	}
+	cv.Send()
 	return res
 }
 
@@ -547,6 +696,28 @@ func fitFloor(lay *layeredgraph.Layout, targetW, targetH float32, minScale float
 	offX = (float64(targetW) - w*scale) / 2
 	offY = (float64(targetH) - h*scale) / 2
 	return scale, offX, offY, targetW, targetH
+}
+
+// maxFitLabelPx is the size of a node's label past which fitting enlarges a
+// layout no further, so that a graph of a node or two does not fill the canvas.
+const maxFitLabelPx = 24
+
+// labelPt is the font size the layout's node labels were laid out at.
+func labelPt(lay *layeredgraph.Layout, st Style) float64 {
+	if lay.FontSize > 0 {
+		return lay.FontSize
+	}
+	return float64(st.NodeFontSize)
+}
+
+// FullHeight is the height past which a canvas of width w draws lay no larger,
+// for a host that sizes the canvas by the layout. It assumes the default style.
+func FullHeight(lay *layeredgraph.Layout, w float32) float32 {
+	if lay == nil || lay.Width <= 0 || lay.Height <= 0 {
+		return 0
+	}
+	largest := maxFitLabelPx / labelPt(lay, DefaultStyle()) / (1 - 2*fitPad)
+	return float32(lay.Height * min(float64(w)/lay.Width, largest))
 }
 
 // nodeBox is one node's painted extent in canvas pixels. The pick tests the

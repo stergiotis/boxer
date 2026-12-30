@@ -16,15 +16,16 @@ dashboard performs, and it is always a click.
 
 ## The captures
 
-One row per kind, in this order:
+One row per kind, with its capture, *Open in play* once there is one, and what the
+profile answers. In this order:
 
 - **CPU (10 s)** — samples the CPU for a fixed ten seconds, with progress.
   It fails when another CPU profile is already running: a second window's
   capture, or a process started with a CPU-profile output file. Cancelling
   discards the partial profile.
-- **Heap**, **Allocs**, **Goroutines** — instantaneous snapshots of the
+- **heap**, **allocations**, **goroutines** — instantaneous snapshots of the
   named runtime profiles.
-- **Leaked goroutines** — the `goroutineleak` profile. It needs no tunable,
+- **leaked goroutines** — the `goroutineleak` profile. It needs no tunable,
   but it is the one capture here that is not free of effect on what the
   dashboard shows: it is computed by a GC-assisted reachability pass, so a
   capture forces a garbage collection. Measured against a 205 MB live
@@ -41,7 +42,7 @@ imzrt does not mutate runtime tunables.
 Every capture runs off the render thread as a job on the window's task
 API, with the standard progress row and a Cancel; a click while a capture
 of that kind is running is dropped. A failed capture or a failed Open in
-play is a problem of the window: the Profile capture header carries a count
+play is a problem of the window: the top of the tab carries a count
 badge, the status row a chip naming the worst one, and either opens the list
 with the cause. The record goes when the same act runs again.
 
@@ -53,7 +54,8 @@ is `pprof_<kind>` (`pprof_cpu`, `pprof_heap`, `pprof_allocs`,
 `pprof_goroutine`, `pprof_goroutineleak`), and the catalog table
 `keelson('adhoc')` lists it. A re-capture republishes onto the same handle
 with a new revision, so a seeded play buffer or saved SQL keeps working
-across captures; the row shows the handle, the revision and the row count.
+across captures; the row shows the row count and the alias, with the handle and
+the revision in its hover.
 Handles are not retracted when the window closes: a profile stays
 explorable after the dashboard is gone, and the store bounds the cost at
 one dataset per kind.

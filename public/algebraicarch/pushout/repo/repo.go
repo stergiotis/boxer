@@ -440,17 +440,18 @@ func (inst *Repo) Record(ctx context.Context, author, message string, changes []
 		err = eh.Errorf("%w", ErrNoChanges)
 		return
 	}
+	if err = patch.CheckChangesForm(changes); err != nil {
+		return
+	}
 
 	deps := patch.ComputeDependencies(changes)
 	p := patch.NewPatch(author, message, deps, changes)
-	if err = p.CheckForm(); err != nil {
-		return
-	}
+	hasPlaceholder := changesHavePlaceholder(changes)
 	for attempt := uint64(1); ; attempt++ {
 		if _, clash := inst.appliedSet[p.Hash]; !clash {
 			break
 		}
-		if attempt > 16 {
+		if !hasPlaceholder || attempt > 16 {
 			err = eb.Build().Stringer("hash", p.Hash).Errorf("applied patch: %w", ErrIdentityExhausted)
 			return
 		}
@@ -556,6 +557,10 @@ func (inst *Repo) commitPatchLocked(ctx context.Context, p *patch.Patch, framed 
 // replays the target's kept envelope, so the unrecord rolls back without
 // a full replay. Over a store without snapshots the ledger's purge
 // markers are re-applied after the replay instead (ADR-0220 SD2).
+//
+// The retention ledger is refreshed last. If only that write fails, Unrecord
+// returns its error although the patch is unrecorded; Applied tells the two
+// apart, and the next Open drops the stale ledger entries.
 func (inst *Repo) Unrecord(ctx context.Context, h t.PatchHash) (err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
@@ -601,21 +606,25 @@ func (inst *Repo) Unrecord(ctx context.Context, h t.PatchHash) (err error) {
 			return
 		}
 	}
-	// Unrecord can resurrect a node (dropping its tombstoneAt), so refresh
-	// the ledger before the commit point (ReplaceApplied).
-	if inst.writesLedger() {
-		if err = inst.saveRetentionLocked(ctx, inst.g, next); err != nil {
-			return
-		}
-	}
 	if err = inst.st.ReplaceApplied(ctx, newApplied); err != nil {
 		return
 	}
+	prevG := inst.g
 	inst.g = next
 	inst.applied = newApplied
 	delete(inst.appliedSet, h)
 	// meta keeps the entry: PatchInfo stays answerable for unrecorded
 	// patches, and the kept envelope makes re-apply cheap.
+	//
+	// Refresh the retention ledger AFTER the commit point (ReplaceApplied):
+	// Unrecord can only drop tombstone stamps (for resurrected nodes), never
+	// add purge markers. Dropping a stamp before ReplaceApplied would erase
+	// a still-tombstoned node's horizon if ReplaceApplied failed or the
+	// process crashed in between. Leaving a stale entry after commit is
+	// benign — Open reconciles the ledger against the applied log.
+	if inst.writesLedger() {
+		err = inst.saveRetentionLocked(ctx, prevG, next)
+	}
 	if inst.hooks.OnUnrecord != nil {
 		inst.hooks.OnUnrecord(UnrecordEvent{Hash: h})
 	}
@@ -632,23 +641,26 @@ type SweepReport struct {
 	Durable bool
 }
 
-// Sweep destroys tombstone content older than now-horizon in the graph and
-// in what is persisted of it. The envelopes that brought the content stay in
-// the store unchanged and are still shipped to peers; erasing it there is the
+// Sweep destroys tombstone content older than now-horizon in the graph and,
+// when the store keeps a retention ledger, persists the purge markers in
+// the ledger. The envelopes that brought the content stay in the store
+// unchanged and are still shipped to peers; erasing it there is the
 // consumer's to do.
 //
-// Under RetentionNone it is refused. Otherwise the purge is persisted in ONE
-// durable write before it is committed in memory, so a fault or crash
-// leaves either "never happened" or "happened": the retention ledger
-// (carrying the purge markers) when the store keeps one, else a
-// snapshot when the store keeps those, else nothing — the purge then
-// lives until the next restart, and Durable says so. A sweep that
-// purges nothing performs no disk write. Under RetentionCompliance the
-// store is known to keep the ledger (Open checked), so Durable is
-// always true there; under RetentionHygiene it reports the store's
-// truth. The snapshot is not refreshed by a sweep over a ledger store;
-// recovery restores the older snapshot and re-applies the ledger's
-// purges on top.
+// Under RetentionNone it is refused. Over a ledger-backed store the purge
+// is persisted to the retention ledger in ONE durable write before it is
+// committed in memory, so a fault or crash leaves either "never happened"
+// or "happened" (Durable == true). Over a store without a retention ledger
+// Sweep is strictly in-memory and writes no snapshot (Durable == false):
+// Guarantees.RetentionDurable, SweepReport.Durable, and crash recovery
+// agree — a restart resets horizons and re-materialises swept content,
+// and a deployment that wants purges back must re-sweep after Open (or
+// use a ledger-backed store). A sweep that purges nothing performs no
+// disk write. Under RetentionCompliance the store is known to keep the
+// ledger (Open checked), so Durable is always true there; under
+// RetentionHygiene it reports the store's truth. The snapshot is not
+// refreshed by a sweep; recovery restores an older snapshot (if any) and
+// re-applies the ledger's purges on top.
 func (inst *Repo) Sweep(ctx context.Context, now time.Time, horizon time.Duration) (report SweepReport, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
@@ -665,14 +677,10 @@ func (inst *Repo) Sweep(ctx context.Context, now time.Time, horizon time.Duratio
 	if count == 0 {
 		return
 	}
-	switch {
-	case inst.caps.RetentionLedger:
-		err = inst.saveRetentionLocked(ctx, inst.g, next)
-	case inst.caps.Snapshots:
-		err = inst.saveSnapshotLocked(ctx, next, inst.applied)
-	}
-	if err != nil {
-		return
+	if inst.caps.RetentionLedger {
+		if err = inst.saveRetentionLocked(ctx, inst.g, next); err != nil {
+			return
+		}
 	}
 	inst.g = next
 	report.Purged = purged
@@ -873,12 +881,15 @@ func (inst *Repo) patchInfo(ctx context.Context, h t.PatchHash) (info PatchInfo,
 
 // ViewI is a consistent read transaction. Values obtained through it
 // (the graph, node ids, slices) must not be retained or used after the
-// View callback returns.
+// View callback returns. A view serves one goroutine.
 type ViewI interface {
 	Graph() t.GraphReaderI
 	Visualizable() t.VisualizableI
 	Applied() []t.PatchHash
-	PatchInfo(h t.PatchHash) (PatchInfo, bool)
+	// PatchInfo returns the logical envelope for h; ok is false for a
+	// patch the repo does not hold. ok is also false when h could not be
+	// read, and View then returns that error once its callback is done.
+	PatchInfo(h t.PatchHash) (info PatchInfo, ok bool)
 	LinearOrder() []t.NodeID
 	Conflicts() []algo.ConflictInfo
 }
@@ -886,6 +897,9 @@ type ViewI interface {
 // View runs fn under a shared lock against a resolved-at-rest pushoutgraph.
 // Reads never mutate: every verb leaves the pushoutgraph resolved, which
 // View asserts instead of defensively re-resolving.
+//
+// View fails when a PatchInfo of the callback could not read its patch, also
+// if fn returned nil: what fn computed then lacks that patch.
 func (inst *Repo) View(ctx context.Context, fn func(v ViewI) error) (err error) {
 	inst.mu.RLock()
 	defer inst.mu.RUnlock()
@@ -896,17 +910,38 @@ func (inst *Repo) View(ctx context.Context, fn func(v ViewI) error) (err error) 
 		err = eb.Build().Int("components", n).Errorf("pushoutgraph at rest has dirty pseudo-edge components — engine bug")
 		return
 	}
-	err = fn(&view{r: inst, ctx: ctx})
+	v := &view{r: inst, ctx: ctx}
+	err = fn(v)
+	if v.err != nil && !errors.Is(err, v.err) {
+		err = errors.Join(err, v.err)
+	}
 	return
 }
 
 type view struct {
 	r   *Repo
 	ctx context.Context
+	// err is the first failed read of a patch the repo should hold.
+	err error
 }
 
-func (inst *view) Graph() t.GraphReaderI         { return inst.r.g }
-func (inst *view) Visualizable() t.VisualizableI { return inst.r.g }
+// readOnlyGraph seals the engine's pushoutgraph behind strictly read-only
+// interfaces (GraphReaderI, VisualizableI, InspectableI) plus CloneStore so
+// View callers cannot type-assert to GraphWriterI or *store.PushoutGraph and
+// mutate engine state under RLock.
+type readOnlyGraph struct {
+	t.InspectableI
+	clone func() t.GraphStoreI
+}
+
+func (inst readOnlyGraph) CloneStore() t.GraphStoreI { return inst.clone() }
+
+func (inst *view) Graph() t.GraphReaderI {
+	return readOnlyGraph{InspectableI: inst.r.g, clone: inst.r.g.CloneStore}
+}
+func (inst *view) Visualizable() t.VisualizableI {
+	return readOnlyGraph{InspectableI: inst.r.g, clone: inst.r.g.CloneStore}
+}
 
 func (inst *view) Applied() []t.PatchHash {
 	return slices.Clone(inst.r.applied)
@@ -914,7 +949,19 @@ func (inst *view) Applied() []t.PatchHash {
 
 func (inst *view) PatchInfo(h t.PatchHash) (info PatchInfo, ok bool) {
 	info, err := inst.r.patchInfo(inst.ctx, h)
-	ok = err == nil
+	if err == nil {
+		ok = true
+		return
+	}
+	if errors.Is(err, ErrEnvelopeNotFound) {
+		if _, applied := inst.r.appliedSet[h]; !applied {
+			return
+		}
+		err = errors.Join(ErrCorruptStore, err)
+	}
+	if inst.err == nil {
+		inst.err = eb.Build().Stringer("patchHash", h).Errorf("read a patch of the view: %w", err)
+	}
 	return
 }
 
@@ -924,6 +971,28 @@ func (inst *view) LinearOrder() []t.NodeID {
 
 func (inst *view) Conflicts() []algo.ConflictInfo {
 	return algo.DetectConflicts(inst.r.g)
+}
+
+// changesHavePlaceholder reports whether any NodeID referenced by changes
+// carries the placeholder hash (and would therefore change under
+// shiftPlaceholderIndexes).
+func changesHavePlaceholder(changes []patch.Change) bool {
+	for _, c := range changes {
+		if c.NodeID.Patch.IsPlaceholder() || c.Src.Patch.IsPlaceholder() || c.Dest.Patch.IsPlaceholder() {
+			return true
+		}
+		for _, id := range c.UpContext {
+			if id.Patch.IsPlaceholder() {
+				return true
+			}
+		}
+		for _, id := range c.DownContext {
+			if id.Patch.IsPlaceholder() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // shiftPlaceholderIndexes returns a copy of changes with every

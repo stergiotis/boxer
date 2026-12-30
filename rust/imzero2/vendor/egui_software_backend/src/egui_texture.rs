@@ -63,6 +63,15 @@ impl EguiTexture {
             return self.uv_zero_val;
         }
 
+        // boxer delta: a nearest texel is the one that holds the uv. The half
+        // texel below belongs to the blend of two; with it a nearest texture
+        // was drawn half a texel to the right and down.
+        if self.options.magnification == TextureFilter::Nearest
+            && self.options.wrap_mode == egui::TextureWrapMode::ClampToEdge
+        {
+            return self.sample_nearest(uv);
+        }
+
         let w = self.fsize.x;
         let h = self.fsize.y;
 

@@ -65,7 +65,7 @@ glyph-legend toggle has no accessibility node, so the scene does not open it.
 {"do":"click","name":"Wiring","role":"button","settleMs":1200,"comment":"the first frame lays the graph out; give it a moment"}
 {"do":"wait","value":" not running ","role":"label"}
 {"do":"capture","text":"capinspector-wiring","sidecars":["svg","tree"]}
-{"do":"click","x":600,"y":617,"pointer":true,"comment":"the Durable jobs card; coordinates because the diagram has no accessibility nodes"}
+{"do":"click","name":"Durable jobs","role":"unknown","pointer":true,"comment":"the card"}
 {"do":"wait","valueContains":"Runs work that outlives the window","role":"label"}
 
 {"do":"note","text":"--- a System menu item opens a closed inspector on its capability (the fresh-open path) ---"}

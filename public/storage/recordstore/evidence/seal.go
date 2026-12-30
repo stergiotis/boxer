@@ -15,12 +15,14 @@ type SealedRow struct {
 
 // Seal is one seal of a sealed store (ADR-0327 §SD5): the row
 // it is, the seal it follows in its stream (zero for the stream's first),
-// its digest, and the rows it names. A store's seal component converts to
-// it.
+// its digest, the scheme it was computed under (empty defaults to the
+// verifier's current scheme), and the rows it names. A store's seal
+// component converts to it.
 type Seal struct {
 	Id     uint64
 	Prev   uint64
 	Digest string
+	Scheme string
 	Rows   []SealedRow
 }
 
@@ -52,7 +54,7 @@ func SealItem(rows []SealedRow) (item []byte) {
 // SealDigest is the digest of a seal that follows the seal at prevDigest
 // — the seed for a stream's first — and names rows.
 func (inst Scheme) SealDigest(prevDigest string, rows []SealedRow) string {
-	return inst.ChainDigest(prevDigest, SealItem(rows))
+	return cshake256Hex(inst.sealCustom, []byte(prevDigest), []byte{0}, SealItem(rows))
 }
 
 // SealBreakE says why a seal stream breaks.
@@ -75,9 +77,12 @@ const (
 	SealBreakRowDigest
 	// SealBreakRowTwice is a row two seals name.
 	SealBreakRowTwice
+	// SealBreakScheme is a seal recording a scheme the verifier's lineage
+	// does not know.
+	SealBreakScheme
 )
 
-var sealBreakNames = []string{"none", "order", "prev", "digest", "row-missing", "row-digest", "row-twice"}
+var sealBreakNames = []string{"none", "order", "prev", "digest", "row-missing", "row-digest", "row-twice", "scheme"}
 
 func (inst SealBreakE) String() (s string) {
 	if int(inst) < len(sealBreakNames) {
@@ -100,8 +105,11 @@ type SealBreak struct {
 // returns the first break walking the chain, or a zero SealBreak when the
 // stream holds, and the present rows no seal names — the gaps a sealed
 // store reports, each either a row that never landed with its seal or a
-// row something else wrote.
+// row something else wrote. Each seal is verified under the scheme it
+// records through LineageOf(scheme); a stream spanning multiple schemes
+// with different row-digest functions should use VerifySealItems.
 func VerifySeals(scheme Scheme, seed string, seals []Seal, present map[uint64]string) (broken SealBreak, unnamed []uint64) {
+	lineage := LineageOf(scheme)
 	ordered, broken := OrderSeals(seals)
 	if broken.Why != SealBreakNone {
 		return broken, nil
@@ -109,7 +117,11 @@ func VerifySeals(scheme Scheme, seed string, seals []Seal, present map[uint64]st
 	named := make(map[uint64]bool, len(present))
 	prevDigest := seed
 	for _, s := range ordered {
-		if s.Digest != scheme.SealDigest(prevDigest, s.Rows) {
+		sealScheme, known := lineage.ResolveScheme(s.Scheme)
+		if !known {
+			return SealBreak{Seal: s.Id, Why: SealBreakScheme}, nil
+		}
+		if s.Digest != sealScheme.SealDigest(prevDigest, s.Rows) {
 			return SealBreak{Seal: s.Id, Why: SealBreakDigest}, nil
 		}
 		for _, r := range s.Rows {
@@ -127,6 +139,52 @@ func VerifySeals(scheme Scheme, seed string, seals []Seal, present map[uint64]st
 		prevDigest = s.Digest
 	}
 	for id := range present {
+		if !named[id] {
+			unnamed = append(unnamed, id)
+		}
+	}
+	slices.Sort(unnamed)
+	return
+}
+
+// VerifySealItems is VerifySeals over raw canonical row items rather than
+// pre-hashed row digests, dispatching both SealDigest and RowDigest on the
+// scheme each seal records through LineageOf(scheme) (ADR-0443 §SD4, proposed).
+func VerifySealItems(scheme Scheme, seed string, seals []Seal, items map[uint64][]byte) (broken SealBreak, unnamed []uint64) {
+	return VerifySealItemsLineage(LineageOf(scheme), seed, seals, items)
+}
+
+// VerifySealItemsLineage is VerifySealItems under an explicit lineage.
+func VerifySealItemsLineage(lineage Lineage, seed string, seals []Seal, items map[uint64][]byte) (broken SealBreak, unnamed []uint64) {
+	ordered, broken := OrderSeals(seals)
+	if broken.Why != SealBreakNone {
+		return broken, nil
+	}
+	named := make(map[uint64]bool, len(items))
+	prevDigest := seed
+	for _, s := range ordered {
+		sealScheme, known := lineage.ResolveScheme(s.Scheme)
+		if !known {
+			return SealBreak{Seal: s.Id, Why: SealBreakScheme}, nil
+		}
+		if s.Digest != sealScheme.SealDigest(prevDigest, s.Rows) {
+			return SealBreak{Seal: s.Id, Why: SealBreakDigest}, nil
+		}
+		for _, r := range s.Rows {
+			item, ok := items[r.Id]
+			switch {
+			case !ok:
+				return SealBreak{Seal: s.Id, Why: SealBreakRowMissing, Row: r.Id}, nil
+			case sealScheme.RowDigest(item) != r.Digest:
+				return SealBreak{Seal: s.Id, Why: SealBreakRowDigest, Row: r.Id}, nil
+			case named[r.Id]:
+				return SealBreak{Seal: s.Id, Why: SealBreakRowTwice, Row: r.Id}, nil
+			}
+			named[r.Id] = true
+		}
+		prevDigest = s.Digest
+	}
+	for id := range items {
 		if !named[id] {
 			unnamed = append(unnamed, id)
 		}

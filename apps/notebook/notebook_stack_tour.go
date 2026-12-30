@@ -30,7 +30,7 @@ func init() {
 			"Enter do the same, and Escape closes it. The scripted agent writes to other cells meanwhile, and the readout says how far the open " +
 			"cell strayed from its place, whether it lost the keyboard and what a frame costs. Nothing runs here.",
 		Init: func(ids *c.WidgetIdStack) (state any) {
-			st := &cellEditingTour{ed: newCellStack(ids)}
+			st := &cellEditingTour{ed: newCellStack(ids, nil)}
 			st.ed.say = func(note string) { st.note = note }
 			st.load(0)
 			return st

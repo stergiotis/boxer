@@ -343,3 +343,49 @@ func TestFitOneVsRestAndSQL(t *testing.T) {
 	_, err = FitOneVsRest(context.Background(), x, 3, labels, 7, TreeOptions{})
 	require.Error(t, err)
 }
+
+func TestExplainEdgeCasesAndRegressions(t *testing.T) {
+	// FitTree rejects NaN and Inf without panicking.
+	_, err := FitTree(context.Background(), []float64{math.NaN(), 1, 2, 3}, 1, []int32{0, 0, 1, 1}, TreeOptions{MinLeaf: 1})
+	require.Error(t, err)
+	_, err = FitTree(context.Background(), []float64{math.Inf(-1), 1, 2, 3}, 1, []int32{0, 0, 1, 1}, TreeOptions{MinLeaf: 1})
+	require.Error(t, err)
+
+	// Zero-gain proportional split ([3,3,3] -> [1,1,1] + [2,2,2]) must not split on 1-ULP noise.
+	xProp := []float64{0, 0, 0, 1, 1, 1, 1, 1, 1}
+	lbProp := []int32{0, 1, 2, 0, 1, 2, 0, 1, 2}
+	trProp, err := FitTree(context.Background(), xProp, 1, lbProp, TreeOptions{MinLeaf: 3})
+	require.NoError(t, err)
+	require.Len(t, trProp.Nodes, 1, "zero-gain split must not be accepted")
+	require.Equal(t, int32(0), trProp.LeafAt(0, -1), "negative depth clamps to root without panicking")
+
+	// Coverage recall never exceeds 1.0 even with float32 rounding (1/7 + 6/7).
+	r1 := Rule{Label: 0, Rows: 1, Hits: 1, Recall: float32(1) / float32(7)}
+	r2 := Rule{Label: 0, Rows: 6, Hits: 6, Recall: float32(6) / float32(7)}
+	_, _, _, rec := Coverage([]Rule{r1, r2})
+	require.LessOrEqual(t, rec, float32(1.0))
+
+	// shortestBetween must not overflow b - a across ±1e308.
+	mid := shortestBetween(-1e308, 1e308)
+	require.GreaterOrEqual(t, mid, -1e308)
+	require.Less(t, mid, 1e308)
+
+	// Rule.SQL handles nil name function cleanly.
+	require.Equal(t, "x0 <= 5", Rule{Terms: []Term{{Feature: 0, Threshold: 5}}}.SQL(nil))
+
+	// Contrasts rejects NaN, handles equal ±Inf in quantile, and scores cancelled cells at Effect == 0.
+	_, err = Contrasts(context.Background(), []float64{math.NaN(), 1}, 1, []int32{0, 1})
+	require.Error(t, err)
+
+	cInf, err := Contrasts(context.Background(), []float64{math.Inf(1), math.Inf(1), 0, 1}, 1, []int32{0, 0, 1, 1})
+	require.NoError(t, err)
+	require.True(t, math.IsInf(cInf.Cell(0, 0).Median, 1))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cCan, err := Contrasts(ctx, []float64{1, 2, 3, 4}, 2, []int32{0, 1})
+	require.NoError(t, err)
+	require.True(t, cCan.Truncation.Truncated)
+	require.True(t, math.IsNaN(float64(cCan.Cell(0, 0).AUC)))
+	require.Equal(t, float32(0), cCan.Cell(0, 0).Effect())
+}

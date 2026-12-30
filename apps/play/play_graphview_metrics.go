@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/analytics/graph/algo"
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -49,14 +50,14 @@ type graphviewMetrics struct {
 	// seeds is the seed set of the last computation, as model rows.
 	seeds     []int32
 	seedKey   uint64
-	truncated map[algo.MetricE]algo.Truncation
+	truncated map[algo.MetricE]limit.Truncation
 }
 
 func newGraphviewMetrics() *graphviewMetrics {
 	return &graphviewMetrics{
 		eng:       engine.New(0),
 		cols:      make(map[graphviewMetricKey]algo.MetricColumn, 4),
-		truncated: make(map[algo.MetricE]algo.Truncation, 4),
+		truncated: make(map[algo.MetricE]limit.Truncation, 4),
 	}
 }
 

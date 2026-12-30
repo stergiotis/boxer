@@ -71,7 +71,12 @@ func subscriptionsTable(rows []inprocbus.SubscriptionInfo) *introspect.Table {
 		// 0 for clients minted without one (services, CLI, tests). Joins
 		// keelson('windows').key.
 		Uint64("instance_key", func(i int) uint64 { return rows[i].InstanceKey }).
-		String("pattern", func(i int) string { return rows[i].Pattern }).
+		String("pattern", func(i int) string {
+			if strings.HasPrefix(rows[i].Pattern, inprocbus.InboxPrefix) {
+				return inprocbus.InboxPrefix + "<redacted>"
+			}
+			return rows[i].Pattern
+		}).
 		// A reply inbox lives for one Request; a row here with is_inbox
 		// is a request in flight, not a standing subscription.
 		Bool("is_inbox", func(i int) bool { return strings.HasPrefix(rows[i].Pattern, inprocbus.InboxPrefix) })
@@ -144,7 +149,6 @@ func clientCapsTable(rows []clientCapRow) *introspect.Table {
 		String("pattern", func(i int) string { return rows[i].filter.Pattern }).
 		String("direction", func(i int) string { return rows[i].filter.Direction.String() }).
 		String("reason", func(i int) string { return rows[i].filter.Reason }).
-		Bool("sticky", func(i int) bool { return rows[i].filter.Sticky }).
 		Bool("declared", func(i int) bool { return rows[i].declared })
 }
 

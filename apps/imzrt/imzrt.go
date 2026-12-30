@@ -147,22 +147,22 @@ const (
 )
 
 // renderApp lays the body out inside the runtime-created window scope: a pinned
-// top bar, a status row at the foot, and a DockArea holding the Heap and GC tabs. M3 adds the Scheduler tab
-// to the same leaf (ADR-0061).
+// top bar, a status row at the foot, and one DockArea leaf with a
+// tab per part of the runtime (ADR-0061).
 func (inst *App) renderApp(snap *PublishedSnapshot, s *Sampler) {
 	inst.smooth.BeginFrame()
 	if snap == nil {
 		for range c.PanelCentralInside().KeepIter() {
-			c.Label("Imzrt: waiting for first sample…").Send()
+			c.Label("Waiting for the first sample.").Send()
 		}
 		return
 	}
 
 	for range c.PanelTopInside(inst.ids.PrepareStr("imzrt-topbar")).Resizable(false).KeepIter() {
-		inst.renderTopBar(s)
+		inst.renderTopBar(snap, s)
 	}
 	for range c.PanelBottomInside(inst.ids.PrepareStr("imzrt-status")).Resizable(false).KeepIter() {
-		inst.renderStatusRow(snap)
+		inst.renderStatusRow(snap, s)
 	}
 	for range c.PanelCentralInside().KeepIter() {
 		for dock := range c.DockArea(inst.ids.PrepareStr("imzrt-dock")) {
@@ -172,12 +172,12 @@ func (inst *App) renderApp(snap *PublishedSnapshot, s *Sampler) {
 				dock.ActivateTab(inst.pendingTab)
 				inst.pendingTab = 0
 			}
-			for range dock.Tab(dockTabHeap, "Heap") {
+			for range dock.Tab(dockTabHeap, "Memory") {
 				for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
 					inst.renderHeapPanel(snap)
 				}
 			}
-			for range dock.Tab(dockTabGC, "GC") {
+			for range dock.Tab(dockTabGC, "Garbage collection") {
 				for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
 					inst.renderGCPanel(snap)
 				}
@@ -212,7 +212,7 @@ func (inst *App) renderInitErrorPanel() {
 // a republish of an unchanged view changes nothing.
 func (inst *App) publishProblems(samplerErr error) {
 	inst.problems.Check("sampler", samplerErr, problems.Problem{Code: "sampler_failed",
-		Message: "The runtime sampler did not start, so there is nothing to plot. Reopen imzrt once the cause is fixed."})
+		Message: "The runtime sampler did not start, so there is nothing to plot. Reopen the window once the cause is fixed."})
 	for _, spec := range profileKinds {
 		inst.problems.Set(profileSource(spec), profileProblems(spec)...)
 	}
@@ -224,12 +224,4 @@ func (inst *App) applyProblemResult(res problemview.Result) {
 	if res.Dismiss != 0 {
 		inst.problems.Dismiss(res.Dismiss)
 	}
-}
-
-// sectionHeader renders a bold panel sub-heading followed by a horizontal rule.
-func (inst *App) sectionHeader(title string) {
-	for rt := range c.RichTextLabel(title) {
-		rt.Strong()
-	}
-	c.Separator().Send()
 }

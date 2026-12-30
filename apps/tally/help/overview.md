@@ -9,59 +9,91 @@ title: Browsing lading snapshots
 
 # Browsing lading snapshots
 
-tally is the browser for the lading store (ADR-0198): the mounts it holds,
-each mount's complete snapshots, and one snapshot at a time as a file tree.
-It reads; it never writes. There is no rename, delete or upload anywhere in
-it, because a snapshot is written once and never changes — the only
-mutations a store knows are taking another snapshot and letting retention
-expire one.
+For someone who keeps snapshots of folders in the lading store and needs to
+find a file as it was, or see what changed between two snapshots, without
+restoring anything. Knows files and folders, and regular expressions for a
+search; does not need to know how the store lays them out. The window has not
+been tried with such a person yet.
 
-**Mounts** (left) lists every mount the store holds, by the name its policy
-record declared or by its id, with its newest complete snapshot. Pick a mount
-to browse it; pick a snapshot underneath to pin the pane to that instant, or
-leave *follow latest* on to stay on the newest one.
+tally reads and never writes. There is no rename, delete or upload in it: a
+snapshot is written once and never changes, and what a store knows beside that
+is taking another one and letting an old one expire. Every snapshot time in
+the window is UTC; the file listing's *modified* column is in local time.
 
-**Pane A** is the browser: a directory as a sortable list, or the tree below
-it as an outline. Double-click or Enter enters a directory, Backspace goes
-up, the arrows move the cursor, ctrl-click adds to the selection. Selecting a
-file shows it in **Preview** (text with highlighting, markdown, JSON, images,
-a waveform player for a recording, a hex dump for anything else) and its
-recorded attributes in **Info** — size, times, mode, the BLAKE3 hash, whether
-the content was stored inline, referenced or not at all, and the day the
-snapshot expires.
+## The window
 
-A recording — `.wav`, `.flac`, `.mp3`, `.opus` and the rest — previews as a
+**Mounts** (left) lists what the store holds snapshots of, by name. Click a
+mount to see its files. Below it are that mount's snapshots: click one to stay
+on it, or *Always the newest* to move on when another is taken.
+
+**Files** (middle) shows one folder as a list, or the tree below it as an
+outline. Double-click or Enter opens a folder, Backspace goes up, the arrows
+move, ctrl-click adds to the selection. The filter above the list searches
+this folder and everything below it.
+
+A file that is selected shows on the right:
+
+- **Preview** draws it: text with highlighting, Markdown, JSON, images, a
+  waveform player for a recording, a hex dump for the rest.
+- **Details** has its size, time and permissions, whether its content was
+  stored, its BLAKE3 hash with a button that copies it, and the day the
+  snapshot expires. *Records about this file* counts what else the store
+  knows of it.
+- **History** lists every snapshot of the mount that has the file, newest
+  first, and whether its content changed since the one before. Click a row to
+  see the file as it was then.
+
+Beside Files are the tabs about a whole snapshot:
+
+- **Compare** lists what differs from the snapshot before, or from one you
+  choose, of this mount or another. *Only …/* keeps it to the folder you are
+  in. Files that differ in nothing but their time are left out until *Also
+  time only* is on.
+- **Search** finds files by path, type and size, or the lines of text files
+  that match a regular expression, in the folder, the snapshot or the newest
+  snapshot of every mount. Enter runs it. Sizes can be written `10 KiB` or
+  `1.5 GB`; K, M and G count in 1024s.
+- **Disk usage** adds up the folder and draws its files by size. Click a row
+  or a cell to go further in.
+- **Integrity** says which files could not be read when the snapshot was
+  taken, and checks the stored data on demand. That check reads the whole
+  snapshot.
+
+*View* raises any of these, closes Mounts, and opens a **second pane** under
+the files for two places side by side; *Browse both panes together* then moves
+the two in step. While it is open, *Open in pane* above the mounts says where
+a click goes, and Compare holds the two panes against each other. The
+*Location* menu copies the path under which `boxer fs sftp` serves the folder,
+or a command that mounts it with rclone.
+
+## Recordings
+
+A recording — `.wav`, `.flac`, `.mp3`, `.opus` and others — previews as a
 waveform with a transport: Space or *Play* starts it, clicking the waveform
-seeks, dragging pans, the wheel scrolls and ctrl-wheel zooms. Playing needs the
-whole recording, so it is read out of the store once, up to a limit the app
-names when a file is over it; the copy it works from is encrypted or held in
-memory that has no name, and it is released the moment you select something
-else. There is no sound if the host has no audio device — the playhead still
-moves, and the reason is under the waveform.
+seeks, dragging pans, scrolling moves along and ctrl+scroll zooms. Playing
+needs the whole recording, so it is read out of the store once, up to a limit
+the app names when a file is over it; the copy it works from is encrypted or
+held in memory that has no name, and it is released when you select something
+else. Without an audio device there is no sound; the playhead still moves, and
+the reason is under the waveform.
 
-**Results** appears when another app opened this window on a query. It is a
-browser like the panes above it, over the files that query returned rather
-than over a directory: the tree is built from the paths in the rows, and
-selecting one shows it in Preview and Info as any other file. A result whose
-rows come from more than one snapshot puts each snapshot under its own
-segment, so a path says which one it came from. The query runs once, when the
-window opens, and only if it is provably a read — this app never writes, and a
-query that arrives from somewhere else is checked rather than trusted.
+## With the other apps
 
-*Open in play* goes the other way: the pane's directory as a query you can
-edit, the mount and snapshot pinned as literals. play offers *Open in tally*
-for the reverse trip whenever its buffer reads a snapshot.
+*Open in play* hands the folder over as a query you can edit, the mount and
+snapshot in it as literals. play offers *Open in tally* for the way back when
+its query reads a snapshot.
 
-A window opened by another app may read a store other than the default
-one — the same three tables in another database — and says so above the
-mount list. *Open in play* still works from such a window; the buffer it
-hands over names the store's tables rather than the `fs(…)` macro, so play
-runs it without knowing which store it came from.
+**Results** is there when another app opened this window on a query. It is a
+browser like Files, over the files the query returned: the folders come from
+the paths in the rows. Where the rows are from more than one snapshot, each
+has its own folder. The query runs once, when the window opens, and only if it
+is a read.
+
+A window opened by another app may read a store other than the default one,
+and says so above the mounts. *Open in play* works from it too.
 
 Snapshots are taken outside the app: `boxer fs snapshot --mount <id> <dir>`,
-or `ladingingest.Snapshot` from Go. An app can also publish a tree it computed
-as a short-lived mount and open this browser on it (`ladingadhoc.Publish`),
-which is what the ad-hoc dataset demo's second button does. The `lading`
-sqlapplet book carries the same questions as SQL — ledger, find, content
-search, history, diff, du, problems, audit — for anything this browser does
-not show.
+or `ladingingest.Snapshot` from Go. An app can publish a tree it computed as a
+short-lived mount and open this browser on it (`ladingadhoc.Publish`). The
+`lading` book in play carries the same questions as SQL for anything this
+window does not show.

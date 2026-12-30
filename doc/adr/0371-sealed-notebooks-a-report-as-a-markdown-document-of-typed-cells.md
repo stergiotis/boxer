@@ -1031,6 +1031,74 @@ reads as before, and the snapshot's time stands for it. The key says when a
 result was computed. It takes no part in staleness, and the format's number
 does not move.
 
+### 2026-12-26 — Collection drops deleted cell-backed records (SD8)
+
+The 2026-12-04 update noted that collection kept a frontmatter entry with no
+cell because it could not tell a deleted record cell from a relation handed
+in by other means. Those two cases already differ in the frontmatter: a
+record computed from a cell carries an `of` hash (`RecordRef.Of != ""`),
+whereas a relation stored by `Seal` without a statement cell has no `of`.
+
+`seal()` now drops any frontmatter entry whose `of` is non-empty when the
+text no longer holds a record cell of that name, while still keeping entries
+with empty `of` (handed-in relations) untouched. Removing a record cell and
+re-collecting therefore drops its stale frontmatter entry and lets
+`UnlistedBlobs` reclaim its blob on disk instead of leaking it indefinitely.
+The format's number does not move.
+
+### 2026-12-27 — Collection from the command line writes the time (SD8)
+
+`boxer markdown notebook collect` now writes `at` for each record too. A
+notebook that is a file has no snapshot whose time could stand for it, so a
+reader could not say when its numbers were computed, and the exported page
+([ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md)
+§SD9) names that time. The cost is that collecting an unchanged notebook
+again changes its text. `mdnotebook.Collect` still writes none, which is
+what keeps the committed samples the same however often they are generated;
+`CollectWith` takes the clock.
+
+### 2026-12-27 — A page shows the picture alone, with a caption (Q5, Q6, Q7)
+
+- **Q5, a panel's controls.** The panels had learnt to draw without their
+  controls for the exported page (ADR-0417). A view now asks for the same
+  wherever a cell is read: `Options.Controls` names the cells whose renderer
+  shows them, and the notebook window names the one that is open for change.
+  A renderer asks `notebookview.Bare`. What a picture leaves out of its
+  result is said either way. This replaces SD4's "as play does, toolbar
+  included": a reader of a report met a row of mark buttons over every
+  chart, and pressing one changed nothing the notebook keeps.
+- **Q6, settings a reader chose.** The chart took a settings channel with
+  `chart_opts`, so a cell says "bars" in its text. Closed.
+- **Q7, a cell's settings.** `cell_opts` takes `caption`, a line under the
+  result. A width stays open; nothing has asked for one.
+- **A table's times and headers.** A column of UTC times is written to the
+  coarsest step that loses nothing, and a gloss's media type is in the
+  header's hover, no longer under the header.
+
+### 2026-12-27 — Parameters are a record of constants (Q3)
+
+A record that is one row of named constants holds what the others are asked
+about, and they read it by name
+([ADR-0442](./0442-notebook-values-to-set.md), proposed). The format and the
+hash SD8 keeps are unchanged. Q3 is closed if that ADR is accepted.
+
+### 2026-12-27 — What collection drops, and what a figure's label holds (SD5, SD8)
+
+- **Storing some results keeps the others.** The rule of 2026-12-26 was
+  built as "drop every entry with an `of` that was not computed now". The
+  window stores the results it ran ([ADR-0433](./0433-one-notebook-window.md)
+  SD8), often some of them, so running one query again and storing took the
+  other queries' entries out of the text. The rule is as it was written
+  there: an entry goes when its cell is gone.
+- **A label is escaped.** A figure's label is the rendering of its value as
+  markdown that draws it, so a `|` no longer ends a table's cell and `*` sets
+  nothing in italics. It is compared with the value unescaped. A value of
+  several lines is put on one, and an empty one reads "(empty)"; before,
+  either refused the collection.
+- **A link that means a figure and is none is a problem.** A `val:` link
+  without a column, with a `-` in a name, or in a spelling the reader does
+  not take was drawn as a link and said nothing.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

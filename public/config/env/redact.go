@@ -24,7 +24,7 @@ var credentialQueryKeys = []string{"password", "passwd", "pass", "pwd", "secret"
 // parameter is replaced whole, since its secret cannot be found reliably.
 //
 // It is what every log line, error and caller-facing listing that shows a
-// URL-valued setting (CLICKHOUSE_URL, a NATS URL) passes the value through.
+// URL-valued setting (CLICKHOUSE_ENDPOINT, a NATS URL) passes the value through.
 func RedactURL(raw string) (out string) {
 	out = raw
 	if !strings.Contains(raw, "@") && !strings.Contains(raw, "?") {

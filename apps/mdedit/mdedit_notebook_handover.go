@@ -16,21 +16,21 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
-	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 )
 
-const tipOpenNotebook = "Open the notebook window on this text: work on its records in play and collect it. The text is handed over as it stands, with the snapshot it was read from; what was changed here is not stored until the notebook is collected."
+const tipOpenNotebook = "Open the notebook window on this text: work on its queries and store their results. The text is handed over as it stands, with the snapshot it was read from; what was changed here is not stored until the results are."
 
-// notebookHandover is the hand-over's state: whether the buffer is a
-// notebook, decided once per text, and what the last request came to,
-// written off the render goroutine under App.mu.
+// notebookHandover is the hand-over's state: what name/book the document was
+// handed over with, and what the last request came to, written off the render
+// goroutine under App.mu.
 type notebookHandover struct {
-	src   string
-	srcOk bool
-	isNb  bool
 	// name is the name the document was handed over under, "" for one that
 	// was not: what it is handed on as when no file names it.
 	name string
+	// book and bookPath name the committed appbook a handed notebook belongs
+	// to so handing it back keeps its blobs intact.
+	book     string
+	bookPath string
 	// note is the outcome of a request that succeeded and err how one
 	// failed, taken into the status line and the board by the next frame;
 	// busy says one is in flight.
@@ -39,24 +39,19 @@ type notebookHandover struct {
 	busy bool
 }
 
-// bufferIsNotebook says whether the buffer holds a record: the same test
-// the reading mode applies before it draws a notebook.
+// bufferIsNotebook says whether the buffer holds a record, sharing the cached
+// parse with the reading mode.
 func (inst *App) bufferIsNotebook() bool {
-	h := &inst.nbHand
-	if !h.srcOk || h.src != inst.src {
-		h.src, h.srcOk, h.isNb = inst.src, true, false
-		if nb, err := mdnotebook.Read([]byte(inst.src)); err == nil {
-			h.isNb = isNotebook(nb)
-		}
-	}
-	return h.isNb
+	return inst.parsedNotebook() != nil
 }
 
 // drainNotebookHandover lands the outcome of the last request in the status
-// line.
-func (inst *App) drainNotebookHandover() {
+// line and reports whether a request is still in flight so the caller keeps
+// frames coming.
+func (inst *App) drainNotebookHandover() (busy bool) {
 	inst.mu.Lock()
 	note, nErr := inst.nbHand.note, inst.nbHand.err
+	busy = inst.nbHand.busy
 	inst.nbHand.note, inst.nbHand.err = "", nil
 	inst.mu.Unlock()
 	if note != "" {
@@ -66,12 +61,40 @@ func (inst *App) drainNotebookHandover() {
 		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: nErr,
 			Message: "The notebook window was not opened: the window host did not answer the request."})
 	}
+	return busy
 }
 
 func (inst *App) notebookBusy() bool {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	return inst.nbHand.busy
+}
+
+// notebookLaunchConfig builds the launch config sent to apps/notebook, keeping
+// either the lading snapshot reference or the committed appbook reference.
+func (inst *App) notebookLaunchConfig() (l nblaunch.NotebookLaunch) {
+	name := inst.boundName
+	if name == "" {
+		name = inst.readName
+	}
+	if name == "" {
+		name = inst.nbHand.name
+	}
+	l = nblaunch.NotebookLaunch{Text: inst.src, Name: name}
+	switch {
+	case inst.snapRef != nil && inst.snapRef.path != "":
+		r := inst.snapRef
+		l.Mount, l.SnapNanos, l.Path = r.mount.Value(), r.snap.UnixNano(), r.path
+		if l.Name == "" {
+			l.Name = path.Base(r.path)
+		}
+	case inst.nbHand.book != "" && inst.nbHand.bookPath != "":
+		l.Book, l.Path = inst.nbHand.book, inst.nbHand.bookPath
+		if l.Name == "" {
+			l.Name = path.Base(inst.nbHand.bookPath)
+		}
+	}
+	return l
 }
 
 // openInNotebook asks the window host for a notebook window on the buffer.
@@ -82,20 +105,7 @@ func (inst *App) openInNotebook() {
 		inst.noBus("Opening the notebook window")
 		return
 	}
-	name := inst.boundName
-	if name == "" {
-		name = inst.readName
-	}
-	if name == "" {
-		name = inst.nbHand.name
-	}
-	l := nblaunch.NotebookLaunch{Text: inst.src, Name: name}
-	if r := inst.snapRef; r != nil && r.path != "" {
-		l.Mount, l.SnapNanos, l.Path = r.mount.Value(), r.snap.UnixNano(), r.path
-		if l.Name == "" {
-			l.Name = path.Base(r.path)
-		}
-	}
+	l := inst.notebookLaunchConfig()
 	cfg, err := buscodec.Encode(l)
 	if err != nil {
 		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: err,

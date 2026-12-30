@@ -67,6 +67,11 @@ func (inst *App) render() {
 	} else {
 		panel = panel.DefaultSize(width)
 	}
+	if bodyOK {
+		// A drag stops where the kept width is clamped, so the job pane keeps
+		// the room its tabs and its trail need.
+		panel = panel.MaxSize(clampSplit(bodyW, bodyW))
+	}
 	for range panel.KeepIter() {
 		c.CaptureUiAvailableRect(c.ProbeSeq(string(manifest.Id), "list"))
 		// A panel takes the width of what it holds; without this a line of
@@ -81,15 +86,20 @@ func (inst *App) render() {
 }
 
 // button draws a command, greyed with its reason in the hover where why says
-// it does not apply.
-func (inst *App) button(key, label, tip string, kind c.ButtonKindE, why string) (clicked bool) {
-	if why != "" {
-		tip = why
+// it does not apply. One that applies stands in the row itself: a row that
+// wraps moves a button to the next line, but not a scope around one, whose
+// label would be broken to the room left.
+func (inst *App) button(key, label, tip string, kind c.ButtonKindE, why string) bool {
+	draw := func(tip string) bool {
+		return c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).ReserveFrame().Extend().HoverText(tip).SendResp().HasPrimaryClicked()
 	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).ReserveFrame().HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
+	if why == "" {
+		return draw(tip)
 	}
-	return
+	for range c.EnabledUi(false).KeepIter() {
+		draw(why)
+	}
+	return false
 }
 
 // whyNoClearing is why the filters cannot be cleared, "" when they can.

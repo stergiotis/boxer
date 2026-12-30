@@ -16,6 +16,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/lazypane"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/linediff"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 )
 
 // viewE is one of the window's views of the notebook. The notebook itself is
@@ -79,7 +80,7 @@ func (inst viewE) tip() string {
 	case viewSource:
 		return "The notebook's markdown as one text, to read or to edit. Charts, tables and recordings are changed here."
 	case viewQueries:
-		return "The queries as one buffer in play, to work on their results. Use these queries writes them back."
+		return "The queries together in play, to work on their results. Use these queries writes them back."
 	case viewPage:
 		return tipExportHTML
 	}
@@ -239,14 +240,14 @@ func (inst *App) renderNotebook() {
 
 const (
 	labelUseQueries = "Use these queries"
-	tipUseQueries   = "Write the buffer's statements into the notebook's queries. Text, charts and queries you left alone stay as they are."
-	whySameQueries  = "The buffer holds the notebook's queries as they are."
+	tipUseQueries   = "Write the statements below into the notebook's queries. Text, charts and queries you left alone stay as they are."
+	whySameQueries  = "These are the notebook's queries as they are."
 )
 
 func (inst *App) renderQueries(ctx app.FrameContextI) (err error) {
 	inst.ensurePlay()
 	if inst.inner == nil {
-		c.Label("The notebook's queries cannot be read as one buffer; the row above says why.").Wrap().Send()
+		c.Label("Every query of the notebook has to be readable to be shown here. The badge above names the one that is not, and its cell says what is wrong.").Wrap().Send()
 		return
 	}
 	sql := inst.inner.BufferSql()
@@ -291,11 +292,11 @@ func (inst *App) noteUsedQueries(changed bool, err error) {
 	switch {
 	case err != nil:
 		inst.fail(sourceTakeBack, problems.Problem{Code: codeNotTakenBack, Cause: err,
-			Message: "The notebook's queries were not changed. Change the query the cause names and use the buffer again."})
+			Message: "The notebook's queries were not changed. Mend the query the cause names and press Use these queries again."})
 	case changed:
-		inst.setNote("The notebook has the buffer's queries now.")
+		inst.setNote("The notebook has these queries now.")
 	default:
-		inst.setNote("The buffer holds the notebook's queries as they are; nothing changed.")
+		inst.setNote("These are the notebook's queries as they are; nothing changed.")
 	}
 }
 
@@ -350,8 +351,6 @@ func outlineOf(nb *mdnotebook.Notebook, keys []uint64) (rows []outlineRow) {
 	return
 }
 
-const outlineIndent = 12
-
 func (inst *App) renderOutline() {
 	if inst.nb == nil {
 		small("The text is not a notebook.")
@@ -369,20 +368,18 @@ func (inst *App) renderOutline() {
 	for _, r := range ol.rows {
 		top = min(top, r.level)
 	}
-	for i, r := range ol.rows {
-		for range c.Horizontal().KeepIter() {
-			if r.level > top {
-				c.AddSpace(float32(outlineIndent * (r.level - top)))
-			}
-			b := c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().Text(r.text).Keep()).Kind(c.ButtonKindGhost).Small().Selected(r.key == inst.cells.selected).Truncate().HoverText(r.text)
-			if b.SendResp().HasPrimaryClicked() {
-				inst.views.show(viewNotebook)
-				inst.cells.goTo(r.key)
-			}
+	for range listrow.Rows() {
+		for i, r := range ol.rows {
+			state := ""
 			if r.query && r.cell < len(inst.cells.cells) {
 				if qs := inst.cells.cells[r.cell]; qs.state != queryCurrent {
-					small(qs.state.String())
+					state = qs.state.String()
 				}
+			}
+			if listrow.New(inst.ids.PrepareSeq(uint64(i)), r.text, r.key == inst.cells.selected).Indent(r.level - top).State(state).
+				SendResp().HasPrimaryClicked() {
+				inst.views.show(viewNotebook)
+				inst.cells.goTo(r.key)
 			}
 		}
 	}
@@ -413,9 +410,8 @@ func (inst *App) renderChanges(ctx app.FrameContextI) {
 	for i := len(revs) - 1; i >= first; i-- {
 		r := revs[i]
 		for range c.IdScope(inst.ids.PrepareSeq(uint64(r.N))) {
-			title := clock(time.UnixMilli(r.AtMs)) + " · " + revisionTitle(r)
-			if c.Button(inst.ids.PrepareStr("rev"), c.Atoms().Text(title).Keep()).Kind(c.ButtonKindGhost).Selected(cv.open == r.N).
-				HoverText(revisionTip(r)).Truncate().SendResp().HasPrimaryClicked() {
+			if listrow.New(inst.ids.PrepareStr("rev"), revisionTitle(r), cv.open == r.N).Right(clock(time.UnixMilli(r.AtMs))).
+				Tip(revisionTip(r)).SendResp().HasPrimaryClicked() {
 				if cv.open == r.N {
 					cv.open = 0
 				} else {

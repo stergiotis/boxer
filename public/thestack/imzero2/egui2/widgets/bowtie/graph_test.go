@@ -2,6 +2,7 @@ package bowtie
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -92,11 +93,61 @@ func TestLayoutHonoursTheColumns(t *testing.T) {
 	assert.Less(t, x["t0b1"], x["top"])
 	assert.Less(t, x["top"], x["c0b0"])
 	assert.Less(t, x["c0b1"], x["c0"])
-	// Barriers are row nodes: a title and the status row.
+	// Barriers are row nodes: the status as the title, the name in rows.
 	for _, n := range lay.Nodes {
 		if g.elementOf[n.ID].Kind == ElementBarrier {
 			require.True(t, n.IsRowNode(), n.ID)
-			require.Len(t, n.Rows, 1)
+			require.NotEmpty(t, n.Rows)
+			assert.Contains(t, n.Label, "ested")
 		}
 	}
+}
+
+// A path on which no barrier is effective says so in its label, and only such
+// a path does.
+func TestOpenPathsSaySo(t *testing.T) {
+	m := prototypeModel(t)
+	assert.False(t, m.Threats[0].Open(), "one effective barrier among two")
+	assert.True(t, m.Threats[1].Open(), "degraded is not effective")
+	assert.True(t, m.Threats[2].Open(), "untested and failed")
+	assert.True(t, Path{Name: "Arson"}.Open(), "no barrier at all")
+	assert.Equal(t, 3, m.OpenPaths())
+	g := buildGraph(m)
+	for _, n := range g.model.Nodes {
+		el := g.elementOf[n.ID]
+		if el.Kind != ElementPath {
+			continue
+		}
+		p, ok := pathOf(m, el)
+		require.True(t, ok)
+		assert.Equal(t, p.Open(), strings.HasSuffix(n.Label, openPathText), p.Name)
+	}
+}
+
+// A long barrier name takes several lines, so it does not decide how small the
+// whole drawing is.
+func TestBarrierNamesWrap(t *testing.T) {
+	rows := nameRows("Known-exploited patches within 14 days")
+	require.Len(t, rows, 2)
+	assert.Equal(t, "Known-exploited patches within 14 days", rows[0].Text+" "+rows[1].Text)
+	assert.NotEqual(t, rows[0].ID, rows[1].ID)
+	assert.Len(t, nameRows("Sprinklers"), 1)
+	assert.Len(t, nameRows(""), 1, "a node keeps its two parts whatever the name")
+}
+
+// The selected element's path is traced from end to end, and no other.
+func TestSelectionTracesItsPath(t *testing.T) {
+	d := &Diagram{graph: buildGraph(prototypeModel(t))}
+	sel := Element{Kind: ElementBarrier, Side: SidePrevention, Path: 0, Barrier: 1}
+	var traced []string
+	for _, e := range d.graph.model.Edges {
+		if d.onPath(&layeredgraph.EdgeLayout{From: e.From, To: e.To}, sel) {
+			traced = append(traced, e.From+">"+e.To)
+		}
+		assert.False(t, d.onPath(&layeredgraph.EdgeLayout{From: e.From, To: e.To}, Element{}), "nothing selected, nothing traced")
+	}
+	assert.Equal(t, []string{"t0>t0b0", "t0b0>t0b1", "t0b1>top"}, traced)
+	sel = Element{Kind: ElementPath, Side: SideMitigation, Path: 1, Barrier: -1}
+	assert.True(t, d.onPath(&layeredgraph.EdgeLayout{From: "top", To: "c1b0"}, sel))
+	assert.False(t, d.onPath(&layeredgraph.EdgeLayout{From: "top", To: "c0b0"}, sel))
 }

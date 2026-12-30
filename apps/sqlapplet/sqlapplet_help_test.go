@@ -25,13 +25,14 @@ func TestSharedAgentTopicNamesEveryAppletOperation(t *testing.T) {
 	require.Empty(t, doc.Dropped(), "the topic loses content in the lowering: %+v", doc.Dropped())
 	src, ok := b.Source(appletHelpDoc)
 	require.True(t, ok)
-	catalog := appletOps.Catalog()
-	require.NotEmpty(t, catalog.Operations)
-	for _, spec := range catalog.Operations {
-		assert.Containsf(t, string(src), "`"+spec.Name+"`", "operation %q is not named in the shared topic", spec.Name)
-	}
-	for _, r := range catalog.Resources {
-		assert.Containsf(t, string(src), "`"+r.Name+"`", "resource %q is not named in the shared topic", r.Name)
+	for _, catalog := range []*app.OperationsCatalog{appletOps.Catalog(), untrustedAppletOps.Catalog()} {
+		require.NotEmpty(t, catalog.Operations)
+		for _, spec := range catalog.Operations {
+			assert.Containsf(t, string(src), "`"+spec.Name+"`", "operation %q is not named in the shared topic", spec.Name)
+		}
+		for _, r := range catalog.Resources {
+			assert.Containsf(t, string(src), "`"+r.Name+"`", "resource %q is not named in the shared topic", r.Name)
+		}
 	}
 }
 

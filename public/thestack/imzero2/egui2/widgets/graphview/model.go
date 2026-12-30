@@ -367,11 +367,18 @@ type Options struct {
 	Hier   HierParams
 	Radial RadialParams
 
-	NoDragging         bool // a drag on a node is a background drag: a pan, or nothing under NoZoomAndPan
-	NoHover            bool // no hover highlight or hover events
-	NoZoomAndPan       bool // wheel and background drag are inert
-	NodeClicking       bool // emit node click / double-click events
-	NodeSelection      bool // a node click toggles selection
+	NoDragging   bool // a drag on a node is a background drag: a pan, or nothing under NoZoomAndPan
+	NoHover      bool // no hover highlight or hover events
+	NoZoomAndPan bool // wheel and background drag are inert
+	// WheelScrollsPane leaves the plain mouse wheel to a surrounding scroll
+	// pane instead of panning the graph; Ctrl+wheel / pinch zoom and
+	// background dragging still work unless NoZoomAndPan is also set.
+	WheelScrollsPane bool
+	// NodeClicking emits node click and double-click events, NodeSelection
+	// makes a node click toggle the selection. Either makes an unhosted view a
+	// Tab stop that takes the arrows, Space, Home and, with a selection, Escape.
+	NodeClicking       bool
+	NodeSelection      bool
 	NodeSelectionMulti bool // selection accumulates instead of replacing
 	EdgeClicking       bool
 	EdgeSelection      bool
@@ -384,14 +391,20 @@ type Options struct {
 	// centres it covers are selected, replacing the selection unless
 	// NodeSelectionMulti adds to it. A plain background drag still pans.
 	RectSelection bool
+	// NoSelectionFocus leaves the rest of the picture at its strength while
+	// nodes are selected, and labels no neighbours for it; otherwise what is
+	// neither selected nor next to a selected node recedes. For a view whose
+	// colours have to be read against each other with a row selected.
+	NoSelectionFocus bool
 	// ZoomMin and ZoomMax bound the camera's zoom; zero takes 0.01 and 100.
 	ZoomMin float32
 	ZoomMax float32
 
 	// FitToScreen re-fits the camera every frame. Off, the camera fits once
 	// while a freshly laid-out graph settles and then latches off so manual
-	// pan, zoom and drag stick (ADR-0224 §SD4); FitNow and ResetLayout
-	// re-arm it.
+	// pan, zoom and drag stick (ADR-0224 §SD4); FitNow, ResetLayout and a
+	// double-click on empty canvas re-arm it. A fit enlarges the discs to
+	// fitMaxRadiusPx at most.
 	FitToScreen bool
 	// FitPadding is the fraction of the canvas kept clear on each side of
 	// a fit, default 0.1. (The crate's fit_to_screen_padding scaled the
@@ -450,7 +463,7 @@ type Style struct {
 	Selected       color.Color // selected node or edge
 	SelectionBox   color.Color // fill of the rectangle-selection box, default Selected at low alpha
 
-	NodeRadius        float32     // world units, default 5; on screen never under nodeMinRadiusPx
+	NodeRadius        float32     // world units, default 5; on screen held up where the zoom would leave specks (markZoom), and never under nodeMinRadiusPx
 	NodeStrokeW       float32     // screen pixels at zoom 1, following the zoom below it (decorScale); 0 (the default) draws no per-node outline, which keeps a node one batched marker
 	EdgeWidth         float32     // screen pixels at zoom 1, following the zoom below it (decorScale), default 1.5
 	TipSize           float32     // arrow head length in screen pixels at zoom 1, following the zoom below it (decorScale), default 10

@@ -1,6 +1,6 @@
 ---
 type: reference
-audience: analytics consumer
+audience: contributor
 status: draft
 ---
 
@@ -8,17 +8,30 @@ status: draft
 
 # compression — Compression-Based Similarity Measurement
 
-General-purpose primitives for measuring similarity between texts using data compression as a proxy for Kolmogorov complexity.
+General-purpose primitives for measuring similarity between byte sequences using
+data compression as a proxy for Kolmogorov complexity.
 
 ## Metrics
 
-- **NCD** (Normalized Compression Distance): `(C(xy) - min(C(x), C(y))) / max(C(x), C(y))`. Range 0 (identical) to ~1 (unrelated).
-- **CCC** (Conditional Complexity of Compression): `C(xy) - C(x)`. Measures how much new information y adds given x.
+- **NCD** (Normalized Compression Distance): `(C(xy) - min(C(x), C(y))) / max(C(x), C(y))`,
+  computed by `Ncd` (returns `NaN` on degenerate `0/0` when both inputs compress to zero bytes).
+- **CCC** (Conditional Complexity of Compression): `C(xy) - C(x)`, computed by `Ccc`.
+- **Relative compression**: `C(xy) / C(x)` (`RelativeCompression`).
+- **Cross-entropy rate**: `(C(xy) - C(x)) / |y|` in compressed bytes per raw candidate byte (`CrossEntropyRate`),
+  length-normalized so candidates of different lengths remain comparable.
 
-## Features
+## Types
 
-- Compressor-agnostic: works with any `io.Writer + io.Closer` that supports `Reset` (gzip, zstd, bzip2, ...).
-- zstd raw-dictionary optimization: preloads the reference text as initial compressor history, avoiding redundant re-compression on every measurement. Controlled by `useZstdDictOptimization` const.
+- **`Measurer`**: Exact, compressor-agnostic concatenation measurement over any
+  resettable `CompressorI` (`gzip`, `zstd`, `bzip2`, …). `MeasureLength(parts...)`
+  writes parts sequentially into the reset compressor and counts compressed output
+  bytes. Single-goroutine confined; construct one `Measurer` per worker.
+- **`DictReference`**: Explicit opt-in zstd raw-dictionary approximation
+  (`NewDictReference(reference, opts...)`). Preloads `reference` as an initial
+  zstd dictionary to avoid re-compressing the reference on each candidate query.
+  Callers must call `Close()` when done. Because raw-dictionary compression is
+  not byte-identical to exact concatenation, `DictReference` is a separate type
+  rather than a silent toggle inside `Measurer`.
 
 ## References
 

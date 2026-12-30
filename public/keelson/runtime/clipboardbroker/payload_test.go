@@ -1,6 +1,7 @@
 package clipboardbroker_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -225,4 +226,87 @@ func TestAMalformedPayloadIsRefusedNotForwarded(t *testing.T) {
 	assert.Equal(t, cell.ApprovalTierPerson, p.Approvals.Path(agentrun.TierAmber))
 	decl.Managed = false
 	assert.Equal(t, clipboardbroker.PolicyModeRecord, clipboardbroker.PolicyOf(decl).Mode)
+}
+
+// Planted canaries above the clipboard's clearance are refused by cell.GateExit
+// for both labelled payloads (even claiming CLEAR) and raw unlabelled writes.
+func TestClipboardCanaryRefusedForLabelledAndRaw(t *testing.T) {
+	decl := cell.Defaults()
+	decl.Clearances.Clipboard = agentrun.TierGreen
+	decl.Managed = true
+	decl.Canaries = []cell.Canary{{Scope: "payroll", Tier: agentrun.TierAmber, Token: "CANARY-PAYROLL-42"}}
+	_, svc, cli := policyBus(t, clipboardbroker.PolicyOf(decl))
+
+	// Labelled payload claiming CLEAR but containing an AMBER canary -> refused.
+	_, err := clipboardbroker.Write(t.Context(), cli, clipboardbroker.Payload{
+		Text: "leaked CANARY-PAYROLL-42 token", Label: agentrun.Label{Tier: agentrun.TierClear}, Source: "play/result",
+	})
+	var refused *clipboardbroker.RefusedError
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Contains(t, refused.Record.Reason, "canary of scope payroll")
+	assert.Nil(t, svc.DrainPending())
+
+	// Raw unlabelled text containing the canary -> refused, nothing enqueued.
+	reply, err := cli.Request(t.Context(), clipboardbroker.SubjectWrite, []byte("raw CANARY-PAYROLL-42 leak"))
+	require.NoError(t, err)
+	rec, err := buscodec.Decode[clipboardbroker.CopyRecord](reply)
+	require.NoError(t, err)
+	assert.True(t, rec.Refused)
+	assert.Contains(t, rec.Reason, "canary of scope payroll")
+	assert.Nil(t, svc.DrainPending())
+}
+
+// A copy from a closed run is recorded before it is made; one that cannot be
+// recorded is refused and leaves no handle behind, and one that names no
+// closed run is not the audit's.
+func TestACopyFromAClosedRunIsAuditedFirst(t *testing.T) {
+	policy := clipboardbroker.Policy{FreeTier: agentrun.TierGreen, Mode: clipboardbroker.PolicyModeEnforce}
+	bus := inprocbus.NewInst(zerolog.Nop())
+	var svc *clipboardbroker.Service
+	var audited []clipboardbroker.CopyRecord
+	var auditErr error
+	svc, err := clipboardbroker.NewServiceWithPolicy(bus, zerolog.Nop(), policy, clipboardbroker.WithCopyAudit(func(_ context.Context, rec clipboardbroker.CopyRecord) error {
+		assert.Empty(t, svc.DrainPending(), "nothing leaves before its record")
+		audited = append(audited, rec)
+		return auditErr
+	}))
+	require.NoError(t, err)
+	t.Cleanup(svc.Close)
+	cli := bus.NewClient("test.app", []app.SubjectFilter{{Pattern: clipboardbroker.SubjectWrite, Direction: app.CapDirectionPub, Reason: "test: copy"}})
+	own := agentrun.Label{Level: agentrun.LevelOwnModel}
+
+	_, err = clipboardbroker.Write(t.Context(), cli, clipboardbroker.Payload{Text: "open", Label: own})
+	require.NoError(t, err)
+	assert.Empty(t, audited)
+	svc.DrainPending()
+
+	_, err = clipboardbroker.Write(t.Context(), cli, clipboardbroker.Payload{Text: "old", Label: own, Source: "chat", ClosedRun: 7})
+	require.NoError(t, err)
+	require.Len(t, audited, 1)
+	assert.Equal(t, uint64(7), audited[0].ClosedRun)
+	assert.Equal(t, agentrun.ContentDigest("old"), audited[0].Digest)
+	assert.NotEmpty(t, audited[0].From)
+	assert.Equal(t, []string{"old"}, svc.DrainPending())
+
+	auditErr = errors.New("the store is down")
+	var refused *clipboardbroker.RefusedError
+	_, err = clipboardbroker.Write(t.Context(), cli, clipboardbroker.Payload{Text: "theirs", Label: agentrun.Label{Level: agentrun.LevelOtherModel}, ClosedRun: 7})
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Contains(t, refused.Record.Reason, "the store is down")
+	assert.Empty(t, svc.DrainPending())
+	id, ok := clipboardbroker.IsHandle(audited[1].Handle)
+	require.True(t, ok)
+	_, ok = svc.Resolve(id)
+	assert.False(t, ok, "the handle is given up with the copy")
+	records := svc.Records()
+	assert.Equal(t, "refused", records[len(records)-1].Verdict())
+}
+
+// A host without an audit refuses a copy that no journal holds either.
+func TestACopyFromAClosedRunNeedsAnAudit(t *testing.T) {
+	_, svc, cli := policyBus(t, clipboardbroker.DefaultPolicy())
+	_, err := clipboardbroker.Write(t.Context(), cli, clipboardbroker.Payload{Text: "old", ClosedRun: 7})
+	var refused *clipboardbroker.RefusedError
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Empty(t, svc.DrainPending())
 }

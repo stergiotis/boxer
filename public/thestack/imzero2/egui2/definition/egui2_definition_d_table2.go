@@ -102,6 +102,13 @@ func definitionsEtBlock() []*ir.BuilderFactoryNode {
 			CodeClientRust(rustClientCode("striped_flag = val;\n")).EndMethod().
 			BeginMethod("selectedRow").Arg("row", ctabb.U64).
 			CodeClientRust(rustClientCode("selected_row_opt = Some(row);\n")).EndMethod().
+			// bareRow leaves the column lines out of one row, for a row whose
+			// block spans columns (a group's band): the lines are painted
+			// over the row blocks and would run through its text. Called once
+			// per such row; only the visible ones matter. A line is whole
+			// while it is pointed at or dragged.
+			BeginMethod("bareRow").Arg("row", ctabb.U64).
+			CodeClientRust(rustClientCode("bare_rows.insert(row);\n")).EndMethod().
 			// maxHeight is a CEILING on the table's height, not the height
 			// itself: the table takes what its rows need and stops here. A
 			// table shorter than the ceiling renders at its own size, so a
@@ -155,20 +162,26 @@ func definitionsEtBlock() []*ir.BuilderFactoryNode {
 			// a table that never opts in pays nothing.
 			BeginMethod("applyWidths").Arg("epoch", ctabb.U32).
 			CodeClientRust(rustClientCode("apply_widths_epoch = Some(epoch);\n")).EndMethod().
+			// footerHeight — ADR-0440 (proposed) §SD4. Overrides the height of
+			// the non-scrolling footer row when the footers block map is
+			// non-empty; defaults to defaultRowHeight when unset or <= 0.
+			BeginMethod("footerHeight").Arg("height", ctabb.F32).
+			CodeClientRust(rustClientCode("footer_height_override = Some(height);\n")).EndMethod().
 			Build()...).
 		// Deferred block maps: cells keyed by (row, col), headers keyed by
-		// (header_row, col), rows keyed by row.
+		// (header_row, col), rows keyed by row, footers keyed by col.
 		//
-		// The maps are spliced by the generated Send() in DECLARATION ORDER,
-		// so the apply code below must read — and the culled else-arm must
-		// skip — cells, then headers, then rows. Reordering these lines
-		// without reordering both Rust sites desynchronises the stream.
+		// The maps are spliced by the generated Send() (and SendWithRawCells in
+		// egui2_tables.go) in DECLARATION ORDER, so the apply code below must
+		// read — and the culled else-arm must skip — cells, then headers, then
+		// rows, then footers. Reordering these lines without reordering both
+		// Rust sites and SendWithRawCells desynchronises the stream.
 		WithReturnType(structEtDummy()).
 		WithDeferredBlockMap("cells", ctabb.U64, ctabb.U32).
 		WithDeferredBlockMap("headers", ctabb.U32, ctabb.U32).
 		WithDeferredBlockMap("rows", ctabb.U64).
+		WithDeferredBlockMap("footers", ctabb.U32).
 		WithSettingImmediate(true).
-		WithSettingRetained(true).
 		WithConstructionCodeClientRust(rustClientCode(`0u8;
 let mut scroll_to_row: Option<(u64, Option<egui::Align>)> = None;
 let mut scroll_to_column: Option<(usize, Option<egui::Align>)> = None;
@@ -177,7 +190,9 @@ let mut scroll_to_col_range: Option<(std::ops::RangeInclusive<usize>, Option<egu
 let mut auto_size_mode = egui_table::AutoSizeMode::Never;
 let mut striped_flag = false;
 let mut selected_row_opt: Option<u64> = None;
+let mut bare_rows: std::collections::HashSet<u64> = std::collections::HashSet::new();
 let mut max_height_override: Option<f32> = None;
+let mut footer_height_override: Option<f32> = None;
 let mut fill_pane = false;
 let mut apply_widths_epoch: Option<u32> = None;
 fn decode_scroll_align(v: u8) -> Option<egui::Align> {
@@ -199,6 +214,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	// row block is optional (most tables emit none at all), so a slab of
 	// num_rows entries would cost more than it saves.
 	let row_blocks = self.io.read_deferred_block_map_u64()?;
+	let footer_blocks = self.io.read_deferred_block_map_u32()?;
 
 	let columns: Vec<egui_table::Column> = self.et_columns.drain(..).collect();
 	let header_texts: Vec<String> = self.et_header_texts.drain(..).collect();
@@ -241,17 +257,26 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			headers.push(egui_table::HeaderRow::new(default_row_height));
 		}
 	}
+	let footer_height = if !footer_blocks.is_empty() {
+		footer_height_override
+			.filter(|h| *h > 0.0)
+			.unwrap_or(default_row_height)
+	} else {
+		0.0
+	};
 
+	// Always pass headers (even when empty): egui_table::Table::default()
+	// pre-populates one 16 pt HeaderRow, which would leave a blank header
+	// band on headerless tables (ADR-0440 (proposed) §SD2).
 	let mut table = egui_table::Table::new()
 		.id_salt({{Id}})
 		.num_rows(num_rows)
 		.columns(columns)
 		.num_sticky_cols(num_sticky_cols as usize)
+		.headers(headers)
+		.footer_height(footer_height)
 		.auto_size_mode(auto_size_mode);
 
-	if !headers.is_empty() {
-		table = table.headers(headers);
-	}
 	if let Some((row, align)) = scroll_to_row {
 		table = table.scroll_to_row(row, align);
 	}
@@ -286,7 +311,9 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		// already replayed. The delegate is constructed fresh each frame, so
 		// the set needs no explicit reset.
 		rows: &'sd std::collections::HashMap<u64, Vec<u8>>,
+		footers: &'sd std::collections::HashMap<u32, Vec<u8>>,
 		replayed_rows: std::collections::HashSet<u64>,
+		bare_rows: std::collections::HashSet<u64>,
 	}
 	impl<'sa, 'sb, 'sc, 'sd, SR: std::io::BufRead, SW: std::io::Write> egui_table::TableDelegate
 		for EtStripedDelegate<'sa, 'sb, 'sc, 'sd, SR, SW>
@@ -377,6 +404,22 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			}
 			self.inner.cell_ui(ui, cell);
 		}
+		// Same region clip-width guard as header_cell_ui so sticky and
+		// scrolling footer cells each replay at most once per frame.
+		fn footer_cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::FooterCellInfo) {
+			if ui.clip_rect().width() <= 0.0 {
+				return;
+			}
+			if let Some(block) = self.footers.get(&(cell.col_nr as u32)) {
+				if !block.is_empty() {
+					let ctx = ui.ctx().clone();
+					let _ = self.inner.interpreter.replay_deferred_block(&ctx, ui, block);
+				}
+			}
+		}
+		fn row_has_column_lines(&self, row_nr: u64) -> bool {
+			!self.bare_rows.contains(&row_nr)
+		}
 		fn default_row_height(&self) -> f32 {
 			self.inner.default_row_height()
 		}
@@ -399,7 +442,9 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		striped: striped_flag,
 		selected_row: selected_row_opt,
 		rows: &row_blocks,
+		footers: &footer_blocks,
 		replayed_rows: std::collections::HashSet::new(),
+		bare_rows,
 	};
 
 	// Bound table.show() inside a child ui so egui_table's SplitScroll
@@ -415,7 +460,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	//   - fillPane: the room left in the parent, whatever the rows need.
 	//   - otherwise: natural, capped. natural = header rows + body rows
 	//     (from the row_offsets prefix sum when per-row heights are set,
-	//     else num_rows × default) + a scrollbar margin. The cap is
+	//     else num_rows × default) + footer + a scrollbar margin. The cap is
 	//     maxHeight when the caller set one, else ETABLE_AUTOFIT_CAP_PX.
 	//   - both: the room left, capped by maxHeight.
 	//
@@ -437,7 +482,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	} else {
 		num_rows as f32 * default_row_height
 	};
-	let natural_height = header_height + body_height + ETABLE_SCROLLBAR_MARGIN_PX;
+	let natural_height = header_height + body_height + footer_height + ETABLE_SCROLLBAR_MARGIN_PX;
 
 	// The pane, for fillPane: available_rect_before_wrap() is the room from
 	// the cursor to the parent's max_rect corner — the same rect the Go-side
@@ -451,17 +496,27 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	// (scroll_area.rs, content_max_size = inner_size), so a dock tab body
 	// measures its leaf rather than infinity.
 	//
-	// Floored at one header plus one row: a pane dragged shorter than that
-	// gets a clipped table instead of a header over nothing, which at least
-	// keeps a row and the scrollbar reachable.
+	// Floored at one header plus one row (plus footer when present): a pane
+	// dragged shorter than that gets a clipped table instead of a header over
+	// nothing, which at least keeps a row and the scrollbar reachable.
 	//
 	// The parent extends itself to fit our allocation — the behaviour
 	// ScrollArea / Window / CollapsingHeader / AllocateUiAtRect all share —
 	// so a table larger than a tightly bounded parent simply scrolls
 	// internally, which is what egui_table does for any bound anyway.
-	let avail_x = (ui.max_rect().max.x - ui.cursor().min.x).max(0.0);
-	let pane_height =
-		ui.available_rect_before_wrap().height().max(header_height + default_row_height);
+	let natural_width: f32 = col_currents.iter().copied().sum();
+	let raw_avail_x = (ui.max_rect().max.x - ui.cursor().min.x).max(0.0);
+	let avail_x = if raw_avail_x.is_finite() {
+		raw_avail_x
+	} else {
+		natural_width
+	};
+	let raw_pane_height = ui.available_rect_before_wrap().height();
+	let pane_height = if raw_pane_height.is_finite() {
+		raw_pane_height.max(header_height + default_row_height + footer_height)
+	} else {
+		natural_height.min(ETABLE_AUTOFIT_CAP_PX)
+	};
 	let bounded_height = match (fill_pane, max_height_override) {
 		(true, Some(h)) if h > 0.0 => pane_height.min(h),
 		(true, _) => pane_height,
@@ -469,64 +524,76 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		(false, _) => natural_height.min(ETABLE_AUTOFIT_CAP_PX),
 	};
 	let bound_size = egui::Vec2::new(avail_x, bounded_height);
-	let layout = *ui.layout();
-	let table_gid = {{Id}}.value();
-	ui.allocate_ui_with_layout(bound_size, layout, |child_ui| {
-		// The state id must be derived from the SAME ui table.show() will
-		// receive: TableState::id is ui.make_persistent_id(salt), so
-		// computing it from the outer ui would address a different slot.
-		let state_id = egui_table::TableState::id(child_ui, egui::IdSalt::new({{Id}}));
+	// Sizing-pass bail-out: egui_table's column-resize loop (table.rs:901)
+	// shrinks every column to its content's used_width whenever
+	// ui.is_sizing_pass() is true — on a newly opened egui::Window's first
+	// frame or at the start of a window resize drag — and persists those
+	// shrunken widths into TableState. Skipping the render, epoch apply, and
+	// r25_et_colwidth read-back on a discarded sizing pass preserves seeded
+	// and user-dragged widths; the IPC maps and staging vectors have already
+	// been drained above.
+	if ui.is_sizing_pass() {
+		ui.allocate_exact_size(bound_size, egui::Sense::hover());
+	} else {
+		let layout = *ui.layout();
+		let table_gid = {{Id}}.value();
+		ui.allocate_ui_with_layout(bound_size, layout, |child_ui| {
+			// The state id must be derived from the SAME ui table.show() will
+			// receive: TableState::id is ui.make_persistent_id(salt), so
+			// computing it from the outer ui would address a different slot.
+			let state_id = egui_table::TableState::id(child_ui, egui::IdSalt::new({{Id}}));
 
-		if let Some(epoch) = apply_widths_epoch {
-			if !delegate.inner.interpreter.width_epoch_matches(table_gid, epoch) {
-				// Seeding TableState does two things at once, and both are
-				// wanted. egui_table copies col_widths over each column's
-				// current width before laying out (table.rs:390), so ours
-				// win; and because it treats a present state as "not new"
-				// (is_new = state.is_none(), table.rs:384), storing one also
-				// suppresses the first-show force-autofit that would
-				// otherwise overwrite them on the very first frame.
-				let mut st = egui_table::TableState::load(child_ui, state_id).unwrap_or_default();
-				for (idx, wpt) in col_currents.iter().enumerate() {
-					if *wpt > 0.0 {
-						// Key must match Column::id_for(i), which is
-						// egui::Id::new(col_idx) over a usize. Taken from the
-						// crate rather than from whatever integer is in hand;
-						// see etable_widths.rs, which asserts the match.
-						st.col_widths.insert(egui::Id::new(idx), *wpt);
-					} else {
-						// 0.0 means autofit: clear any stale dragged width so
-						// egui_table re-derives the column's width.
-						st.col_widths.remove(&egui::Id::new(idx));
+			if let Some(epoch) = apply_widths_epoch {
+				if !delegate.inner.interpreter.width_epoch_matches(table_gid, epoch) {
+					// Seeding TableState does two things at once, and both are
+					// wanted. egui_table copies col_widths over each column's
+					// current width before laying out (table.rs:390), so ours
+					// win; and because it treats a present state as "not new"
+					// (is_new = state.is_none(), table.rs:384), storing one also
+					// suppresses the first-show force-autofit that would
+					// otherwise overwrite them on the very first frame.
+					let mut st = egui_table::TableState::load(child_ui, state_id).unwrap_or_default();
+					for (idx, wpt) in col_currents.iter().enumerate() {
+						if *wpt > 0.0 {
+							// Key must match Column::id_for(i), which is
+							// egui::Id::new(col_idx) over a usize. Taken from the
+							// crate rather than from whatever integer is in hand;
+							// see etable_widths.rs, which asserts the match.
+							st.col_widths.insert(egui::Id::new(idx), *wpt);
+						} else {
+							// 0.0 means autofit: clear any stale dragged width so
+							// egui_table re-derives the column's width.
+							st.col_widths.remove(&egui::Id::new(idx));
+						}
 					}
+					st.store(child_ui.ctx(), state_id);
+					delegate.inner.interpreter.set_width_epoch(table_gid, epoch);
 				}
-				st.store(child_ui.ctx(), state_id);
-				delegate.inner.interpreter.set_width_epoch(table_gid, epoch);
 			}
-		}
 
-		// Latched wheel: a table in a scrolled page takes only a wheel
-		// gesture that began over it, so the page's own scrolling runs on
-		// past it (etable_scroll.rs).
-		crate::imzero2::etable_scroll::show_latched(child_ui, egui::Id::new(("etable", table_gid)), |ui| table.show(ui, &mut delegate));
+			// Latched wheel: a table in a scrolled page takes only a wheel
+			// gesture that began over it, so the page's own scrolling runs on
+			// past it (etable_scroll.rs).
+			crate::imzero2::etable_scroll::show_latched(child_ui, egui::Id::new(("etable", table_gid)), |ui| table.show(ui, &mut delegate));
 
-		if apply_widths_epoch.is_some() {
-			// Read back AFTER show: this is the width egui_table settled on
-			// once it had reconciled stored state, the user's drag, and its
-			// own grow-to-fit pass.
-			let after = egui_table::TableState::load(child_ui, state_id);
-			let interp = &mut delegate.inner.interpreter;
-			interp.r25_et_colwidth_ids.push(table_gid);
-			interp.r25_et_colwidth_counts.push(col_currents.len() as u64);
-			for (idx, fallback) in col_currents.iter().enumerate() {
-				let wpt = after
-					.as_ref()
-					.and_then(|st| st.col_widths.get(&egui::Id::new(idx)).copied())
-					.unwrap_or(*fallback);
-				interp.r25_et_colwidth_values.push(wpt);
+			if apply_widths_epoch.is_some() {
+				// Read back AFTER show: this is the width egui_table settled on
+				// once it had reconciled stored state, the user's drag, and its
+				// own grow-to-fit pass.
+				let after = egui_table::TableState::load(child_ui, state_id);
+				let interp = &mut delegate.inner.interpreter;
+				interp.r25_et_colwidth_ids.push(table_gid);
+				interp.r25_et_colwidth_counts.push(col_currents.len() as u64);
+				for (idx, fallback) in col_currents.iter().enumerate() {
+					let wpt = after
+						.as_ref()
+						.and_then(|st| st.col_widths.get(&egui::Id::new(idx)).copied())
+						.unwrap_or(*fallback);
+					interp.r25_et_colwidth_values.push(wpt);
+				}
 			}
-		}
-	});
+		});
+	}
 } else {
 	self.et_columns.clear();
 	self.et_header_texts.clear();
@@ -534,6 +601,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	self.io.skip_deferred_block_map_u64_u32()?;
 	self.io.skip_deferred_block_map_u32_u32()?;
 	self.io.skip_deferred_block_map_u64()?;
+	self.io.skip_deferred_block_map_u32()?;
 }
 `)).
 		Build())

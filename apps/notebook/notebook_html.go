@@ -8,6 +8,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/nbhtml"
@@ -29,6 +30,8 @@ const (
 	labelPage       = "Page"
 	labelSavePage   = "Save…"
 	tipSavePage     = "Write the page as one HTML file. The window draws each cell's picture alone for a moment while it takes it."
+	labelPageSQL    = "With the queries"
+	tipPageSQL      = "Each query stands folded where the notebook has it, and each figure and picture leads to its own. Without them the page does not say which tables were read."
 	pageSuffix      = ".html"
 
 	// pagePictureMaxHeightPt bounds a picture's height; a picture ends
@@ -46,9 +49,15 @@ type pageState struct {
 	// prepared is the lane the page's reading is prepared on: the stored
 	// one, apart from the Read face's, which may show a live one. view
 	// owns what landed; givenKey names the text it is of.
-	prepared bgjob.Keyed[*notebookview.Prepared]
-	view     *notebookview.View
-	givenKey string
+	prepared   bgjob.Keyed[*preparedBox]
+	disposeSet bool
+	view       *notebookview.View
+	givenKey   string
+
+	// noQueries leaves the queries out of the page; unfolded are the ones
+	// the person opened in the preview, by name.
+	noQueries bool
+	unfolded  map[string]bool
 
 	// export takes the pictures' streams, frame by frame; staged is one
 	// whose streams are with the host, and stage the host's job that draws
@@ -119,6 +128,14 @@ func (inst *pageState) wantsFront() (front bool) {
 // render draws the Page tab's body.
 func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 	pg := inst
+	if !pg.disposeSet {
+		pg.prepared.SetDispose(func(b *preparedBox) {
+			if b != nil {
+				b.p.Release()
+			}
+		})
+		pg.disposeSet = true
+	}
 	nb, fsys, key := h.nb, h.fsys, h.key
 	if (pg.export != nil || pg.staged != nil) && pg.exportKey != key {
 		// The text moved under the export: its pictures are of another one.
@@ -134,14 +151,16 @@ func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 		c.Label("There is no notebook to show as a page.").Wrap().Send()
 		return
 	}
-	p, done, err, preparing := pg.prepared.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*notebookview.Prepared, error) {
-		return notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report}), nil
+	b, done, err, preparing := pg.prepared.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*preparedBox, error) {
+		return &preparedBox{p: notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report})}, nil
 	})
-	if done && err == nil && p != nil && pg.givenKey != key {
+	if done && err == nil && b != nil && b.p != nil && pg.givenKey != key {
 		if pg.view == nil {
-			pg.view = notebookview.New(h.ids, "page", notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true})
+			pg.view = notebookview.New(h.ids, "page", notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true,
+				Cell: func(i int, draw func()) { pg.renderCell(h.ids, i, draw) }})
 		}
-		pg.view.Set(p)
+		pg.view.Set(b.p)
+		b.p = nil
 		pg.givenKey = key
 	}
 	ready := pg.view != nil && pg.givenKey == key
@@ -165,10 +184,21 @@ func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 		case pg.stage != "":
 			weakLabel("Drawing the pictures…")
 		default:
+			with := !pg.noQueries
+			for range c.HoverText(tipPageSQL).KeepIter() {
+				if c.Checkbox(h.ids.PrepareStr("with-queries"), with, labelPageSQL).SendRespVal(&with).HasPrimaryClicked() {
+					pg.noQueries = !pg.noQueries
+					c.RequestRepaint()
+				}
+			}
 			weakLabel("The notebook as Save… writes it: one HTML file, " + itoa(uint64(nbhtml.DefaultWidthPt)) + " points wide.")
 		}
 	}
 	if !ready {
+		if done && err != nil {
+			c.Label("The page could not be prepared: " + err.Error()).Wrap().Send()
+			return
+		}
 		if preparing || !done {
 			c.RequestRepaint()
 		}
@@ -190,7 +220,7 @@ func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 				if pg.export != nil {
 					taken = pg.export.Frame()
 				} else {
-					pg.view.Render()
+					pg.follow(pg.view.Render().Vals)
 				}
 			}
 		}
@@ -202,8 +232,67 @@ func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 
 // take starts taking the pictures of the page on screen: what Save… does.
 func (inst *pageState) take() {
-	inst.export = inst.view.NewExport(notebookview.ExportOptions{})
+	inst.export = inst.view.NewExport(notebookview.ExportOptions{NoQueries: inst.noQueries})
 	inst.exportKey = inst.givenKey
+}
+
+// renderCell draws a cell as the page has it: a query folded to a line, and
+// under a picture or a table the queries it shows. The page's own words come
+// from the view, so the preview and the page say the same.
+func (inst *pageState) renderCell(ids *c.WidgetIdStack, i int, draw func()) {
+	draw()
+	nb := inst.view.Notebook()
+	if inst.noQueries || nb == nil {
+		return
+	}
+	switch cell := &nb.Cells[i]; cell.Kind {
+	case mdnotebook.CellKindRecord:
+		for range c.IdScope(ids.PrepareStr("query:" + cell.Name + ":" + itoa(uint64(i)))) {
+			caret := icons.PhCaretRight
+			if inst.unfolded[cell.Name] {
+				caret = icons.PhCaretDown
+			}
+			for range c.Horizontal().KeepIter() {
+				if c.Button(ids.PrepareStr("fold"), c.Atoms().Text(caret+" Query "+cell.Name).Keep()).Frame(false).SendResp().HasPrimaryClicked() {
+					inst.unfold(cell.Name, !inst.unfolded[cell.Name])
+				}
+				if s := inst.view.QuerySummary(i); s != "" {
+					weakLabel(s)
+				}
+			}
+			if inst.unfolded[cell.Name] {
+				inst.view.Statement(i)
+			}
+		}
+	case mdnotebook.CellKindPresentation:
+		if reads := inst.view.Reads(i); len(reads) > 0 {
+			weakLabel("From " + strings.Join(reads, ", "))
+		}
+	}
+}
+
+func (inst *pageState) unfold(name string, open bool) {
+	if inst.unfolded == nil {
+		inst.unfolded = make(map[string]bool)
+	}
+	inst.unfolded[name] = open
+	// The cell was drawn before the click was known.
+	c.RequestRepaint()
+}
+
+// follow goes where a figure of the page leads: to its query, unfolded.
+func (inst *pageState) follow(vals []notebookview.ValClick) {
+	if len(vals) == 0 || inst.noQueries {
+		return
+	}
+	nb := inst.view.Notebook()
+	for i := range nb.Cells {
+		if cell := &nb.Cells[i]; cell.Kind == mdnotebook.CellKindRecord && cell.Name == vals[0].Record {
+			inst.unfold(cell.Name, true)
+			inst.view.ScrollToCell(i)
+			return
+		}
+	}
 }
 
 // stageTaken hands the streams taken to the host, which draws each as a
@@ -246,8 +335,9 @@ func (inst *pageState) land(ctx app.FrameContextI, h pageHost) {
 	ex := pg.staged
 	pg.stage, pg.staged = "", nil
 	switch {
-	case ex == nil:
+	case ex == nil || (pg.exportKey != "" && pg.exportKey != h.key):
 		// Dropped while the host drew: the tab closed or the text moved.
+		pg.exportKey = ""
 	case res.Phase != app.StagePhaseCompleted:
 		pg.exportKey = ""
 		h.failed("the pictures were not drawn — "+res.Reason, nil)
@@ -342,9 +432,6 @@ func (inst *App) notExported(reason string, cause error) {
 
 // renderPage draws the Page tab's body.
 func (inst *App) renderPage(ctx app.FrameContextI) { inst.page.render(ctx, inst.pageHost()) }
-
-// takePage starts taking the pictures of the page on screen.
-func (inst *App) takePage() { inst.page.take() }
 
 // landPage takes a stage the host finished and writes the page.
 func (inst *App) landPage(ctx app.FrameContextI) {

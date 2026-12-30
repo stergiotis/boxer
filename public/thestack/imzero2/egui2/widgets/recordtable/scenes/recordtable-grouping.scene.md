@@ -36,7 +36,7 @@ Run it with `scripts/dev/scene.sh` and this file's path (ADR-0248).
 {"do":"wait","value":"lines: 5","role":"label","comment":"cargo, engine, hull, note and the null section, last"}
 
 {"do":"note","text":"--- the chevron unfolds one level: cargo's own children stay folded ---"}
-{"do":"click","name":"","nth":0,"comment":"Phosphor caret-right, a PUA codepoint from the icon font; the first collapsed band is cargo"}
+{"do":"click","name":"Expand cargo","comment":"the first band's chevron, named by its act and its group"}
 {"do":"wait","value":"lines: 6","role":"label","comment":"cargo opened over its one child group, holds"}
 {"do":"wait","value":"last action: toggled cargo","role":"label","comment":"the grid reported the toggle; the host's Apply folded it"}
 
@@ -50,20 +50,19 @@ Run it with `scripts/dev/scene.sh` and this file's path (ADR-0248).
 {"do":"wait","value":"lines: 37","role":"label"}
 {"do":"click","name":"/holds/0/mass","nth":0,"comment":"the first of three readings of that path, Aurora's"}
 {"do":"wait","value":"selected: Aurora cargo /holds/0/mass","role":"label"}
-{"do":"click","name":"Aggregate: mean","comment":"to the sum; the demo refits on the change, now that the grid is on screen — the first fit saw only the rows the gallery's scroll had uncovered"}
-{"do":"wait","name":"Aggregate: sum","role":"button"}
-{"do":"wait","value":"last action: aggregate toggled","role":"label"}
+{"do":"click","name":"Sum","role":"button","comment":"to the sum; the demo refits on the change, now that the grid is on screen — the first fit saw only the rows the gallery's scroll had uncovered"}
+{"do":"wait","value":"last action: aggregate changed","role":"label"}
 {"do":"capture","text":"recordtable-grouping-section","comment":"the bands at three depths beside the sum under the value column, a selected leaf, stripes on the leaves only"}
 
 {"do":"note","text":"--- a level whose key is a record row: the band selects, the chevron still folds ---"}
-{"do":"click","name":"vessel › path"}
+{"do":"click","name":"Vessel › path"}
 {"do":"wait","value":"lines: 45","role":"label","comment":"three vessels, every path open under each: the expansion is keyed by path, so the earlier expand-all carries over"}
 {"do":"click","name":"Collapse all"}
 {"do":"wait","value":"lines: 3","role":"label","comment":"the three vessel bands, all on screen"}
 {"do":"click","value":"Boreas","role":"label","pointer":true,"comment":"the band's label; its row block reports GroupClicked, not a toggle"}
 {"do":"wait","value":"selected vessel: Boreas","role":"label"}
 {"do":"wait","value":"lines: 3","role":"label","comment":"nothing folded or unfolded"}
-{"do":"click","name":"\ue13a","nth":1,"comment":"Phosphor caret-right on the second band: the chevron still folds a band whose click selects"}
+{"do":"click","name":"Expand Boreas","comment":"the chevron still folds a band whose click selects"}
 {"do":"wait","value":"last action: toggled Boreas","role":"label"}
 {"do":"wait","value":"lines: 8","role":"label","comment":"Boreas over draught, engines, holds, its length reading and the null path group"}
 {"do":"capture","text":"recordtable-grouping-vessel","comment":"the selected vessel band painted with the selection fill"}

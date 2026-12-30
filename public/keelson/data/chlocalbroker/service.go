@@ -94,21 +94,10 @@ func NewService(bus *inprocbus.Inst, poolCfg chlocalpool.Config, log zerolog.Log
 		pools:     make(map[string]*chlocalpool.Pool),
 		caches:    make(map[string]*poolCache),
 	}
-	caps := []app.SubjectFilter{
-		{
-			Pattern:   SubjectExecAll,
-			Direction: app.CapDirectionBoth,
-			Reason:    "broker: handle runtime.ch.local.exec.<pool> requests",
-		},
-		{
-			Pattern:   inprocbus.InboxPrefix + ">",
-			Direction: app.CapDirectionPub,
-			Reason:    "broker: publish replies to caller inboxes",
-		},
-	}
-	svc.busClient = bus.NewClient(ServiceAppId, caps)
+	svc.busClient = bus.NewServiceClient(ServiceAppId, nil, SubjectExecAll)
 	unsub, subErr := svc.busClient.Subscribe(SubjectExecAll, svc.handleRequest)
 	if subErr != nil {
+		_ = svc.busClient.Close()
 		err = eh.Errorf("chlocalbroker: subscribe: %w", subErr)
 		svc = nil
 		return
@@ -203,6 +192,9 @@ func (inst *Service) Stop(ctx context.Context) (err error) {
 		if err == nil {
 			err = eh.Errorf("chlocalbroker: requests still being handled: %w", ctx.Err())
 		}
+	}
+	if inst.busClient != nil {
+		_ = inst.busClient.Close()
 	}
 	return
 }
@@ -331,21 +323,21 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	}()
 	if !entered {
 		aud.errMsg = "chlocalbroker: service stopped"
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 
 	poolName := strings.TrimPrefix(msg.Subject, SubjectExecPrefix)
 	if poolName == msg.Subject || poolName == "" {
 		aud.errMsg = "subject does not match runtime.ch.local.exec.<pool>"
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 
 	req, err := decodeRequest(msg.Payload)
 	if err != nil {
 		aud.errMsg = err.Error()
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 	aud.format = req.Format
@@ -354,13 +346,13 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 
 	if req.Streaming {
 		aud.errMsg = "streaming not implemented in M2; set Streaming=false"
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 
 	if req.Format != "" && !chlocalpool.ValidFormat(req.Format) {
 		aud.errMsg = "invalid output format"
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 
@@ -370,14 +362,14 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	for name := range req.InputTables {
 		if !validInputTableName(name) {
 			aud.errMsg = "invalid input table name: " + name
-			inst.sendError(msg.Reply, aud.errMsg, "", 0)
+			inst.sendError(msg, aud.errMsg, "", 0)
 			return
 		}
 	}
 
 	if len(req.InputTables) > maxInputTables {
 		aud.errMsg = "too many input tables"
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 
@@ -386,7 +378,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	for name := range req.Params {
 		if !validParamName(name) {
 			aud.errMsg = "invalid parameter name: " + name
-			inst.sendError(msg.Reply, aud.errMsg, "", 0)
+			inst.sendError(msg, aud.errMsg, "", 0)
 			return
 		}
 	}
@@ -396,7 +388,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	settingsSQL, serr := settingsPrelude(req.Settings)
 	if serr != nil {
 		aud.errMsg = serr.Error()
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 
@@ -417,7 +409,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			if entry, ok := cache.get(key); ok {
 				aud.cacheHit = true
 				aud.bytesOut = len(entry.body)
-				inst.replyCacheHit(msg.Reply, entry, started)
+				inst.replyCacheHit(msg, entry, started)
 				return
 			}
 		}
@@ -426,7 +418,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	pool, err := inst.poolFor(poolName)
 	if err != nil {
 		aud.errMsg = err.Error()
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 
@@ -448,7 +440,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	w, err := pool.Acquire(ctx)
 	if err != nil {
 		aud.errMsg = "acquire: " + err.Error()
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 	defer func() { _ = w.Close() }()
@@ -474,7 +466,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		defer cleanup()
 		if mErr != nil {
 			aud.errMsg = mErr.Error()
-			inst.sendError(msg.Reply, aud.errMsg, "", 0)
+			inst.sendError(msg, aud.errMsg, "", 0)
 			return
 		}
 		preludes = append(preludes, prelude)
@@ -492,7 +484,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	if err = w.WriteStatement(fairlead.WithTask(ctx, req.Task), strings.Join(preludes, ""), req.SQL, req.Format); err != nil {
 		aud.errMsg = "write sql: " + err.Error()
 		aud.stderrTail = string(w.StderrTail())
-		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, exitCodeOf(err))
+		inst.sendError(msg, aud.errMsg, aud.stderrTail, exitCodeOf(err))
 		return
 	}
 
@@ -506,13 +498,13 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			aud.errMsg = "killed by cancellation: " + ctxErr.Error()
 		}
 		aud.stderrTail = string(w.StderrTail())
-		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, exitCodeOf(err))
+		inst.sendError(msg, aud.errMsg, aud.stderrTail, exitCodeOf(err))
 		return
 	}
 	if int64(len(bb.B)) > maxResult {
 		_ = w.Close()
 		aud.errMsg = "result exceeds " + strconv.FormatInt(maxResult, 10) + " bytes; narrow the query or raise the broker's MaxResultBytes"
-		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		inst.sendError(msg, aud.errMsg, "", 0)
 		return
 	}
 	waitErr := w.Wait()
@@ -523,7 +515,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			aud.errMsg = "killed by cancellation: " + ctxErr.Error() + ": " + aud.errMsg
 		}
 		aud.stderrTail = string(w.StderrTail())
-		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, exitCodeOf(waitErr))
+		inst.sendError(msg, aud.errMsg, aud.stderrTail, exitCodeOf(waitErr))
 		return
 	}
 
@@ -549,10 +541,10 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	payload, err := encodeReply(rep)
 	if err != nil {
 		inst.log.Warn().Err(err).Msg("chlocalbroker: encode reply")
-		inst.sendError(msg.Reply, "encode reply: "+err.Error(), "", 0)
+		inst.sendError(msg, "encode reply: "+err.Error(), "", 0)
 		return
 	}
-	if err = inst.busClient.Publish(msg.Reply, payload); err != nil {
+	if err = inst.busClient.Reply(msg, payload); err != nil {
 		inst.log.Warn().Err(err).Str("reply", msg.Reply).Msg("chlocalbroker: publish reply")
 	}
 }
@@ -640,7 +632,7 @@ func (inst *Service) cacheFor(name string) (c *poolCache) {
 // replyCacheHit publishes a success reply built from a cached entry.
 // Sets CacheHit=true and an ElapsedNs measured from the start of
 // this request so callers can observe hit latency.
-func (inst *Service) replyCacheHit(replySubject string, entry *cacheEntry, started time.Time) {
+func (inst *Service) replyCacheHit(msg *app.Msg, entry *cacheEntry, started time.Time) {
 	rep := wireReply{
 		OK:          true,
 		Body:        entry.body,
@@ -651,15 +643,15 @@ func (inst *Service) replyCacheHit(replySubject string, entry *cacheEntry, start
 	payload, err := encodeReply(rep)
 	if err != nil {
 		inst.log.Warn().Err(err).Msg("chlocalbroker: encode cache-hit reply")
-		inst.sendError(replySubject, "encode cache hit: "+err.Error(), "", 0)
+		inst.sendError(msg, "encode cache hit: "+err.Error(), "", 0)
 		return
 	}
-	if err = inst.busClient.Publish(replySubject, payload); err != nil {
-		inst.log.Warn().Err(err).Str("reply", replySubject).Msg("chlocalbroker: publish cache-hit reply")
+	if err = inst.busClient.Reply(msg, payload); err != nil {
+		inst.log.Warn().Err(err).Str("reply", msg.Reply).Msg("chlocalbroker: publish cache-hit reply")
 	}
 }
 
-func (inst *Service) sendError(replySubject, errMsg, stderrTail string, exitCode int32) {
+func (inst *Service) sendError(msg *app.Msg, errMsg, stderrTail string, exitCode int32) {
 	rep := wireReply{
 		OK:       false,
 		Error:    errMsg,
@@ -671,7 +663,7 @@ func (inst *Service) sendError(replySubject, errMsg, stderrTail string, exitCode
 		inst.log.Warn().Err(err).Msg("chlocalbroker: encode error reply")
 		return
 	}
-	if err = inst.busClient.Publish(replySubject, payload); err != nil {
-		inst.log.Warn().Err(err).Str("reply", replySubject).Msg("chlocalbroker: publish error reply")
+	if err = inst.busClient.Reply(msg, payload); err != nil {
+		inst.log.Warn().Err(err).Str("reply", msg.Reply).Msg("chlocalbroker: publish error reply")
 	}
 }

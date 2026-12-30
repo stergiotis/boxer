@@ -155,7 +155,9 @@ func benchmarkScan(b *testing.B, window int32, method damp.ScanMethodE) {
 			b.Fatal(err)
 		}
 		for _, v := range values {
-			inst.Push(v)
+			if _, _, err := inst.Push(v); err != nil {
+				b.Fatal(err)
+			}
 		}
 	}
 	b.ReportMetric(float64(b.N*len(values))/b.Elapsed().Seconds(), "samples/s")

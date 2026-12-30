@@ -86,32 +86,35 @@ func define3DEngineAPI() []ir.NodeI {
 ```
 
 ### Phase 2: Compile-Time Code Generation
-Pass the defined AST nodes into the FFFI2 compile-time generators.
+Pass the defined AST nodes into the FFFI2 compile-time generators with a consumer `Config` (carrying any custom `ArgAdapters`, `TransferRegisters`, enum preludes, and `ir.Validate` options). Every generator runs `ir.Validate` before emitting code.
 
 ```go
 import (
-    "github.com/stergiotis/boxer/public/thestack/fffi2/compiletime"
     "github.com/stergiotis/boxer/public/thestack/fffi2/compiletime/goserver"
     "github.com/stergiotis/boxer/public/thestack/fffi2/compiletime/rustclient"
 )
 
 // Generate Go Server (Client/Logic) bindings
 goWriters := goserver.WriterHolder{ /* ... initialize byte buffers ... */ }
-goTracker := compiletime.NewStateAndErrTracker[goserver.GeneratorStateE](1, "Go Err")
-goserver.GenerateCode(goWriters, define3DEngineAPI(), goTracker)
+err := goserver.GenerateCode(goWriters, define3DEngineAPI(), goserver.Config{})
 
 // Generate Rust Client (Server/Interpreter) bindings
-rustWriters := rustclient.WriterHolder{ /* ... initialize byte buffers ... */ }
-rustTracker := compiletime.NewStateAndErrTracker[rustclient.GeneratorStateE](1, "Rust Err")
-rustclient.GenerateCode(rustWriters, define3DEngineAPI(), rustTracker)
+rustWriters := rustclient.WriterHolder{
+    DispatchWriter: &dispatchBuf,
+    EnumWriter:     &enumBuf,
+}
+err = rustclient.GenerateCode(rustWriters, define3DEngineAPI(), rustclient.Config{
+    TransferRegisters: map[string]string{ /* lower_snake_case IR type -> Rust consume expr */ },
+})
 ```
 
 ### Phase 3: Runtime Usage (Go Logic Side)
-The generated Go code provides a highly ergonomic API that masks the underlying IPC byte streams.
+The generated Go code provides an ergonomic API over the underlying IPC byte streams.
 
 *   `.Send()` triggers immediate execution of the opcode.
-*   `.Keep()` marshals the arguments into a byte buffer pool to be spliced into a parent command.
-*   `.KeepIter()` leverages Go 1.23 `iter.Seq` to simulate closures.
+*   `.Keep()` finalises the builder into an immutable, deduplicated retained holder (`unique.Make` + `xxh3`) safe to cache across frames and construct from background goroutines, then spliced into a parent command.
+*   `.KeepIter()` returns a **one-shot** Go `iter.Seq` that streams the opening opcode directly via `SendIntermediate()` (no retention/hashing allocation) and emits the configured block-end opcode when the loop exits; ranging the same `KeepIter()` iterator twice panics.
+*   `DeferredBlockMap` scopes capture sub-command streams keyed by scalar tuples during builder construction and splice them into the parent message on `.Send()`. They are valid only on `Immediate` factories (not `Retained`, `BlockIterator`, or `EffectHost`).
 
 **Illustrative Code: Using the generated API**
 <!-- boxer:lint disable=DL013 reason="engine is the hypothetical API the example IDL generates" -->

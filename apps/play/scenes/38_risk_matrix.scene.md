@@ -17,12 +17,13 @@ scene:
 
 # risk matrix
 
-Risk matrix — a register of eight risks as likelihood and impact ranges (ADR-0122, 2026-11-01 update): the banded 5×5 first, then the continuous reading with the inherent → residual arrows. The impact columns declare EUR through `gloss/money`, and the tooltip's amounts come from it. Table-free, so it needs a server but no dataset
+Risk matrix — a register of eight risks as likelihood and impact ranges (ADR-0122, 2026-11-01 update): the banded 5×5 first, then the continuous reading with the inherent → residual arrows. The impact columns declare EUR through `gloss/money`, and the tooltip's amounts come from it. An appetite of 100k a year leaves three risks outside it, which the status line counts; a row of the key acts as its dot. Table-free, so it needs a server but no dataset
 
 ```sql
 SELECT id, name, p_lo, p_hi,
        impact_lo AS `impact_lo@gloss/money;unit=EUR`,
        impact_hi AS `impact_hi@gloss/money;unit=EUR`,
+       100e3 AS `appetite@gloss/money;unit=EUR`,
        inherent_p_lo, inherent_p_hi,
        inherent_impact_lo AS `inherent_impact_lo@gloss/money;unit=EUR`,
        inherent_impact_hi AS `inherent_impact_hi@gloss/money;unit=EUR`
@@ -42,11 +43,15 @@ FROM values('id String, name String, p_lo Float64, p_hi Float64, impact_lo Float
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"wait","name":"Continuous with ranges","role":"button","comment":"the pane has claimed the result"}
 {"do":"sleep","settleMs":1500}
+{"do":"read","valueContains":"outside appetite","role":"label","pattern":"(?P<outside>\\d+) outside appetite","comment":"the pane's status line"}
+{"do":"expect","of":"outside","eq":3}
 {"do":"capture","text":"38_risk_matrix"}
 {"do":"hover","name":"R8 · Warehouse fire","role":"unknown","comment":"the dot, by the accessible name its hit region carries"}
 {"do":"read","valueContains":"Impact €2m","role":"label","pattern":"Likelihood (?P<lo>[\\d.]+)%","comment":"the tooltip is up and describes R8"}
 {"do":"expect","of":"lo","eq":0.2}
 {"do":"capture","text":"38_risk_matrix_hover"}
+{"do":"hover","name":"Key: R5 · Customer data breach","role":"unknown","comment":"the key's row shows its dot's tooltip"}
+{"do":"wait","valueContains":"Appetite €100k","role":"label"}
 {"do":"click","name":"Continuous with ranges","role":"button"}
 {"do":"click","name":"Show inherent → residual"}
 {"do":"sleep","settleMs":800}

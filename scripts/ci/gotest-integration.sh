@@ -12,8 +12,8 @@
 #   - heavy dependency — the testcontainers / Moby / OCI chain the Kafka test
 #     needs, kept out of every developer's build;
 #   - shared live server — the ClickHouse tests, which reach one server, the
-#     one CLICKHOUSE_ENDPOINT / CLICKHOUSE_URL names (localhost:8123 when
-#     neither is set), and share system.query_log with each other.
+#     one CLICKHOUSE_ENDPOINT names (unset, some of them skip and the rest
+#     reach localhost:8123), and share system.query_log with each other.
 #
 # The second reason is why this runs with `-p 1`. Those tests create and drop
 # scratch databases and read back rows they just wrote, bounded by wall-clock

@@ -46,7 +46,7 @@ func (inst ValueSourceE) String() (s string) {
 // resolved is the per-Var resolution state every typed Var embeds: the
 // value cached from the environment or the flag, and an optional
 // in-process override that shadows both. One mutex guards all of it.
-type resolved[T any] struct {
+type resolved[T comparable] struct {
 	mu         sync.Mutex
 	cached     bool
 	value      T

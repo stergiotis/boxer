@@ -162,3 +162,19 @@ func TestSuiteBites_ForgetfulStore(tt *testing.T) {
 		tt.Fatal("conformance suite failed to detect a non-durable store")
 	}
 }
+
+func TestStore_EmptyAppendBatchRefusedWhenPoisoned(tt *testing.T) {
+	ctx := context.Background()
+	st, err := Open(tt.TempDir())
+	if err != nil {
+		tt.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	st.syncLog = func(*os.File) error { return errors.New("synthetic sync failure") }
+	if err := st.AppendApplied(ctx, t.PatchHash{1}); err == nil {
+		tt.Fatal("expected sync failure")
+	}
+	if err := st.AppendAppliedBatch(ctx, nil); !errors.Is(err, repo.ErrReopen) {
+		tt.Fatalf("empty AppendAppliedBatch on poisoned store: got %v, want repo.ErrReopen", err)
+	}
+}

@@ -31,8 +31,8 @@ type sheet struct {
 	// keys are the cells' identities, one per cell of nb; 0 is no cell.
 	keys    []uint64
 	lastKey uint64
-	// hashes are nb's statements by record, to tell an outdated result by.
-	hashes map[string]string
+	// stmts are nb's statements in order, to tell an outdated result by.
+	stmts mdnotebook.Statements
 
 	// open is the cell the person is editing, 0 for none: no other writer
 	// changes it.
@@ -131,7 +131,7 @@ func (inst *sheet) load(name string, text string, history string) (err error) {
 	}
 	inst.nb = nb
 	inst.keys = carryKeys(nil, nil, nb, &inst.lastKey)
-	inst.hashes = mdnotebook.StatementHashes(nb)
+	inst.stmts = mdnotebook.StatementsOf(nb)
 	return nil
 }
 
@@ -344,9 +344,9 @@ func cellTitle(nb *mdnotebook.Notebook, i int) string {
 		return "the query " + cell.Name
 	case mdnotebook.CellKindPresentation:
 		if cell.Section != "" {
-			return "the " + cell.Renderer + " under “" + cell.Section + "”"
+			return "the " + rendererNoun(cell.Renderer) + " under “" + cell.Section + "”"
 		}
-		return "the " + cell.Renderer
+		return "the " + rendererNoun(cell.Renderer)
 	case mdnotebook.CellKindMedia:
 		return "the recording " + cell.Path
 	}
@@ -409,7 +409,7 @@ func (inst *sheet) adopt(w writer, nb *mdnotebook.Notebook, keys []uint64, note 
 	if _, _, err = inst.draft.CommitCells(string(nb.Src), source, w.by, note, names); err != nil {
 		return
 	}
-	inst.nb, inst.keys, inst.hashes = nb, keys, mdnotebook.StatementHashes(nb)
+	inst.nb, inst.keys, inst.stmts = nb, keys, mdnotebook.StatementsOf(nb)
 	if w.agent && !w.accepted {
 		for _, ch := range changes {
 			inst.mark(w, note, ch)
@@ -447,6 +447,13 @@ func (inst *sheet) mark(w writer, note string, ch cellChange) {
 	})
 	next := &cellMark{cellChange: ch, by: w.by, note: note, at: time.Now()}
 	if len(over) > 0 {
+		pos := func(m *cellMark) int {
+			if i := slices.IndexFunc(ch.old, func(c cellText) bool { return holds(m.new, c.key) }); i >= 0 {
+				return i
+			}
+			return len(ch.old)
+		}
+		slices.SortStableFunc(over, func(a, b *cellMark) int { return pos(a) - pos(b) })
 		// The cells of a mark the change left alone stay part of it.
 		var before, after []cellText
 		for _, c := range over[0].new {
@@ -458,6 +465,12 @@ func (inst *sheet) mark(w writer, note string, ch cellChange) {
 		tail := over[len(over)-1]
 		for i := len(tail.new) - 1; i >= 0 && !holds(ch.old, tail.new[i].key); i-- {
 			after = append([]cellText{tail.new[i]}, after...)
+		}
+		if len(before) > 0 {
+			next.prev = over[0].prev
+		}
+		if len(after) > 0 {
+			next.next = tail.next
 		}
 		next.new = slices.Concat(before, ch.new, after)
 		next.old = nil
@@ -706,6 +719,12 @@ func (inst *sheet) overwrite() (err error) {
 	if err != nil {
 		return err
 	}
-	inst.forgetUndo()
-	return inst.adopt(thePerson, nb, keys, "", nbdraft.SourceRevert)
+	prevLen := len(inst.undone)
+	if err = inst.adopt(thePerson, nb, keys, "", nbdraft.SourceRevert); err != nil {
+		return err
+	}
+	if prevLen > 0 && prevLen <= len(inst.undone) {
+		inst.undone = slices.Delete(inst.undone, prevLen-1, prevLen)
+	}
+	return nil
 }

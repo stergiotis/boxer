@@ -65,10 +65,11 @@ this repo.
   [PatchMetadata] records — never raw text bytes. Every `pijul`-flavoured
   detail (textual flat-KV format, conflict-marker emission, side
   labels, trailing-newline invariant) is a backend-internal concern.
-- **`pijul_text_backend.go`** — the `pijul-text` realisation of
-  `BackendI` that drives a real `pijul` binary. `pijulTextBackend` and
-  `pijulTextRepo` serialise cells to pijul's textual working-copy
-  format on the way down and parse them back on the way up.
+- **`pijul_cell_codec.go`** — shared pure-Go cell-line codec
+  (`FormatCellLine`, `SplitKVLine`, `ValidateCellPaths`): values are
+  `strconv`-quoted so quotes, backslashes, and newlines round-trip
+  byte-exactly, while paths reject empty strings, quotes, spaces, tabs,
+  carriage returns, and newlines.
 - **`pijul_pushout_backend.go`** — the `pushout-native` realisation of
   `BackendI`: a thin KV adapter over the domain-neutral engine
   (`pushout/repo`, ADR-0079). The adapter translates cells to changes
@@ -86,17 +87,17 @@ this repo.
   `exchange/exchangetest`) for alternative implementations — the next
   demonstrator implements NATS transport and a custom codec against
   them.
-- **`pijul_runner.go`** — the *CLI-verb* seam: `RunnerI` is one
-  method per `pijul` subcommand (Init, Clone, Add, Record, Push, Pull,
-  ApplyPatch, Log, LatestHash, Credit, LatestChangeFile). Only
-  `pijulTextBackend` consumes it; the interface is exported so test
-  fakes can satisfy it. `cliRunner` is the concrete implementation
-  backed by `os/exec`.
-- **`pijul_parser.go`** — pure parsers and serialisers for pijul's
-  textual formats (`ParseRecordText`, `SerializeRecordText`,
-  `ParseLogJSON`, `ApplyCreditToCells`, plus the shared cell-line
-  codec `formatCellLine`/`splitKVLine` — values are `strconv`-quoted
-  so quotes, backslashes, and newlines round-trip byte-exactly).
+- **`textcli/` (`pijul/textcli` subpackage)** — isolates the external
+  `pijul` CLI dependency (`os/exec`/`extbin`) from the pure-Go `pijul`
+  package:
+  - `text_backend.go` — the `pijul-text` realisation of `pijul.BackendI`
+    that serialises cells to pijul's textual working-copy format on the
+    way down and parses them back on the way up.
+  - `runner.go` — the *CLI-verb* seam (`RunnerI`, one method per `pijul`
+    subcommand) and its `os/exec`-backed `cliRunner`.
+  - `parser.go` — parsers and serialisers for pijul's textual formats
+    (`ParseRecordText`, `SerializeRecordText`, `ParseLogJSON`,
+    `ApplyCreditToCells`).
 
 ### Pitfall: the "Graph Context Ambiguity" pattern
 
@@ -340,7 +341,7 @@ pass that rewrites changes to reduce the dependency set. `LineDiff`
 neighbours, so it tends to produce near-antique patches when the diff is
 localised — but that is an accidental property of the LCS choice, not a
 guarantee. `changesForResolution`'s `commonAnchors`
-(`pijul_pushout_backend.go`) picks the first live parent and child, which
+(`pijul_pushout_backend.go`) picks one live parent and one live child, which
 can be more conservative than the antique form requires.
 
 **Observed gap.** A patch may declare dependencies on patches it does not
@@ -359,7 +360,7 @@ the dependency-minimisation output antiquing produces; that path is
 not pursued. What remains is the on-its-own-merits correctness story:
 without antiquing, a peer attempting `Apply` may be rejected for "missing
 dependency" where an antiqued version would have applied cleanly, and
-`commonAnchors`'s "first live parent / first live child" pick over-anchors
+`commonAnchors`'s "one live parent / one live child" pick over-anchors
 in conflict-resolution paths. The
 [ADR-0039](../../../../doc/adr/0039-pushout-antiquing.md)
 engineering recommendation (staged B → C) addresses both, independently

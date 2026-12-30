@@ -2,6 +2,7 @@ package notebookcells
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
@@ -65,6 +66,7 @@ type points struct {
 	bounds portolan.LatLngBounds
 	more   int
 	fit    int
+	lastW  float64
 	reason string
 }
 
@@ -74,7 +76,17 @@ func (inst *points) close() {
 	}
 }
 
+func colBaseName(name string) string {
+	if base, _, has := strings.Cut(name, "@"); has {
+		return base
+	}
+	return name
+}
+
 func (inst *points) render(res *mdnotebook.Result) (reason string) {
+	if res == nil || res.Main == nil {
+		return "points reads the columns " + ColLat + " and " + ColLon
+	}
 	if res.Main != inst.seen {
 		inst.fill(res.Main)
 	}
@@ -89,24 +101,36 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 		})
 		inst.atlas, _ = worldmap.LoadAtlas()
 	}
-	if inst.fit > 0 {
-		inst.fit--
-		if size := inst.m.View().Size(); size.X > 0 && size.Y > 0 {
+	if size := inst.m.View().Size(); size.X > 0 && size.Y > 0 {
+		if inst.lastW > 0 && (size.X < inst.lastW*0.9 || size.X > inst.lastW*1.1) {
+			inst.fit = fitFrames
+		}
+		if inst.fit > 0 {
+			inst.fit--
+			inst.lastW = size.X
 			_ = inst.m.View().FitBounds(inst.bounds, portolan.FitOptions{
 				Padding: portolan.Point{X: 32, Y: 32}, MaxZoom: fitMaxZoom, HasMaxZoom: true,
 			})
+			c.RequestRepaint()
 		}
+	} else if inst.fit > 0 {
 		c.RequestRepaint()
 	}
 	accent := color.Hex(styletokens.AccentDefault.AsHex())
 	ink := color.Hex(styletokens.NeutralTextPrimary.AsHex())
+	backing := color.Hex(styletokens.NeutralBgSurface.AsHex())
+	backingBorder := color.Hex(styletokens.NeutralBorderFaint.AsHex()&^0xFF | 0x99)
+	landBorder := color.Hex(styletokens.NeutralBorderFaint.AsHex()&^0xFF | 0x80)
 	inst.m.RenderFill(480, 240, func(p portolan.Projector) {
 		if inst.atlas != nil {
 			// Outlines alone: the fill is the outline triangulated, and at
 			// some views it draws a sliver across open sea, which on a map
-			// of places reads as a line between two of them.
+			// of places reads as a line between two of them. Muted to a faint
+			// tint so the country outlines frame the places without competing
+			// with their labels.
 			land := landoverlay.DefaultStyle()
 			land.NoFill = true
+			land.Border = landBorder
 			inst.land.Paint(p, inst.atlas, land)
 		}
 		for range c.IdScope(inst.ids.PrepareStr("places")) {
@@ -128,7 +152,7 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 		// Names are placed, not drawn where the places are: near places
 		// would otherwise be named over each other.
 		inst.unnamed = inst.labels.Paint(p, inst.at, inst.names, labeloverlay.Style{
-			FontSize: labelSize, Ink: ink, MarkRadius: pointRadius,
+			FontSize: labelSize, Ink: ink, Backing: backing, BackingBorder: backingBorder, MarkRadius: pointRadius,
 		}).Left
 	})
 	if inst.unnamed > 0 {
@@ -151,7 +175,7 @@ func (inst *points) fill(rec arrow.RecordBatch) {
 	inst.bounds = portolan.LatLngBounds{}
 	latCol, lonCol, nameCol := -1, -1, -1
 	for i, f := range rec.Schema().Fields() {
-		switch f.Name {
+		switch colBaseName(f.Name) {
 		case ColLat:
 			latCol = i
 		case ColLon:
@@ -167,7 +191,7 @@ func (inst *points) fill(rec arrow.RecordBatch) {
 	for row := 0; row < int(rec.NumRows()); row++ {
 		lat, okLat := chrows.Float64(rec.Column(latCol), row)
 		lon, okLon := chrows.Float64(rec.Column(lonCol), row)
-		if !okLat || !okLon || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		if !okLat || !okLon || !(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180) {
 			continue
 		}
 		if len(inst.at) == maxPoints {
@@ -177,7 +201,9 @@ func (inst *points) fill(rec arrow.RecordBatch) {
 		ll := portolan.LL(lat, lon)
 		name := ""
 		if nameCol >= 0 {
-			name, _ = chrows.String(rec.Column(nameCol), row)
+			if raw, ok := chrows.String(rec.Column(nameCol), row); ok {
+				name = strings.Clone(raw)
+			}
 		}
 		inst.at = append(inst.at, ll)
 		inst.names = append(inst.names, name)

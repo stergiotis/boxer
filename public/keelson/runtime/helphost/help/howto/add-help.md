@@ -47,17 +47,18 @@ Steps:
    }
    ```
 
-4. Rebuild. The `DefaultLibrary` picks up the new corpus the next
-   time the Help app reads from it.
+4. Rebuild. The help center lists the book under the first of the
+   manifest's `Topics`, and F1 in the app's window opens it.
 
 ## Doc layout convention
 
-Pick names that match the Diátaxis quadrant of the content:
-
-- `help/overview.md` — landing page (Diátaxis `explanation`)
-- `help/howto-<verb>.md` — recipes (`how-to`)
-- `help/reference-<topic>.md` — exhaustive details (`reference`)
-- `help/tutorial-<journey>.md` — end-to-end lesson (`tutorial`)
-
-Nested directories work too — `help/howto/replay.md` becomes the doc
-path `help/howto/replay` in the index.
+- `help/overview.md` is the page the book opens on. Its first paragraph says who
+  the app is for and what they need it for; the launcher shows that paragraph
+  beside the app.
+- Every other page is listed after it, in the order of the paths. The path is
+  relative to `help/` and leaves out `.md`: `help/howto/replay.md` is
+  `howto/replay`.
+- The `type` in the frontmatter says what kind of page it is, and the help center
+  shows it: `explanation`, `how-to`, `reference` or `tutorial`.
+- The contents list the headings of the second and third level of the open page.
+  The first heading repeats the title.

@@ -24,9 +24,9 @@ const idPrefix = "github.com/stergiotis/boxer/apps/chatlet/"
 var knownKeys = map[string]struct{}{
 	"title": {}, "summary": {}, "icon": {}, "topics": {}, "keywords": {},
 	"apps": {}, "questions": {}, "artefact": {}, "rounds": {},
-	"allow": {}, "changes": {}, "reach": {}, "launch": {}, "desktop": {},
+	"allow": {}, "changes": {}, "reach": {}, "launch": {}, "desktop": {}, "unpaced": {},
 	"greeting": {}, "starters": {}, "followups": {}, "purpose": {}, "watch": {}, "view": {}, "thinking": {},
-	"stops": {}, "lane": {}, "subruns": {}, "tools": {},
+	"stops": {}, "lane": {}, "profile": {}, "subruns": {}, "tools": {},
 }
 
 // ParseDocSource reads one chatlet document into the preset it mints. topics
@@ -49,8 +49,9 @@ func ParseDocSource(bookID string, path string, src []byte, topics []app.TopicT)
 		}
 	}
 	r := reader{bookID: bookID, path: path, meta: meta}
-	m := chat.BaseManifest()
-	m.Id, m.Display, m.Title, m.Summary = app.AppIdT(idPrefix+def.Slug), def.Title, def.Title, def.Summary
+	chatletId := app.AppIdT(idPrefix + def.Slug)
+	m := chat.BaseManifestFor(chatletId)
+	m.Id, m.Display, m.Title, m.Summary = chatletId, def.Title, def.Title, def.Summary
 	m.Kind = app.KindChatlet
 	// The chat's grade is the chat's: a document promises what its prompt
 	// and its permissions do, which nobody has graded (ADR-0375 §SD6).
@@ -60,12 +61,12 @@ func ParseDocSource(bookID string, path string, src []byte, topics []app.TopicT)
 	}
 	m.Topics, m.Keywords = r.topics(topics), r.strs("keywords")
 	p = chat.Preset{Manifest: m, Book: bookID, System: def.System,
-		Apps: r.flag("apps"), Questions: r.flag("questions"), Artefact: r.flag("artefact"), Launch: r.flag("launch"), Desktop: r.flag("desktop"),
+		Apps: r.flag("apps"), Questions: r.flag("questions"), Artefact: r.flag("artefact"), Launch: r.flag("launch"), Desktop: r.flag("desktop"), Unpaced: r.flag("unpaced"),
 		Rounds: r.number("rounds"), Allow: r.required("allow"), Changes: r.required("changes"), Reach: r.required("reach"),
 		Greeting: r.text("greeting"), Starters: r.starters("starters"), Followups: r.starters("followups"), Purpose: r.text("purpose"), Watch: r.flag("watch"),
 		HideThinking: r.oneOf("thinking", "shown", "hidden"), Source: string(src),
 		Provenance: appbook.Ref{Kind: app.KindChatlet, Book: bookID, Path: path}.Provenance(),
-		Stops:      r.stops("stops"), Lane: r.lane("lane"), Subruns: r.subruns("subruns"), Tools: r.strs("tools")}
+		Stops:      r.stops("stops"), Lane: r.lane("lane"), Profile: strings.TrimSpace(r.text("profile")), Subruns: r.subruns("subruns"), Tools: r.strs("tools")}
 	// view chose between a full and a folded bar; the chat has one bar now
 	// (ADR-0404 §SD7). The key is still read, so a document that names it
 	// opens, and a misspelt value is still refused.
@@ -190,7 +191,7 @@ func (inst *reader) lane(key string) (v string) {
 }
 
 // subrunKeys are the subkeys subruns takes; anything else is refused.
-var subrunKeys = map[string]struct{}{"max": {}, "total": {}, "kinds": {}, "rounds": {}, "tokens": {}, "lane": {}, "artefact": {}, "tools": {}, "windows": {}}
+var subrunKeys = map[string]struct{}{"max": {}, "total": {}, "kinds": {}, "rounds": {}, "tokens": {}, "lane": {}, "artefact": {}, "tools": {}, "windows": {}, "destinations": {}}
 
 // subruns reads the sub-run settings (ADR-0412 (proposed) §SD12): present
 // turns sub-runs on, a map of limits that only narrow the profile's; absent
@@ -216,7 +217,8 @@ func (inst *reader) subruns(key string) (sp *chat.SubrunsPreset) {
 	}
 	sub := reader{bookID: inst.bookID, path: inst.path, meta: m}
 	sp = &chat.SubrunsPreset{Max: sub.number("max"), Total: sub.number("total"), Kinds: sub.strs("kinds"), Rounds: sub.number("rounds"),
-		Tokens: int64(sub.number("tokens")), Lane: sub.lane("lane"), Artefact: sub.text("artefact"), Tools: sub.strs("tools"), Windows: sub.offOrText("windows")}
+		Tokens: int64(sub.number("tokens")), Lane: sub.lane("lane"), Artefact: sub.text("artefact"), Tools: sub.strs("tools"), Windows: sub.offOrText("windows"),
+		Destinations: sub.strs("destinations")}
 	if sub.err != nil && inst.err == nil {
 		inst.err = sub.err
 	}

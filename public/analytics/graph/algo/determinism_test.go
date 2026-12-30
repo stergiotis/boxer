@@ -53,7 +53,8 @@ func TestResultsAreIndependentOfWorkerCount(t *testing.T) {
 	ctx := context.Background()
 	counts := []int{1, 3, runtime.GOMAXPROCS(0)}
 	for _, directed := range []bool{false, true} {
-		g := rmatGraph(t, 12, 8, directed)
+		g := rmatGraph(t, 13, 8, directed)
+		require.Greater(t, g.NumVertices(), engine.MinParallel, "graph must exceed MinParallel to exercise multi-goroutine determinism")
 		type run struct {
 			bfs BFSResult
 			pr  PageRankResult

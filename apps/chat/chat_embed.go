@@ -159,11 +159,14 @@ func (inst *Pane) Unmount(ctx app.MountContextI) (err error) {
 	return inst.inst.Unmount(ctx)
 }
 
-// EmbedCaps is what a host adds to its manifest to embed a chat: the
-// chat's own capabilities, less the artefact store's mount tag
-// (sharedCaps). A preset widens none of them, and a host that
-// declares fewer has the calls it left out refused at its bus.
+// EmbedCaps returns the chat's shared capabilities without the artefact export
+// cap or any coordinator event subscription. Prefer EmbedCapsFor(hostId) so
+// coordinator task events are scoped to the embedding host's own identity.
 func EmbedCaps() (caps []app.SubjectFilter) { return sharedCaps() }
+
+// EmbedCapsFor returns the embedded chat capabilities with coordinator task
+// events scoped to hostId's identity.
+func EmbedCapsFor(hostId app.AppIdT) (caps []app.SubjectFilter) { return sharedCapsFor(hostId) }
 
 // EmbedPersistedKeys is what a host adds to its manifest's PersistedKeys
 // for a pane under key, so the host injects the persist cap: the roster's

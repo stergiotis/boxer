@@ -98,117 +98,118 @@ const (
 	FuncProcIdLabelAtoms                          FuncProcIdE = FuncProcIdOffset + 90
 	FuncProcIdLabelAtomsLinked                    FuncProcIdE = FuncProcIdOffset + 91
 	FuncProcIdLabelWidgetText                     FuncProcIdE = FuncProcIdOffset + 92
-	FuncProcIdMeasureText                         FuncProcIdE = FuncProcIdOffset + 93
-	FuncProcIdMeasureTextSize                     FuncProcIdE = FuncProcIdOffset + 94
-	FuncProcIdMemoryResetAreas                    FuncProcIdE = FuncProcIdOffset + 95
-	FuncProcIdMenuBar                             FuncProcIdE = FuncProcIdOffset + 96
-	FuncProcIdMenuButton                          FuncProcIdE = FuncProcIdOffset + 97
-	FuncProcIdModal                               FuncProcIdE = FuncProcIdOffset + 98
-	FuncProcIdMoveWindowToTop                     FuncProcIdE = FuncProcIdOffset + 99
-	FuncProcIdNewTable                            FuncProcIdE = FuncProcIdOffset + 100
-	FuncProcIdNewTableColumn                      FuncProcIdE = FuncProcIdOffset + 101
-	FuncProcIdNewTableRowHeight                   FuncProcIdE = FuncProcIdOffset + 102
-	FuncProcIdPaintAbsoluteOverlay                FuncProcIdE = FuncProcIdOffset + 103
-	FuncProcIdPaintArrow                          FuncProcIdE = FuncProcIdOffset + 104
-	FuncProcIdPaintCanvas                         FuncProcIdE = FuncProcIdOffset + 105
-	FuncProcIdPaintCircleFilled                   FuncProcIdE = FuncProcIdOffset + 106
-	FuncProcIdPaintCircleStroke                   FuncProcIdE = FuncProcIdOffset + 107
-	FuncProcIdPaintClipPop                        FuncProcIdE = FuncProcIdOffset + 108
-	FuncProcIdPaintClipPush                       FuncProcIdE = FuncProcIdOffset + 109
-	FuncProcIdPaintCubicBezier                    FuncProcIdE = FuncProcIdOffset + 110
-	FuncProcIdPaintDashedLine                     FuncProcIdE = FuncProcIdOffset + 111
-	FuncProcIdPaintEllipseFilled                  FuncProcIdE = FuncProcIdOffset + 112
-	FuncProcIdPaintEllipseStroke                  FuncProcIdE = FuncProcIdOffset + 113
-	FuncProcIdPaintHitCircle                      FuncProcIdE = FuncProcIdOffset + 114
-	FuncProcIdPaintHitPolygon                     FuncProcIdE = FuncProcIdOffset + 115
-	FuncProcIdPaintHitRect                        FuncProcIdE = FuncProcIdOffset + 116
-	FuncProcIdPaintImage                          FuncProcIdE = FuncProcIdOffset + 117
-	FuncProcIdPaintLine                           FuncProcIdE = FuncProcIdOffset + 118
-	FuncProcIdPaintMarkers                        FuncProcIdE = FuncProcIdOffset + 119
-	FuncProcIdPaintPolygonFilled                  FuncProcIdE = FuncProcIdOffset + 120
-	FuncProcIdPaintPolyline                       FuncProcIdE = FuncProcIdOffset + 121
-	FuncProcIdPaintRectFilled                     FuncProcIdE = FuncProcIdOffset + 122
-	FuncProcIdPaintRectStroke                     FuncProcIdE = FuncProcIdOffset + 123
-	FuncProcIdPaintRectsFilled                    FuncProcIdE = FuncProcIdOffset + 124
-	FuncProcIdPaintSegments                       FuncProcIdE = FuncProcIdOffset + 125
-	FuncProcIdPaintSenseRegion                    FuncProcIdE = FuncProcIdOffset + 126
-	FuncProcIdPaintText                           FuncProcIdE = FuncProcIdOffset + 127
-	FuncProcIdPaintTriangles                      FuncProcIdE = FuncProcIdOffset + 128
-	FuncProcIdPanelBottom                         FuncProcIdE = FuncProcIdOffset + 129
-	FuncProcIdPanelBottomInside                   FuncProcIdE = FuncProcIdOffset + 130
-	FuncProcIdPanelCentral                        FuncProcIdE = FuncProcIdOffset + 131
-	FuncProcIdPanelCentralInside                  FuncProcIdE = FuncProcIdOffset + 132
-	FuncProcIdPanelLeft                           FuncProcIdE = FuncProcIdOffset + 133
-	FuncProcIdPanelLeftInside                     FuncProcIdE = FuncProcIdOffset + 134
-	FuncProcIdPanelRight                          FuncProcIdE = FuncProcIdOffset + 135
-	FuncProcIdPanelRightInside                    FuncProcIdE = FuncProcIdOffset + 136
-	FuncProcIdPanelTop                            FuncProcIdE = FuncProcIdOffset + 137
-	FuncProcIdPanelTopInside                      FuncProcIdE = FuncProcIdOffset + 138
-	FuncProcIdPassthrough                         FuncProcIdE = FuncProcIdOffset + 139
-	FuncProcIdPrepareNextFrame                    FuncProcIdE = FuncProcIdOffset + 140
-	FuncProcIdProgressBar                         FuncProcIdE = FuncProcIdOffset + 141
-	FuncProcIdPushId                              FuncProcIdE = FuncProcIdOffset + 142
-	FuncProcIdRadioButton                         FuncProcIdE = FuncProcIdOffset + 143
-	FuncProcIdRequestFocus                        FuncProcIdE = FuncProcIdOffset + 144
-	FuncProcIdRequestRepaint                      FuncProcIdE = FuncProcIdOffset + 145
-	FuncProcIdRequestRepaintAfter                 FuncProcIdE = FuncProcIdOffset + 146
-	FuncProcIdRequestScreenshot                   FuncProcIdE = FuncProcIdOffset + 147
-	FuncProcIdRequestScreenshotRect               FuncProcIdE = FuncProcIdOffset + 148
-	FuncProcIdScope                               FuncProcIdE = FuncProcIdOffset + 149
-	FuncProcIdScrollArea                          FuncProcIdE = FuncProcIdOffset + 150
-	FuncProcIdScrollToCursor                      FuncProcIdE = FuncProcIdOffset + 151
-	FuncProcIdScrollingTexture                    FuncProcIdE = FuncProcIdOffset + 152
-	FuncProcIdScrollingTextureRelease             FuncProcIdE = FuncProcIdOffset + 153
-	FuncProcIdSelectableLabel                     FuncProcIdE = FuncProcIdOffset + 154
-	FuncProcIdSeparator                           FuncProcIdE = FuncProcIdOffset + 155
-	FuncProcIdSetAnimationFreeze                  FuncProcIdE = FuncProcIdOffset + 156
-	FuncProcIdSetIdsDensity                       FuncProcIdE = FuncProcIdOffset + 157
-	FuncProcIdSetVideoPipeline                    FuncProcIdE = FuncProcIdOffset + 158
-	FuncProcIdSetWindowCollapsed                  FuncProcIdE = FuncProcIdOffset + 159
-	FuncProcIdShowDebugTools                      FuncProcIdE = FuncProcIdOffset + 160
-	FuncProcIdSliderF64                           FuncProcIdE = FuncProcIdOffset + 161
-	FuncProcIdSliderI64                           FuncProcIdE = FuncProcIdOffset + 162
-	FuncProcIdSliderU64                           FuncProcIdE = FuncProcIdOffset + 163
-	FuncProcIdSpinner                             FuncProcIdE = FuncProcIdOffset + 164
-	FuncProcIdStyledSections                      FuncProcIdE = FuncProcIdOffset + 165
-	FuncProcIdSurrenderFocus                      FuncProcIdE = FuncProcIdOffset + 166
-	FuncProcIdTable                               FuncProcIdE = FuncProcIdOffset + 167
-	FuncProcIdTableCellRichText                   FuncProcIdE = FuncProcIdOffset + 168
-	FuncProcIdTableCellText                       FuncProcIdE = FuncProcIdOffset + 169
-	FuncProcIdTableColumn                         FuncProcIdE = FuncProcIdOffset + 170
-	FuncProcIdTableHeaderText                     FuncProcIdE = FuncProcIdOffset + 171
-	FuncProcIdTextEdit                            FuncProcIdE = FuncProcIdOffset + 172
-	FuncProcIdTimeRangePicker                     FuncProcIdE = FuncProcIdOffset + 173
-	FuncProcIdTintedScope                         FuncProcIdE = FuncProcIdOffset + 174
-	FuncProcIdUiClipToMaxRect                     FuncProcIdE = FuncProcIdOffset + 175
-	FuncProcIdUiClipToMaxRectX                    FuncProcIdE = FuncProcIdOffset + 176
-	FuncProcIdUiDisable                           FuncProcIdE = FuncProcIdOffset + 177
-	FuncProcIdUiKeepPlace                         FuncProcIdE = FuncProcIdOffset + 178
-	FuncProcIdUiMultiplyOpacity                   FuncProcIdE = FuncProcIdOffset + 179
-	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 180
-	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 181
-	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 182
-	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 183
-	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 184
-	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 185
-	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 186
-	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 187
-	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 188
-	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 189
-	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 190
-	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 191
-	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 192
-	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 193
-	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 194
-	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 195
-	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 196
-	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 197
+	FuncProcIdListRow                             FuncProcIdE = FuncProcIdOffset + 93
+	FuncProcIdMeasureText                         FuncProcIdE = FuncProcIdOffset + 94
+	FuncProcIdMeasureTextSize                     FuncProcIdE = FuncProcIdOffset + 95
+	FuncProcIdMemoryResetAreas                    FuncProcIdE = FuncProcIdOffset + 96
+	FuncProcIdMenuBar                             FuncProcIdE = FuncProcIdOffset + 97
+	FuncProcIdMenuButton                          FuncProcIdE = FuncProcIdOffset + 98
+	FuncProcIdModal                               FuncProcIdE = FuncProcIdOffset + 99
+	FuncProcIdMoveWindowToTop                     FuncProcIdE = FuncProcIdOffset + 100
+	FuncProcIdNewTable                            FuncProcIdE = FuncProcIdOffset + 101
+	FuncProcIdNewTableColumn                      FuncProcIdE = FuncProcIdOffset + 102
+	FuncProcIdNewTableRowHeight                   FuncProcIdE = FuncProcIdOffset + 103
+	FuncProcIdPaintAbsoluteOverlay                FuncProcIdE = FuncProcIdOffset + 104
+	FuncProcIdPaintArrow                          FuncProcIdE = FuncProcIdOffset + 105
+	FuncProcIdPaintCanvas                         FuncProcIdE = FuncProcIdOffset + 106
+	FuncProcIdPaintCircleFilled                   FuncProcIdE = FuncProcIdOffset + 107
+	FuncProcIdPaintCircleStroke                   FuncProcIdE = FuncProcIdOffset + 108
+	FuncProcIdPaintClipPop                        FuncProcIdE = FuncProcIdOffset + 109
+	FuncProcIdPaintClipPush                       FuncProcIdE = FuncProcIdOffset + 110
+	FuncProcIdPaintCubicBezier                    FuncProcIdE = FuncProcIdOffset + 111
+	FuncProcIdPaintDashedLine                     FuncProcIdE = FuncProcIdOffset + 112
+	FuncProcIdPaintEllipseFilled                  FuncProcIdE = FuncProcIdOffset + 113
+	FuncProcIdPaintEllipseStroke                  FuncProcIdE = FuncProcIdOffset + 114
+	FuncProcIdPaintHitCircle                      FuncProcIdE = FuncProcIdOffset + 115
+	FuncProcIdPaintHitPolygon                     FuncProcIdE = FuncProcIdOffset + 116
+	FuncProcIdPaintHitRect                        FuncProcIdE = FuncProcIdOffset + 117
+	FuncProcIdPaintImage                          FuncProcIdE = FuncProcIdOffset + 118
+	FuncProcIdPaintLine                           FuncProcIdE = FuncProcIdOffset + 119
+	FuncProcIdPaintMarkers                        FuncProcIdE = FuncProcIdOffset + 120
+	FuncProcIdPaintPolygonFilled                  FuncProcIdE = FuncProcIdOffset + 121
+	FuncProcIdPaintPolyline                       FuncProcIdE = FuncProcIdOffset + 122
+	FuncProcIdPaintRectFilled                     FuncProcIdE = FuncProcIdOffset + 123
+	FuncProcIdPaintRectStroke                     FuncProcIdE = FuncProcIdOffset + 124
+	FuncProcIdPaintRectsFilled                    FuncProcIdE = FuncProcIdOffset + 125
+	FuncProcIdPaintSegments                       FuncProcIdE = FuncProcIdOffset + 126
+	FuncProcIdPaintSenseRegion                    FuncProcIdE = FuncProcIdOffset + 127
+	FuncProcIdPaintText                           FuncProcIdE = FuncProcIdOffset + 128
+	FuncProcIdPaintTriangles                      FuncProcIdE = FuncProcIdOffset + 129
+	FuncProcIdPanelBottom                         FuncProcIdE = FuncProcIdOffset + 130
+	FuncProcIdPanelBottomInside                   FuncProcIdE = FuncProcIdOffset + 131
+	FuncProcIdPanelCentral                        FuncProcIdE = FuncProcIdOffset + 132
+	FuncProcIdPanelCentralInside                  FuncProcIdE = FuncProcIdOffset + 133
+	FuncProcIdPanelLeft                           FuncProcIdE = FuncProcIdOffset + 134
+	FuncProcIdPanelLeftInside                     FuncProcIdE = FuncProcIdOffset + 135
+	FuncProcIdPanelRight                          FuncProcIdE = FuncProcIdOffset + 136
+	FuncProcIdPanelRightInside                    FuncProcIdE = FuncProcIdOffset + 137
+	FuncProcIdPanelTop                            FuncProcIdE = FuncProcIdOffset + 138
+	FuncProcIdPanelTopInside                      FuncProcIdE = FuncProcIdOffset + 139
+	FuncProcIdPassthrough                         FuncProcIdE = FuncProcIdOffset + 140
+	FuncProcIdPrepareNextFrame                    FuncProcIdE = FuncProcIdOffset + 141
+	FuncProcIdProgressBar                         FuncProcIdE = FuncProcIdOffset + 142
+	FuncProcIdPushId                              FuncProcIdE = FuncProcIdOffset + 143
+	FuncProcIdRadioButton                         FuncProcIdE = FuncProcIdOffset + 144
+	FuncProcIdRequestFocus                        FuncProcIdE = FuncProcIdOffset + 145
+	FuncProcIdRequestRepaint                      FuncProcIdE = FuncProcIdOffset + 146
+	FuncProcIdRequestRepaintAfter                 FuncProcIdE = FuncProcIdOffset + 147
+	FuncProcIdRequestScreenshot                   FuncProcIdE = FuncProcIdOffset + 148
+	FuncProcIdRequestScreenshotRect               FuncProcIdE = FuncProcIdOffset + 149
+	FuncProcIdScope                               FuncProcIdE = FuncProcIdOffset + 150
+	FuncProcIdScrollArea                          FuncProcIdE = FuncProcIdOffset + 151
+	FuncProcIdScrollToCursor                      FuncProcIdE = FuncProcIdOffset + 152
+	FuncProcIdScrollingTexture                    FuncProcIdE = FuncProcIdOffset + 153
+	FuncProcIdScrollingTextureRelease             FuncProcIdE = FuncProcIdOffset + 154
+	FuncProcIdSelectableLabel                     FuncProcIdE = FuncProcIdOffset + 155
+	FuncProcIdSeparator                           FuncProcIdE = FuncProcIdOffset + 156
+	FuncProcIdSetAnimationFreeze                  FuncProcIdE = FuncProcIdOffset + 157
+	FuncProcIdSetIdsDensity                       FuncProcIdE = FuncProcIdOffset + 158
+	FuncProcIdSetVideoPipeline                    FuncProcIdE = FuncProcIdOffset + 159
+	FuncProcIdSetWindowCollapsed                  FuncProcIdE = FuncProcIdOffset + 160
+	FuncProcIdShowDebugTools                      FuncProcIdE = FuncProcIdOffset + 161
+	FuncProcIdSliderF64                           FuncProcIdE = FuncProcIdOffset + 162
+	FuncProcIdSliderI64                           FuncProcIdE = FuncProcIdOffset + 163
+	FuncProcIdSliderU64                           FuncProcIdE = FuncProcIdOffset + 164
+	FuncProcIdSpinner                             FuncProcIdE = FuncProcIdOffset + 165
+	FuncProcIdStyledSections                      FuncProcIdE = FuncProcIdOffset + 166
+	FuncProcIdSurrenderFocus                      FuncProcIdE = FuncProcIdOffset + 167
+	FuncProcIdTable                               FuncProcIdE = FuncProcIdOffset + 168
+	FuncProcIdTableCellRichText                   FuncProcIdE = FuncProcIdOffset + 169
+	FuncProcIdTableCellText                       FuncProcIdE = FuncProcIdOffset + 170
+	FuncProcIdTableColumn                         FuncProcIdE = FuncProcIdOffset + 171
+	FuncProcIdTableHeaderText                     FuncProcIdE = FuncProcIdOffset + 172
+	FuncProcIdTextEdit                            FuncProcIdE = FuncProcIdOffset + 173
+	FuncProcIdTimeRangePicker                     FuncProcIdE = FuncProcIdOffset + 174
+	FuncProcIdTintedScope                         FuncProcIdE = FuncProcIdOffset + 175
+	FuncProcIdUiClipToMaxRect                     FuncProcIdE = FuncProcIdOffset + 176
+	FuncProcIdUiClipToMaxRectX                    FuncProcIdE = FuncProcIdOffset + 177
+	FuncProcIdUiDisable                           FuncProcIdE = FuncProcIdOffset + 178
+	FuncProcIdUiKeepPlace                         FuncProcIdE = FuncProcIdOffset + 179
+	FuncProcIdUiLowerControls                     FuncProcIdE = FuncProcIdOffset + 180
+	FuncProcIdUiMultiplyOpacity                   FuncProcIdE = FuncProcIdOffset + 181
+	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 182
+	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 183
+	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 184
+	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 185
+	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 186
+	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 187
+	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 188
+	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 189
+	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 190
+	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 191
+	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 192
+	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 193
+	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 194
+	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 195
+	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 196
+	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 197
+	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 198
+	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 199
 )
 
 // IdlFingerprint is the IDL these bindings were generated from, as
-// ir.Fingerprint digests it; the Rust client's generated enums carry the same
-// value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0x34d7df20aaf512b0
+// ir.Fingerprint digests it; generated clients carry the same value.
+const IdlFingerprint uint64 = 0xb3c18b10f8b827c1
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -252,6 +253,7 @@ const (
 	ButtonMethodIdShortcutText      ButtonMethodIdE = 11
 	ButtonMethodIdKind              ButtonMethodIdE = 12
 	ButtonMethodIdHoverText         ButtonMethodIdE = 13
+	ButtonMethodIdAccessibleName    ButtonMethodIdE = 14
 )
 
 const (
@@ -419,9 +421,11 @@ const (
 	EndETableMethodIdAutoSizeMode    EndETableMethodIdE = 5
 	EndETableMethodIdStriped         EndETableMethodIdE = 6
 	EndETableMethodIdSelectedRow     EndETableMethodIdE = 7
-	EndETableMethodIdMaxHeight       EndETableMethodIdE = 8
-	EndETableMethodIdFillPane        EndETableMethodIdE = 9
-	EndETableMethodIdApplyWidths     EndETableMethodIdE = 10
+	EndETableMethodIdBareRow         EndETableMethodIdE = 8
+	EndETableMethodIdMaxHeight       EndETableMethodIdE = 9
+	EndETableMethodIdFillPane        EndETableMethodIdE = 10
+	EndETableMethodIdApplyWidths     EndETableMethodIdE = 11
+	EndETableMethodIdFooterHeight    EndETableMethodIdE = 12
 )
 
 const (
@@ -453,15 +457,16 @@ const (
 	FrameMethodIdCaptureKeyEdges     FrameMethodIdE = 16
 	FrameMethodIdHoverCursorPointer  FrameMethodIdE = 17
 	FrameMethodIdEdgeBarLeft         FrameMethodIdE = 18
-	FrameMethodIdOnLine              FrameMethodIdE = 19
-	FrameMethodIdPresetGroup         FrameMethodIdE = 20
-	FrameMethodIdPresetWindow        FrameMethodIdE = 21
-	FrameMethodIdPresetPopup         FrameMethodIdE = 22
-	FrameMethodIdPresetMenu          FrameMethodIdE = 23
-	FrameMethodIdPresetCanvas        FrameMethodIdE = 24
-	FrameMethodIdPresetDarkCanvas    FrameMethodIdE = 25
-	FrameMethodIdPresetSideTopPanel  FrameMethodIdE = 26
-	FrameMethodIdPresetCentralPanel  FrameMethodIdE = 27
+	FrameMethodIdFillBarLeft         FrameMethodIdE = 19
+	FrameMethodIdOnLine              FrameMethodIdE = 20
+	FrameMethodIdPresetGroup         FrameMethodIdE = 21
+	FrameMethodIdPresetWindow        FrameMethodIdE = 22
+	FrameMethodIdPresetPopup         FrameMethodIdE = 23
+	FrameMethodIdPresetMenu          FrameMethodIdE = 24
+	FrameMethodIdPresetCanvas        FrameMethodIdE = 25
+	FrameMethodIdPresetDarkCanvas    FrameMethodIdE = 26
+	FrameMethodIdPresetSideTopPanel  FrameMethodIdE = 27
+	FrameMethodIdPresetCentralPanel  FrameMethodIdE = 28
 )
 
 const (
@@ -499,10 +504,11 @@ const (
 const (
 	LabelAtomsMethodIdBuild LabelAtomsMethodIdE = 0
 
-	LabelAtomsMethodIdSelectable LabelAtomsMethodIdE = 1
-	LabelAtomsMethodIdWrap       LabelAtomsMethodIdE = 2
-	LabelAtomsMethodIdTruncate   LabelAtomsMethodIdE = 3
-	LabelAtomsMethodIdExtend     LabelAtomsMethodIdE = 4
+	LabelAtomsMethodIdSelectable     LabelAtomsMethodIdE = 1
+	LabelAtomsMethodIdWrap           LabelAtomsMethodIdE = 2
+	LabelAtomsMethodIdTruncate       LabelAtomsMethodIdE = 3
+	LabelAtomsMethodIdExtend         LabelAtomsMethodIdE = 4
+	LabelAtomsMethodIdAccessibleName LabelAtomsMethodIdE = 5
 )
 
 const (
@@ -512,6 +518,17 @@ const (
 	LabelAtomsLinkedMethodIdWrap            LabelAtomsLinkedMethodIdE = 2
 	LabelAtomsLinkedMethodIdSelectionColumn LabelAtomsLinkedMethodIdE = 3
 	LabelAtomsLinkedMethodIdLinkTips        LabelAtomsLinkedMethodIdE = 4
+)
+
+const (
+	ListRowMethodIdBuild ListRowMethodIdE = 0
+
+	ListRowMethodIdIcon           ListRowMethodIdE = 1
+	ListRowMethodIdState          ListRowMethodIdE = 2
+	ListRowMethodIdRight          ListRowMethodIdE = 3
+	ListRowMethodIdIndent         ListRowMethodIdE = 4
+	ListRowMethodIdTip            ListRowMethodIdE = 5
+	ListRowMethodIdAccessibleName ListRowMethodIdE = 6
 )
 
 const (

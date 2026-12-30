@@ -840,7 +840,8 @@ func (inst *PlayApp) glossBlock(cache *richCellCache, prefix string, gc *glossCo
 		// in the same cell; the vertical scroll takes what the estimate
 		// missed, and AutoShrink lets a short face stop short.
 		for range c.PushId(cache.ids.PrepareStr(scope)).KeepIter() {
-			for range c.ScrollArea().Vscroll(true).AutoShrink(false, true).KeepIter() {
+			// A bubble is as wide as its text; a card's cell is given its width.
+			for range c.ScrollArea().Vscroll(true).AutoShrink(prefix == chatBlockPrefix, true).KeepIter() {
 				cache.renderBody(key, d, e)
 			}
 			if anchored {

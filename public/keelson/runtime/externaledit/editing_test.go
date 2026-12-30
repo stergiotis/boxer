@@ -1,9 +1,12 @@
 package externaledit
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 )
 
 // editingWith is an Editing that has handed base over and receives what
@@ -59,4 +62,19 @@ func TestTheEndOfAnEditIsReported(t *testing.T) {
 	require.False(t, replace)
 	require.False(t, ed.Active())
 	require.Contains(t, ed.Status(), "the window closed")
+}
+
+// A caller that forgets the context gets a line to show, not a panic on a
+// goroutine nobody can recover.
+func TestAnEditWithoutALifetimeIsRefused(t *testing.T) {
+	var ed Editing
+	var none context.Context
+	ed.Start(none, &app.NoopBus{}, "note.md", "a")
+	require.False(t, ed.Active())
+	require.False(t, ed.Busy())
+	require.Contains(t, ed.Status(), "not handed over")
+	ed.End()
+
+	ed.Start(t.Context(), &app.NoopBus{}, "note.md", "a")
+	require.True(t, ed.Active(), "a refused start leaves the edit usable")
 }

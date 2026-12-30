@@ -3,13 +3,16 @@ package imztop
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/stergiotis/boxer/public/analytics/stats/tdigest"
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/distsummary"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
 
 // Line colors are sourced from imztop_theme.go (colorMetricPrimary,
@@ -19,32 +22,34 @@ import (
 // ordering" use cases like per-core CPU lines.
 
 func (inst *App) renderCPUPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("CPU")
-	if snap.LatestCPU == nil {
-		c.Label("CPU collector unavailable").Send()
+	cpuSnap := snap.LatestCPU
+	if cpuSnap == nil {
+		inst.noFigures(snap, sysmsnap.DomainCPU, "CPU")
 		return
 	}
-	cpuSnap := snap.LatestCPU
-
-	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("%s · %d cores", cpuSnap.ModelName, cpuSnap.LogicalCores)).Send()
+	facts := []string{fmt.Sprintf("Load %.2f · %.2f · %.2f over 1, 5 and 15 min", cpuSnap.LoadAvg1, cpuSnap.LoadAvg5, cpuSnap.LoadAvg15),
+		fmt.Sprintf("%d logical CPUs", cpuSnap.LogicalCores)}
+	if cpuSnap.UsageWattsAvailable {
+		facts = append(facts, fmt.Sprintf("%.1f W", cpuSnap.UsageWatts))
 	}
-	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("load %.2f / %.2f / %.2f", cpuSnap.LoadAvg1, cpuSnap.LoadAvg5, cpuSnap.LoadAvg15)).Send()
-		c.AddSpace(inst.spaceOuter())
-		c.Label(fmt.Sprintf("total %d%%", cpuSnap.TotalPercent)).Send()
-		if cpuSnap.UsageWattsAvailable {
-			c.AddSpace(inst.spaceOuter())
-			c.Label(fmt.Sprintf("%.1f W", cpuSnap.UsageWatts)).Send()
-		}
-	}
-	c.AddSpace(inst.spaceInner())
-	inst.renderCPUDistsummaries(snap)
+	facts = append(facts, cpuSnap.ModelName)
+	c.Label(strings.Join(facts, " · ")).Truncate().Send()
 
-	c.AddSpace(inst.spaceInner())
+	if t := snap.HistoryTimeUnixSec; len(t) >= 2 && len(snap.HistoryCPUTotal) == len(t) {
+		c.AddSpace(inst.spaceInner())
+		p := inst.beginTimePlot("##cpu-total", 132, "%", nil, 0, 100)
+		p.NoLegend()
+		inst.smooth.Line(p, "CPU", t, snap.HistoryCPUTotal, colorMetricPrimary, 2.0)
+		p.End()
+	}
+
+	sectionhead.New("Each logical CPU over time").Tip("One band per logical CPU, the first at the bottom; " + busierLooks()).Send()
 	inst.renderCPUHeatmap(snap)
 
-	c.AddSpace(inst.spaceTight())
+	sectionhead.New("Spread").Send()
+	inst.renderCPUDistsummaries(snap)
+
+	sectionhead.New("Each logical CPU").Send()
 	inst.renderCPUSparklines(snap)
 }
 
@@ -83,13 +88,13 @@ func (inst *App) renderCPUDistsummaries(snap *PublishedSnapshot) {
 	sampledAt := time.UnixMilli(snap.SampledAtUnixMs)
 	inst.renderDistsummaryRow(
 		inst.cpuCoresDigest,
-		"cores", "cpu-distsum-cores", "app.imztop.event.cpu.percore.pct",
+		"Across CPUs, now", "cpu-distsum-cores", "app.imztop.event.cpu.percore.pct",
 		sampledAt, formatPercent,
 	)
 	c.AddSpace(inst.spaceTight())
 	inst.renderDistsummaryRow(
 		inst.cpuHistoryDigest,
-		"history", "cpu-distsum-history", "app.imztop.event.cpu.total.pct",
+		"All CPUs, over the plot", "cpu-distsum-history", "app.imztop.event.cpu.total.pct",
 		sampledAt, formatPercent,
 	)
 }
@@ -130,12 +135,9 @@ func (inst *App) renderDistsummaryRow(
 	}
 }
 
-// cpuDistsumLabelWidth keeps the "cores" / "history" labels in a
-// fixed-width column so the chart-line glyph of each distsummary's
-// level-1 line lines up vertically across rows — same trick the
-// distsummary demo uses (UiSetMinWidth(160) there; 70 here is enough
-// for these two short labels at the default IDS body font).
-const cpuDistsumLabelWidth = 70
+// cpuDistsumLabelWidth is the width of the summaries' caption column, so the
+// lines beside the captions start at one edge.
+const cpuDistsumLabelWidth = 170
 
 // formatPercent renders percent values in distsummary level-1
 // summary lines. 'f' with 0 precision matches the existing inline
@@ -182,9 +184,10 @@ func (inst *App) renderPerDeviceDistsummary(
 }
 
 const (
-	cpuSparklineCols   = 4
-	cpuSparklineHeight = 44
-	cpuSparklineWidth  = 88
+	cpuSparklineColsMin         = 4
+	cpuSparklineHeight          = 44
+	cpuSparklineWidth           = 88
+	cpuSparklinePitch   float32 = 100 // a cell and the gap after it
 )
 
 // renderCPUSparklines draws a grid of per-core history sparklines.
@@ -196,12 +199,16 @@ func (inst *App) renderCPUSparklines(snap *PublishedSnapshot) {
 	if len(cores) == 0 || len(times) < 2 {
 		return
 	}
-	for row0 := 0; row0 < len(cores); row0 += cpuSparklineCols {
+	perRow := cpuSparklineColsMin
+	if w, _, ok := inst.capturePane("cpu-sparklines"); ok {
+		perRow = max(perRow, int(w/cpuSparklinePitch))
+	}
+	for row0 := 0; row0 < len(cores); row0 += perRow {
 		if row0 > 0 {
 			c.AddSpace(inst.spaceInner())
 		}
 		for range c.Horizontal().KeepIter() {
-			for k := 0; k < cpuSparklineCols && row0+k < len(cores); k++ {
+			for k := 0; k < perRow && row0+k < len(cores); k++ {
 				idx := row0 + k
 				core := cores[idx]
 				if len(core) != len(times) {
@@ -220,7 +227,7 @@ func (inst *App) renderOneCPUSparkline(idx int, times, core []float64) {
 			if n := len(core); n > 0 {
 				latest = float32(core[n-1])
 			}
-			for rt := range c.RichTextLabelColored(thresholdColor(latest), colorBgClear, fmt.Sprintf("c%d %3.0f%%", idx, latest)) {
+			for rt := range c.RichTextLabelColored(thresholdColor(latest), colorBgClear, fmt.Sprintf("%d: %.0f%%", idx, latest)) {
 				_ = rt
 			}
 			// An inert implot thumbnail: no axes chrome, no gestures, no

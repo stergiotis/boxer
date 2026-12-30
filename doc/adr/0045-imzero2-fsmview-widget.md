@@ -196,6 +196,10 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 
 ## Updates
 
+### 2026-12-24 — a phase of neutral tone draws its chip as an outline
+
+The level-1 chip filled its tone at full strength. For the neutral tone that is the strongest contrast a theme has, so a window in which nothing happened showed its "off" or "idle" as the loudest thing in the status row. `chipVariant` draws that one tone as an outline; the others keep their fill.
+
 ### 2026-08-21 — a mirrored edge is graded against reachability, not one step
 
 `Mirror` reports `declared=false` for any edge no rule drew, and both play

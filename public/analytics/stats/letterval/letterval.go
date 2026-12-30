@@ -1,5 +1,5 @@
 // Package letterval computes letter-value summaries (Hofmann, Wickham &
-// Kafadar 2017) from any source that can answer Quantile/CDF queries.
+// Kafadar 2017) from any source that satisfies [QuantileOracleI].
 //
 // A letter-value plot generalises the boxplot: rather than a single box
 // (IQR) plus whiskers, it nests boxes at quantiles 1/2^k and 1-1/2^k
@@ -8,24 +8,31 @@
 // the distribution that scales gracefully to large n (where boxplot's
 // 1.5×IQR fence flags too many points as outliers).
 //
-// This package is oracle-agnostic: anything implementing QuantileOracle
-// works (a t-digest, an exact sort-backed table, a ClickHouse pushdown
-// helper). Computation is pure and side-effect free.
+// This package is oracle-agnostic: anything implementing [QuantileOracleI]
+// works (a t-digest, an exact sort-backed table, or distsql.GridOracle).
+// Computation is pure and side-effect free.
 package letterval
 
 import "math"
 
-// QuantileOracle is the dependency surface needed to materialise a
+// QuantileOracleI is the minimal dependency surface needed to materialise a
 // letter-value summary. Implementations include
 // stats/tdigest.TDigest, exact sort-backed tables, and ClickHouse
 // pushdown wrappers.
-type QuantileOracle interface {
+type QuantileOracleI interface {
 	// Quantile returns the value at quantile q ∈ [0, 1].
 	Quantile(q float64) float64
-	// CDF returns the estimated cumulative density at value x.
-	CDF(x float64) float64
 	// Count returns the number of observations behind the oracle.
 	Count() int64
+}
+
+// QuantileOracle is the legacy oracle interface that also required CDF.
+//
+// Deprecated: Use QuantileOracleI.
+type QuantileOracle interface {
+	QuantileOracleI
+	// CDF returns the estimated cumulative density at value x.
+	CDF(x float64) float64
 }
 
 // LVLevel is one letter-value level. Depth 1 is the median (a single
@@ -83,9 +90,9 @@ func RecommendedDepth(n int64) uint8 {
 }
 
 // Levels materialises the LV summary for depths 1..maxDepth.
-// Returns nil when the oracle is empty or maxDepth is 0.
-func Levels(oracle QuantileOracle, maxDepth uint8) (out []LVLevel) {
-	if maxDepth == 0 {
+// Returns nil when oracle is nil, empty (Count <= 0), or maxDepth is 0.
+func Levels(oracle QuantileOracleI, maxDepth uint8) (out []LVLevel) {
+	if oracle == nil || maxDepth == 0 {
 		return nil
 	}
 	// Clamp to MaxDepth to mirror RecommendedDepth's ceiling. Without
@@ -95,27 +102,30 @@ func Levels(oracle QuantileOracle, maxDepth uint8) (out []LVLevel) {
 		maxDepth = MaxDepth
 	}
 	n := oracle.Count()
-	if n == 0 {
+	if n <= 0 {
 		return nil
 	}
-	nF := float64(n)
 	out = make([]LVLevel, 0, maxDepth)
 	for d := uint8(1); d <= maxDepth; d++ {
-		var qLow, qHigh float64
+		var qLow, qHigh, vLow, vHigh float64
 		if d == 1 {
 			qLow = 0.5
 			qHigh = 0.5
+			vLow = oracle.Quantile(0.5)
+			vHigh = vLow
 		} else {
 			qLow = math.Ldexp(1.0, -int(d))
 			qHigh = 1.0 - qLow
+			vLow = oracle.Quantile(qLow)
+			vHigh = oracle.Quantile(qHigh)
 		}
 		lv := LVLevel{
 			Depth:      d,
 			LowerQ:     qLow,
 			UpperQ:     qHigh,
-			LowerValue: oracle.Quantile(qLow),
-			UpperValue: oracle.Quantile(qHigh),
-			TailCount:  int64(nF * qLow),
+			LowerValue: vLow,
+			UpperValue: vHigh,
+			TailCount:  n >> d,
 		}
 		out = append(out, lv)
 	}
@@ -123,7 +133,10 @@ func Levels(oracle QuantileOracle, maxDepth uint8) (out []LVLevel) {
 }
 
 // RecommendedLevels is a convenience: Levels(oracle, RecommendedDepth(n)).
-func RecommendedLevels(oracle QuantileOracle) (out []LVLevel) {
+func RecommendedLevels(oracle QuantileOracleI) (out []LVLevel) {
+	if oracle == nil {
+		return nil
+	}
 	out = Levels(oracle, RecommendedDepth(oracle.Count()))
 	return
 }

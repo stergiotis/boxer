@@ -5,9 +5,9 @@ import (
 	"math"
 	"sync/atomic"
 
-	"github.com/stergiotis/boxer/public/analytics/graph/algo"
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -80,7 +80,7 @@ type Result struct {
 	Indices []int32
 	Dists   []float32
 	// Truncation names the budget that cut the input, if one did.
-	Truncation algo.Truncation
+	Truncation limit.Truncation
 
 	// pair list in slot terms, each undirected edge once, for DistanceGraph.
 	pairSrc, pairDst []uint64
@@ -88,9 +88,14 @@ type Result struct {
 }
 
 // DistanceGraph builds the same topology weighted by distance rather than
-// membership: the input of the density-based algorithms.
+// membership: the input of the density-based algorithms. Preserves every
+// vertex of Graph (including isolated vertices) so slot indices stay aligned
+// with CoreDist and Rows.
 func (r *Result) DistanceGraph() (*csr.Graph, error) {
-	return csr.Build(r.pairSrc, r.pairDst, r.pairDist, csr.Options{})
+	if r.Graph == nil {
+		return csr.Build(r.pairSrc, r.pairDst, r.pairDist, csr.Options{})
+	}
+	return csr.Build(r.pairSrc, r.pairDst, r.pairDist, csr.Options{Vertices: r.Graph.IDs()})
 }
 
 // smoothKTolerance and minKDistScale are umap-learn's SMOOTH_K_TOLERANCE
@@ -110,6 +115,18 @@ const (
 // context returns its error rather than a partial graph, since a partial
 // neighbour graph is not a result.
 func Build(ctx context.Context, e *engine.Engine, x []float32, d int, ids []uint64, opts Options) (r Result, err error) {
+	if opts.LocalConnectivity < 0 || math.IsNaN(float64(opts.LocalConnectivity)) || math.IsInf(float64(opts.LocalConnectivity), 0) {
+		err = eb.Build().Float32("localConnectivity", opts.LocalConnectivity).Errorf("knn: local connectivity must be finite and non-negative")
+		return
+	}
+	if opts.SetOpMixRatio < 0 || opts.SetOpMixRatio > 1 || math.IsNaN(float64(opts.SetOpMixRatio)) || math.IsInf(float64(opts.SetOpMixRatio), 0) {
+		err = eb.Build().Float32("setOpMixRatio", opts.SetOpMixRatio).Errorf("knn: set-op mix ratio must lie in [0, 1]")
+		return
+	}
+	if opts.Metric != MetricEuclidean && opts.Metric != MetricCosine {
+		err = eb.Build().Uint8("metric", uint8(opts.Metric)).Errorf("knn: unknown distance metric")
+		return
+	}
 	opts = opts.withDefaults()
 	if e == nil {
 		e = engine.New(0)
@@ -144,7 +161,7 @@ func Build(ctx context.Context, e *engine.Engine, x []float32, d int, ids []uint
 		for i := range m {
 			rows = append(rows, int32(int64(i)*int64(n-1)/int64(m-1)))
 		}
-		r.Truncation = algo.Truncation{Truncated: true, By: algo.LimitRows}
+		r.Truncation = limit.TruncatedBy(limit.LimitRows)
 	} else {
 		for i := range n {
 			rows = append(rows, int32(i))
@@ -158,22 +175,31 @@ func Build(ctx context.Context, e *engine.Engine, x []float32, d int, ids []uint
 	k := min(opts.K, n-1)
 	r.K = k
 
-	// Gather the kept rows contiguously so the inner loop indexes one array.
+	// Gather the kept rows contiguously and check ID uniqueness up front
+	// before paying O(n²·d).
 	xs := make([]float32, n*d)
 	kept := make([]uint64, n)
+	seenID := make(map[uint64]struct{}, n)
 	for i, row := range rows {
 		copy(xs[i*d:(i+1)*d], x[int(row)*d:(int(row)+1)*d])
-		kept[i] = ids[row]
+		id := ids[row]
+		if _, dup := seenID[id]; dup {
+			err = eb.Build().Uint64("id", id).Errorf("knn: ids are not unique")
+			return
+		}
+		seenID[id] = struct{}{}
+		kept[i] = id
 	}
-	var norms []float32
+	var norms []float64
 	if opts.Metric == MetricCosine {
-		norms = make([]float32, n)
+		norms = make([]float64, n)
 		for i := range n {
 			var s float64
 			for _, v := range xs[i*d : (i+1)*d] {
-				s += float64(v) * float64(v)
+				fv := float64(v)
+				s += fv * fv
 			}
-			norms[i] = float32(math.Sqrt(s))
+			norms[i] = math.Sqrt(s)
 		}
 	}
 
@@ -193,7 +219,7 @@ func Build(ctx context.Context, e *engine.Engine, x []float32, d int, ids []uint
 		buf := scratch[w][:n]
 		h := &heaps[w]
 		for i := lo; i < hi; i++ {
-			if i%1024 == 0 && engine.ContextDone(ctx) {
+			if (i-lo)%256 == 0 && engine.ContextDone(ctx) {
 				cancelled.Store(true)
 				return
 			}
@@ -223,11 +249,19 @@ func Build(ctx context.Context, e *engine.Engine, x []float32, d int, ids []uint
 	}
 	e.ParallelFor(n, func(_, lo, hi int) {
 		for i := lo; i < hi; i++ {
+			if (i-lo)%256 == 0 && engine.ContextDone(ctx) {
+				cancelled.Store(true)
+				return
+			}
 			s, rho := smoothKNN(distRow[i*k:(i+1)*k], target, float64(opts.LocalConnectivity), meanAll)
 			sigmas[i] = float32(s)
 			rhos[i] = float32(rho)
 		}
 	})
+	if cancelled.Load() {
+		err = eh.Errorf("knn: %w", ctx.Err())
+		return
+	}
 
 	// Membership strengths, then the fuzzy union, each undirected pair once.
 	// A pair (i, j) is emitted from the side whose index is smaller when
@@ -320,38 +354,40 @@ func Build(ctx context.Context, e *engine.Engine, x []float32, d int, ids []uint
 }
 
 // rowDistances fills buf[j] with the distance from row i to every row j;
-// buf[i] is left at 0 and skipped by the caller.
-func rowDistances(xs []float32, d, i int, metric MetricE, norms []float32, buf []float32) {
+// buf[i] is left at 0 and skipped by the caller. Intermediate sums run in
+// float64 so valid float32 magnitudes near 1e19–1e38 do not overflow.
+func rowDistances(xs []float32, d, i int, metric MetricE, norms []float64, buf []float32) {
 	n := len(buf)
 	xi := xs[i*d : (i+1)*d]
 	switch metric {
 	case MetricCosine:
 		ni := norms[i]
 		for j := range n {
-			if ni == 0 || norms[j] == 0 {
+			nj := norms[j]
+			if ni == 0 || nj == 0 {
 				buf[j] = 1
 				continue
 			}
 			xj := xs[j*d : (j+1)*d]
-			var dot float32
+			var dot float64
 			for c := range xi {
-				dot += xi[c] * xj[c]
+				dot += float64(xi[c]) * float64(xj[c])
 			}
-			v := 1 - dot/(ni*norms[j])
+			v := 1.0 - (dot/ni)/nj
 			if v < 0 {
 				v = 0
 			}
-			buf[j] = v
+			buf[j] = float32(v)
 		}
 	default:
 		for j := range n {
 			xj := xs[j*d : (j+1)*d]
-			var s float32
+			var s float64
 			for c := range xi {
-				t := xi[c] - xj[c]
+				t := float64(xi[c]) - float64(xj[c])
 				s += t * t
 			}
-			buf[j] = float32(math.Sqrt(float64(s)))
+			buf[j] = float32(math.Sqrt(s))
 		}
 	}
 	buf[i] = 0
@@ -415,6 +451,9 @@ func (h *knnHeap) selectK(buf []float32, i, k int) {
 			continue
 		}
 		dj := buf[j]
+		if math.IsNaN(float64(dj)) {
+			continue
+		}
 		if len(h.idx) < k {
 			h.idx = append(h.idx, int32(j))
 			h.dist = append(h.dist, dj)
@@ -422,7 +461,7 @@ func (h *knnHeap) selectK(buf []float32, i, k int) {
 			continue
 		}
 		// Replace the current worst when j is nearer, or equal and lower.
-		if dj > h.dist[0] || (dj == h.dist[0] && int32(j) > h.idx[0]) {
+		if !(dj < h.dist[0] || (dj == h.dist[0] && int32(j) < h.idx[0])) {
 			continue
 		}
 		h.idx[0], h.dist[0] = int32(j), dj

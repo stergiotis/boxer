@@ -421,9 +421,13 @@ func (inst *Service) Grants() (rows []GrantRow) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	for _, t := range inst.tasks {
+		ended := t.endedNow()
+		if ended == "" {
+			t.followParent()
+		}
 		g := GrantRow{Task: t.id, Actor: t.actor, ActorInstance: t.actorInstance, Plan: t.plan,
 			Destinations: t.destinations, CallsUsed: int32(t.callsUsed), CallsBudget: int32(t.callsBudget),
-			Deadline: t.deadline, Epoch: t.epoch, Revoked: t.revoked, Created: t.created, Test: t.test}
+			Deadline: t.deadline, Epoch: t.epoch, Revoked: ended, Created: t.created, Test: t.test}
 		g.Entries = t.entryStrings()
 		g.Launches = t.launchStrings()
 		if t.parent != nil {
@@ -435,9 +439,6 @@ func (inst *Service) Grants() (rows []GrantRow) {
 		slices.Sort(g.Instances)
 		if t.desktop != ModeUnspecified {
 			g.Desktop = t.desktop.String()
-		}
-		if t.revoked == "" {
-			t.followParent()
 		}
 		a := inst.authorityOf(t)
 		if a.Limited {

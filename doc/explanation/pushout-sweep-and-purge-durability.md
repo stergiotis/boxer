@@ -90,13 +90,14 @@ the replica's state now disagree.
 The engine closes this with two rules on the storage seam
 ([ADR-0220](../adr/0220-pushout-storage-capabilities-and-retention-mode.md)):
 
-1. **Sweep persists before it acknowledges, in one write.** The purge
-   markers are written to the *retention ledger* before `Sweep`
-   returns. Over a store that keeps snapshots but no ledger the swept
-   graph is snapshotted instead; over a store that keeps neither, the
-   purge lives until the next restart and the sweep reports so
-   (`SweepReport.Durable`). One write, so a fault leaves the purge
-   either done or never started.
+1. **Sweep persists before it acknowledges, in one write.** Over a store
+   that keeps a *retention ledger*, the purge markers are written to the
+   ledger before `Sweep` returns (`SweepReport.Durable == true`). Over a
+   store without a retention ledger, `Sweep` is strictly in-memory and
+   writes no snapshot: the purge lives until the next restart and both
+   `Guarantees.RetentionDurable` and `SweepReport.Durable` report
+   `false`. One write on a ledger-backed store, so a fault leaves the
+   purge either done or never started.
 2. **Recovery re-applies the ledger's purges after replay.** Whatever
    recovery rebuilt — a full replay, or a snapshot the log covers with
    the rest replayed on top — the ledger's markers are applied last,

@@ -1,77 +1,68 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-13
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0419: Text measured on the Go side — shaped with the host's font files, in the canvas's vocabulary, with an estimate that says it is one
 
 ## Context
 
-Layout code on the Go side decides things that depend on how large a text
-will be when the host draws it: where a point's label goes, which tick
-labels a band keeps, where a label is cut, how wide a gutter is. It has to
-decide within the frame, and it had two sources.
+Go layout code makes sizing decisions within each frame based on how wide drawn
+text appears: placing point labels, choosing which tick labels fit, deciding
+where to elide text, and sizing gutters. Previously, it relied on two sources:
 
-- **The house estimate**: 0.62 of the font size a glyph, a full em for an
-  East Asian wide one. Synchronous, and wrong by an amount that depends on
-  the text: narrow for capitals, wide for lower-case text and digits.
-  Several widgets carry a ratio of their own beside it.
-- **The host's measurement** (`MeasureText`, `MeasureTextSize`): the right
-  figure, written into a databinding at the end of the frame, so a frame
-  late, and bound again every frame. A widget that uses it lays out twice,
-  once on an estimate.
+- **The fixed estimate**: 0.62 em per glyph and 1.0 em for East Asian wide
+  characters. It is synchronous, but its error varies with the text (too narrow
+  for uppercase letters, too wide for lowercase text and digits). Several
+  widgets kept ad-hoc ratios beside it.
+- **Host measurements** (`MeasureText`, `MeasureTextSize`): exact values
+  written into a databinding at the end of the frame. Because answers arrive a
+  frame late and rebind every frame, widgets using them lay out twice, starting
+  with a guess.
 
-Three facts shape what else is possible.
+Three facts enable synchronous exact measurement in Go.
 
-The host does not size a text as a sum of its characters. It picks a face
-for each grapheme from the family's chain, shapes each run of one face —
-pairs kern, sequences form ligatures, marks attach — and rounds the
-result to 1/32 of a point. A table of per-character advances cannot
-reproduce that.
+First, the host does not sum fixed per-character widths. It selects a font face
+per grapheme from the family's fallback chain, shapes each same-face run
+(applying kerning, ligatures, and mark attachment), and rounds to 1/32 of a
+point. A flat table of character advances cannot match that result.
 
-The Go process knows the files. The launcher resolves the font files and
-passes them to the client ([package `hostfonts`](../../public/thestack/imzero2/hostfonts)),
-and a Go port of the shaper the client uses is already a dependency of
-the module.
+Second, the Go process already has the font files. The launcher resolves them
+for the client via
+[`public/thestack/imzero2/hostfonts`](../../public/thestack/imzero2/hostfonts),
+and a Go port of the HarfBuzz shaper is already in `go.mod`.
 
-The browser canvas has a vocabulary for this that chart code elsewhere is
-written against: `TextMetrics`, with the advance width, the box of the
-ink and the box of the font as separate figures, and, as a proposal that
-no browser ships as of 2026-12, a shaped text whose clusters, and the
-mapping between a position in the text and an advance along it, can be
-read.
+Third, HTML Canvas defines a standard vocabulary (`TextMetrics`) that separates
+advance width, ink bounding box, and font box. A draft extension (unshipped in
+browsers as of 2026-12) adds shaped cluster spans and offset-to-advance
+mappings.
 
-A fourth fact is a defect the work found: texts drawn in the monospace
-face — tick labels, ids, readouts — were sized with the estimate for the
-proportional one.
+The investigation also surfaced a bug: monospace text (tick labels, ids, and
+numeric readouts) was being sized with the proportional estimate.
 
 ## Design space (QOC)
 
-**Question.** Where does a Go layout get a text's size within the frame?
+**Question.** How should Go layout code obtain text metrics within the current
+frame?
 
 **Options.**
 
-- **O1** — the estimate, as before.
-- **O2** — the host's measurement behind a cache, a frame late.
-- **O3** — a table of each face's advances fetched from the host once,
-  summed in Go.
-- **O4** — the text shaped in Go with the host's font files.
-- **O5** — a measuring call that the host answers within the frame.
+- **O1**: keep the fixed estimate.
+- **O2**: cache host measurements, accepting one-frame latency.
+- **O3**: fetch a per-character advance table from the host once and sum in Go.
+- **O4**: shape text in Go using the host's font files.
+- **O5**: add a synchronous host RPC that measures text mid-frame.
 
 **Criteria.**
 
-- **C1** — the answer is there in the frame that asks, the first included.
-- **C2** — the answer is what the host draws: kerning, ligatures, the face
-  a character falls back to.
-- **C3** — more than a width: where each cluster lies, how far the ink
-  reaches.
-- **C4** — works on every host, whatever faces it draws in.
-- **C5** — no new traffic between Go and the host.
+- **C1**: accurate metrics are available on the first frame.
+- **C2**: metrics match host rendering (kerning, ligatures, fallback faces).
+- **C3**: exposes cluster boundaries and ink extents in addition to width.
+- **C4**: works on every host regardless of which fonts it uses.
+- **C5**: adds zero per-frame traffic between Go and the host.
 
 **Assessment.** `++` strong positive, `+` positive, `−` negative, `−−` strong negative.
 
@@ -83,262 +74,258 @@ proportional one.
 | C4 | ++ | ++ | +  | −  | ++ |
 | C5 | ++ | ++ | −  | ++ | −− |
 
-O4 is chosen, with O1 where O4 cannot answer and O2 left in place for the
-callers that have it. O5 fails on the render loop: a frame's commands are
-a stream the host replays, and a call that waits for the host inside the
-frame is the wait the fetcher rule exists to forbid. O3 is O1 with better
-constants: it has the advances and none of the shaping. O4's cost on C4 is
-SD4 and SD5.
+O4 is chosen, with O1 as an explicit fallback when shaping cannot answer and O2
+kept for callers that already use it. O5 violates the render loop: frame
+commands stream asynchronously to the host, so blocking mid-frame breaks the
+non-blocking render rule. O3 improves constants over O1 but misses all shaping.
+SD4 and SD5 address O4's cost on C4.
 
 ## Decision
 
-### SD1 — One package answers, and it has no dependencies
+### SD1 — One package answers, with no external dependencies ✓
 
-[Package `textmetrics`](../../public/thestack/imzero2/textmetrics) is what
-a layout imports. It answers the width of a text in a face at a size, lays
-a line out into its clusters and its ink, gives a face's ascent, descent
-and line height, and cuts a text to a width. It imports the standard
-library only, so a widget of any tier and any target can use it.
+Layout code imports
+[`public/thestack/imzero2/textmetrics`](../../public/thestack/imzero2/textmetrics).
+It computes text width for a face and size, shapes a line into clusters and ink
+bounds, exposes font ascent, descent, and line height, and elides text to a
+width. It imports only the Go standard library plus repository metadata
+([`public/packageprops`](../../public/packageprops)), with zero external or
+runtime dependencies, so widgets of any tier and target can import it.
 
-Its source of exact figures is a `MeasurerI` installed at run time. Without
-one it answers with the estimate, which is the whole of its behaviour in a
-unit test.
+Exact measurements come from a `MeasurerI` installed at runtime. Without one
+(for example, in unit tests), the package falls back to its built-in estimate.
 
-### SD2 — The vocabulary is the canvas's
+### SD2 — The vocabulary is the canvas's ✓
 
-The names and the distinctions follow the canvas: the width is the
-advance, the ink box is a separate figure from it, the font's ascent and
-descent are separate from both, and a shaped line exposes clusters and the
-two mappings between a position and an advance. The package's
-documentation holds the table of correspondences. A layout written
-against it reads the same against a canvas.
+Names and concepts match Canvas `TextMetrics`: advance width, ink extents, and
+font ascent/descent stay distinct, and a shaped line exposes clusters plus
+bidirectional position-to-advance mappings. Package documentation lists the
+exact mapping so layout code written for Canvas translates directly.
 
-Two differences are deliberate: positions are byte offsets into the Go
-string, where the canvas counts UTF-16 code units, and the alignment point
-is always the text's start on its alphabetic baseline, where the canvas
-has it follow `textAlign` and `textBaseline`. An anchor is the caller's
-arithmetic over the width, as it is for `PaintText`.
+Two differences are intentional:
 
-Left out because the host has no counterpart: letter and word spacing,
-font features, variations, and the reordering of bidirectional text.
-Laying out more than one line is not the package's: it measures a text
-with line breaks as its widest line, and wrapping is built on it by its
-callers.
+- positions are UTF-8 byte offsets into Go strings instead of UTF-16 code
+  units;
+- the alignment origin is always the start of the text on the alphabetic
+  baseline instead of following `textAlign` and `textBaseline` (callers compute
+  anchor offsets from width, matching `PaintText`).
 
-### SD3 — The shaper repeats the client's steps over the client's files
+Features with no host counterpart are omitted: letter and word spacing, font
+features, variations, and bidirectional reordering. Multi-line layout stays
+outside the package: `textmetrics` measures multi-line input as its widest
+line, and callers build wrapping on top.
 
-[Package `hostshape`](../../public/thestack/imzero2/textmetrics/hostshape)
-is the `MeasurerI` for a host whose font files this process can read. It
-does what the client does: the face of each grapheme is the first in the
-family's chain that has its first character; each run of one face is
-shaped on its own, with the shaper's default features; an advance is
-scaled by the font size and the face's configured scale; the sum is
-rounded to the client's grid. A tab and the two thin spaces take the
-client's widths, which are multiples of a space and not the glyph's own.
+### SD3 — The shaper repeats the client's steps over the client's files ✓
 
-The client shapes with a Rust port of HarfBuzz and this package with a Go
-port. That the two agree is a property to test, and SD6 is the test.
+[`public/thestack/imzero2/textmetrics/hostshape`](../../public/thestack/imzero2/textmetrics/hostshape)
+implements `MeasurerI` when font bytes are available in Go. It mirrors client
+layout step by step:
 
-### SD4 — A text the shaper cannot answer for is refused, and the estimate says so
+- pick the first face in the family chain containing each grapheme's leading
+  character;
+- shape each same-face run with default HarfBuzz features;
+- scale advances by font size and the face's configured scale, rounding the sum
+  to the client's 1/32 pt grid;
+- size tabs and thin spaces as the client's multiples of a space advance.
 
-The shaper refuses, and does not guess, when the client would draw
-something this process does not hold: a character in none of the files,
-which the client draws in a face built into it; a chain whose own face
-has no file; and the invisible characters the client sizes by a rule of
-its own. The package then answers with the estimate.
+Because the client uses a Rust port of HarfBuzz and `hostshape` uses a Go port,
+agreement is tested directly in SD6 and checked at runtime in SD9.
 
-Every answer that has room for it carries `Exact`. A caller that fits to
-the pixel checks it; a caller that budgets does not need to.
+### SD4 — A text the shaper cannot answer for is refused, and the estimate says so ✓
 
-### SD5 — Whoever gives the client its faces installs the shaper over the same ones
+The shaper refuses instead of guessing whenever the client would render
+something Go lacks. That covers characters missing from all loaded font files
+(drawn from built-in client faces), a chain whose primary face has no file, and
+invisible characters sized by client-specific rules. When refused,
+`textmetrics` falls back to its estimate.
 
-The launcher that starts the client installs the shaper over the files
-and scales it passes. It installs nothing when the client is told to draw
-in the faces built into it (`IMZERO2_IDS_FONTS`), since the files are then
-not what is drawn.
+Every result type with room for metadata includes an `Exact` flag. Callers
+fitting to the pixel inspect `Exact`; callers budgeting coarse space can ignore
+it.
 
-In a browser tab nothing is launched and there are no files: the page's
-worker fetches the bundle's faces and copies them into the Rust host. It
-copies the same bytes into the Go module, through an export the module
-offers (`font_buf`), before the module is set up, and the tab's program
-installs the shaper over them. The two halves therefore hold the same
-set: a face the bundle lacks, or that the page's address replaces, is
-missing or replaced for both. A module without the export, or a worker
-that does not call it, leaves the tab on the estimate.
+### SD5 — Whoever gives the client its faces installs the shaper over the same ones ✓
 
-The measurer is one for the process, as the faces are.
+The launcher installs `hostshape` using the exact font files and scales it
+passes to the client. When `IMZERO2_IDS_FONTS` instructs the client to use its
+built-in fonts, the launcher installs no shaper because disk files no longer
+match what the client draws.
 
-### SD6 — The agreement with the host is a scene
+Browser tabs have no launcher and no disk files: the page worker fetches the
+bundle's font files, copies them into the Rust host, and copies the same bytes
+into the Go module via a `font_buf` export before app setup. The tab program
+then installs `hostshape` over those bytes. Both halves therefore share the
+exact same faces, including missing faces or URL-overridden faces. A module
+lacking `font_buf`, or a worker that skips it, stays on the estimate.
 
-The gallery's text metrics demo measures a set of texts both ways, in both
-faces at several sizes, and states the widest difference over the texts Go
-called exact; its scene fails when a width or a row height differs by more
-than the client's rounding. The set is chosen for what makes a width more
-than a sum: kerning pairs, ligatures, marks, characters from the faces
-behind the main one, tabs and thin spaces, and two texts the shaper must
-refuse.
+One process-wide measurer serves the process, matching the single client font
+set.
 
-### SD7 — The shared seam answers from the package, and a caller names the face it draws in
+### SD6 — The agreement with the host is a scene ✓
 
-`pointlabel.TextWidth`, implot's `EstimateTextWidth`, `Elide` and `Wrap`,
-and the legend's default width answer from the package, for the
-proportional face. A text drawn in the monospace face is measured in the
-monospace face: implot's tick labels, tags and readouts, the legend when
-its style says so, the risk matrix's and the impact tolerance chart's
-numbers, and a graph view set to monospace.
+The gallery's `text-metrics` demo measures a curated test set both in Go and on
+the host across proportional and monospace faces at multiple sizes, reporting
+the maximum delta across texts Go marked exact. Its scene fails if any width or
+row height differs by more than the client's rounding tolerance. The corpus
+targets shaping edge cases: kerning pairs, ligatures, combining marks, fallback
+faces, tabs and thin spaces, plus two inputs the shaper must refuse.
 
-implot's functions keep "Estimate" in their names. Elision cuts between
-clusters and measures what it returns, so the cut text fits by the same
-figure the space was sized with.
+### SD7 — Shared width helpers answer from the package, and callers name the face ✓
 
-Widgets that carried a ratio of their own for the width of a text they
-paint are moved to the same figures (M3): the timeline's lane hints,
-tooltips and brush caption, the time scrubber's labels, the waveform
-player's region labels, the spectrum display's gutter, the leeway lens,
-the map's attribution plate, and the first-frame widths of the gauge's
-readout, the colour scale's tick labels and a note of the inscribe
-overlay, which the host's answer replaces a frame later.
+`pointlabel.TextWidth`, `implot`'s `EstimateTextWidth`, `Elide`, and `Wrap`,
+and default legend widths call `textmetrics` with the proportional face.
+Monospace text measures against the monospace face: `implot` tick labels, tags,
+and readouts, monospace legends, risk-matrix and impact-tolerance numbers, and
+monospace graph views.
 
-Three kinds of estimate stay, each for its own reason. A row height
-estimated from a count of wrapped lines before the row is measured (the
-chat view) is corrected by the measurement, and wrapping a long text to
-find it would cost more than the estimate saves. A budget of runes that
-decides where a text is cut (the card grid) needs a cut by width in its
-place, which is a change to that widget's layout. And the SQL editor's
-scroll width is over-reserved on purpose, since the face its text is
-edited in is the host's choice.
+`implot` keeps `Estimate` in its exported names to avoid unnecessary churn.
+`Elide` cuts on cluster boundaries and measures the result so elided labels fit
+their allotted width accurately.
 
-### SD8 — A row's height is the line height on the pixel grid
+Widgets under
+[`public/thestack/imzero2/egui2/widgets`](../../public/thestack/imzero2/egui2/widgets)
+that previously held per-widget character ratios moved to `textmetrics` (M3).
+This covers time-series and audio annotations (lanes, tooltips, scrubbers,
+regions, gutters), map and lens overlays, and first-frame widths for gauges,
+colour scales, and callout notes before host measurements replace them a frame
+later. `cardgrid` also moved to `textmetrics` for width-based wrapping and
+elision.
 
-The client rounds the height of a row to a whole device pixel, so the
-height of a one-line text depends on the screen's scale, which the
-figures of a face do not. `FontMetrics` carries the unrounded line height
-and a method that rounds it for a scale.
+Two kinds of estimate remain, each for a distinct reason:
 
-### SD9 — A running host is asked once whether it agrees
+- `chatview` estimates row height from wrapped line counts before host
+  measurement corrects it; pre-wrapping long messages in Go would cost more
+  than the initial estimate saves.
+- `sqledit` intentionally over-reserves horizontal scroll width because the
+  host selects the editor's font face.
 
-SD6 is a scene, run where scenes are run. On every host — the desktop and
-headless hosts, and the tab — the first frames ask the client to measure a
-few texts, in both faces at two sizes, and compare its widths with the
-shaper's (package `hostcheck`). When one differs by more than the client's
-rounding, the measurer is removed and a warning names the text: a layout
-is built to tolerate the estimate, and is not built to tolerate a figure
-that is called exact and is not. Agreement is logged at info level. The
-check costs a handful of measuring commands in the frames before the
-client's first answer and nothing after.
+### SD8 — A row's height is the line height on the pixel grid ✓
 
-It is a sample, not a proof: it compares the texts it asks about.
+The client rounds single-line row height to whole device pixels, so rendered
+height depends on screen scale while raw font metrics do not. `FontMetrics`
+exposes the unrounded `LineHeight` alongside a method that rounds it for a
+given scale factor.
+
+### SD9 — A running host is asked once whether it agrees ✓
+
+SD6 runs where scenes run. On every live host (desktop, headless, and browser
+tab),
+[`public/thestack/imzero2/textmetrics/hostcheck`](../../public/thestack/imzero2/textmetrics/hostcheck)
+uses the first frames to ask the client for measurements on a small probe set
+in proportional and monospace faces at two sizes. It compares both widths and
+single-line heights (`MeasureTextSizeBind` against `LineHeight`) with the
+shaper's output.
+
+If any probe differs by more than the client's tolerance, `hostcheck` uninstalls
+the measurer and logs a warning naming the text: layouts tolerate marked
+estimates better than wrong values claimed to be exact. Agreement logs at info
+level. The check sends only a handful of measurement commands before the first
+answer and costs nothing afterwards. It is a runtime spot check over its sample
+texts, not an exhaustive proof.
 
 ## Alternatives
 
-The design space above holds the options and why each lost. Two smaller
-ones:
+The QOC table above compares the five main architectural options. Four narrower
+choices were also rejected:
 
-- **Renaming implot's `Estimate*` functions** now that they measure. Not
-  done: the rename reaches every caller for no change in behaviour.
-- **The canvas's `measureText` as the tab's measurer.** It is in the tab
-  and needs no bytes handed over, but it measures with the browser's
-  shaper and the browser's rounding, and the tab's text is drawn by the
-  client. It would be a second approximation where the shaper is the
-  thing itself.
-- **The Go module fetching the bundle's faces itself.** A second fetch of
-  the same files, by a party that does not know which face the page's
-  address replaced, and a wait before the first frame that the worker has
-  already paid.
-- **Measuring through the existing single-face measurer** in
-  `finddivisions`. It shapes one face in one script and knows nothing of
-  the chain, the scales or the client's rounding; the shaper here is a
-  different thing built on the same library.
+- **Rename `implot`'s `Estimate*` functions once they shape.** Touches every
+  caller for zero behavioural gain. Rejected.
+- **Use browser Canvas `measureText` in tabs.** Avoids copying font bytes into
+  Go, but measures with the browser's shaper and rounding while the Rust client
+  draws the pixels. Rejected.
+- **Have the Go wasm module fetch font files itself.** Duplicates network
+  fetches, misses URL-overridden faces known to the page, and delays the first
+  frame. Rejected.
+- **Reuse the single-face measurer in `finddivisions`.** Shapes only one face
+  in one script without fallback chains, face scaling, or client grid rounding.
+  Rejected.
 
 ## Consequences
 
-**Positive**
+### Positive
 
-- A label's box is the label's size in the first frame it is drawn, and a
-  layout no longer runs once on a guess and once on the answer.
-- The estimate's error was not uniform, so layouts built on it were tuned
-  with slack. Boxes, gutters and elisions now follow the text.
-- A layout can ask for more than a width: where to cut without splitting a
-  cluster, where a caret falls, how far the ink reaches, where each
-  cluster sits. Text along a path and labels fitted by their ink are
-  built from these (M5).
-- Monospace texts are sized as monospace.
+- Label boxes fit accurately on the first frame, removing estimate-then-reflow
+  jitter.
+- Boxes, gutters, and elisions match actual text width without padded slack for
+  non-uniform estimate error.
+- Layouts gain cluster boundaries, caret mapping, and ink bounds for advanced
+  placement (M5).
+- Monospace text measures as monospace.
 
-**Negative**
+### Negative
 
-- The shaper is the client's layout rule written a second time. A change
-  of the client's text layout — a new special case, a change of rounding,
-  letter spacing in a style — moves the two apart. The scene says so
-  where it is run; SD9 says so on a running host for the texts it
-  samples, and a difference outside them is drawn wrong until someone
-  sees it.
-- A tab holds each face twice, once in each module's memory, and the Go
-  module parses the first face of each. For a fallback face that is a
-  collection covering several scripts this is the larger part of the
-  bundle, a second time.
-- Unit tests of the widgets see the estimate. The exact path of a widget's
-  layout is exercised by scenes and by eye, not by the default test lane.
-- Layouts move by the estimate's error: a label that was dropped fits and
-  one that fitted is dropped, and committed captures of plots change.
-- Shaping costs time on the Go side. The width cache makes a text asked
-  for every frame cost a map lookup; the first frame of a crowded plot
-  shapes each label once.
-- The measurer is a process global. A process that served two hosts with
-  different faces would measure for one of them.
-- Emoji and any other text the client draws from a face built into it
-  stay estimates, on every host.
+- `hostshape` duplicates the client's layout rules in Go. Any change to client
+  text layout (new special cases, rounding changes, or letter spacing) causes
+  drift. Scenes catch it in CI and SD9 catches sampled mismatches at runtime,
+  but unsampled mismatches go unnoticed until seen.
+- Browser tabs hold font bytes twice (once in Rust and once in Go), and Go
+  parses the first face of each file, including large multi-script fallback
+  collections.
+- Default unit tests run against the estimate; exact widget layouts are
+  verified by scenes and visual inspection.
+- Switching from estimates to exact widths shifts label placement and updates
+  committed plot captures.
+- Shaping adds Go CPU work on the first frame of a crowded plot; subsequent
+  frames hit the width cache.
+- Because the measurer is process-global, a single process serving two hosts
+  with different font sets measures accurately for only one.
+- Emoji and other glyphs drawn from built-in client faces remain estimates on
+  every host.
 
 ## Verification plan
 
-- **Default lane.** `textmetrics`: the estimate, the cache, a line's
-  mappings and elision, against a stand-in measurer. `hostshape`:
-  properties of the shaper over the faces the repository carries — a
-  monospace line is its count of characters, clusters cover the text, a
-  mark joins its base, a character is measured in the first face that has
-  it, what is refused — and, where the usual system face is installed,
-  that a pair kerns.
-  `hostcheck`: what it asks about and what it does with the answers,
-  with the answers written in by the test.
-- **Scene.** `text-metrics` in the widget gallery: SD6.
-- **Integration lane.** The tab's bundle, built with the faces the
-  repository carries, is opened in a headless browser, and the test waits
-  for SD9's line saying that all its texts agree: the hand-over, the
-  shaper under the tab's target, and the two ports in the browser's build
-  of the client.
-- **Gap.** Nothing in the default lane compares a figure with the
-  client's. The scene needs the font files fontconfig resolves, and
-  fails, rather than skips, where they are missing.
+- **Default lane.** `textmetrics` tests cover estimation, caching, line
+  mappings, and elision against a stub measurer. `hostshape` tests verify
+  shaper properties over repository fonts (monospace character linearity,
+  cluster coverage, combining mark attachment, fallback chain order, and
+  refusal cases), plus kerning when the standard system face is installed.
+  `hostcheck` tests verify probe generation and mismatch handling using fake
+  host answers.
+- **Scene.** `text-metrics` in the widget gallery verifies SD6.
+- **Integration lane.** Opens the browser tab bundle (built with repository
+  fonts) in headless Chromium and waits for SD9's info log confirming all probe
+  texts agree, verifying font transfer and cross-port HarfBuzz parity under
+  wasm.
+- **Gap.** The default lane does not compare against a live client. The
+  `text-metrics` scene requires fontconfig-resolved font files and fails instead
+  of skipping when absent.
 
 ## Milestones
 
-- **M1 — The package, the shaper and the launcher's install** ✓
-- **M2 — The shared seam, and each caller's face** ✓
-- **M3 — The widgets that carry a ratio of their own** ✓ (the three kinds
-  SD7 names stay as they are)
-- **M4 — A measurer for the browser tab, and a check on a running host** ✓
-- **M5 — Layouts that use clusters and ink**: text along a path, rotated
-  tick labels, boxes fitted by ink
-- **M6 — The bold face**
+- **M1 — The package, the shaper, and the launcher's install.** ✓
+- **M2 — Shared width helpers and each caller's face.** ✓
+- **M3 — Widgets that held a ratio of their own.** ✓ The two remaining estimate
+  kinds named in SD7 (`chatview` and `sqledit`) stay as they are.
+- **M4 — A measurer for the browser tab and a check on a running host.** ✓
+- **M5 — Layouts that use clusters and ink.** Rotated tick labels in `implot`
+  and cluster-based wrapping and elision in `cardgrid` and `implot` have
+  landed; text along a path and ink-fitted boxes remain future work.
+- **M6 — The bold face.** ✓ `FaceBold` is supported in `textmetrics` and
+  `hostshape`; `hostcheck` and the `text-metrics` demo still probe proportional
+  and monospace until `MeasureText` adds a bold parameter.
 
 ## Open questions
 
-- **Q1 — Whether the callers of `MeasureText` move here** (O2 stays for
-  them as built), and whether the opcode is then kept only for the texts
-  SD4 refuses and for SD9.
-- **Q2 — Whether a tab should be spared the second copy of a large
-  fallback face**, by a table of which characters it has in place of its
-  bytes, at the price of estimating the texts that reach it.
+- **Q1: Whether existing callers of `MeasureText` migrate to `textmetrics`**
+  (O2 remains in place for them), leaving the opcode solely for SD4 refusals
+  and SD9 probes.
+- **Q2: Whether a tab should avoid keeping a second copy of a large fallback
+  face** by passing a character-coverage table instead of full font bytes,
+  falling back to estimates for characters hitting that face.
 
 ## Status
 
-Proposed — awaiting review by the code owner.
+Accepted 2026-12-26. Sub-decisions `SD1`–`SD9` and
+milestones `M1`–`M4` and `M6` are implemented; `M5` is partial (rotated tick
+labels in `implot` and cluster-based wrapping and elision in `cardgrid` and
+`implot` are shipped, while text along a path and ink-fitted boxes remain
+future work). Follow-up questions `Q1` and `Q2` remain deferred.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
 ## References
 
-- [ADR-0149](./0149-implot-core-port-painter-lane.md) — §SD6, the measurement the plot port deferred.
-- [ADR-0248](./0248-imzero2-scenes-one-runner-and-assertions-in-the-trace.md) — scenes, and assertions in the trace.
-- [ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md) (proposed) — §SD6, where the launcher's font files became known to the Go side.
-- HTML Living Standard, *The canvas element*, `TextMetrics` — the vocabulary of SD2.
+- [ADR-0149](./0149-implot-core-port-painter-lane.md): §SD6, the text measurement deferred by the plot port.
+- [ADR-0248](./0248-imzero2-scenes-one-runner-and-assertions-in-the-trace.md): headless scenes and trace assertions.
+- [ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md): §SD6, where launcher font files became exposed to Go.
+- HTML Living Standard, *The canvas element*, `TextMetrics`: source vocabulary for SD2.

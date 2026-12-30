@@ -334,8 +334,8 @@ func (inst *coordinator) operationsOf(ctx context.Context, appId string) (ops []
 	return
 }
 
-// noteEffects keeps the declared effect class of every operation a
-// describe_app answer names, by app, for effectOf.
+// noteEffects keeps the declared effect and class of every operation a
+// describe_app answer names, by app, for effectOf and parallel-read detection.
 func (inst *coordinator) noteEffects(apps []agent.AppOperations) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
@@ -345,9 +345,17 @@ func (inst *coordinator) noteEffects(apps []agent.AppOperations) {
 			m = make(map[string]string)
 			inst.opEffects[a.App] = m
 		}
+		cm := inst.opClasses[a.App]
+		if cm == nil {
+			cm = make(map[string]string)
+			inst.opClasses[a.App] = cm
+		}
 		for _, o := range a.Operations {
 			if o.Effect != "" {
 				m[o.Name] = o.Effect
+			}
+			if o.Class != "" {
+				cm[o.Name] = o.Class
 			}
 		}
 	}

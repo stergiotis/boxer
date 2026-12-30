@@ -36,16 +36,17 @@ func TestGestureSettle(t *testing.T) {
 	var g gestureTrack
 	x := axisState{rng: Range{0, 100}, consMin: 0, consMax: 50, consOk: true}
 	y := axisState{rng: Range{-1, 1}}
+	var x2, y2 axisState
 	g.finish(AxisX1, GestureBoxZoom, Range{40, 60})
 	g.finish(AxisY1, GestureFit, Range{5, 6})
-	g.settle(&x, &y)
+	g.settle([axisCount]*axisState{&x, &y, &x2, &y2})
 	if g.done[AxisX1] != (gestureRec{GestureBoxZoom, Range{30, 50}}) {
 		t.Errorf("box zoom settled to %+v, want {box zoom [30,50]} (pulled inside the constraint)", g.done[AxisX1])
 	}
 	if g.done[AxisY1] != (gestureRec{GestureFit, Range{-1, 1}}) {
 		t.Errorf("fit settled to %+v, want the axis's own range", g.done[AxisY1])
 	}
-	if g.pending != [2]gestureRec{} {
+	if g.pending != [axisCount]gestureRec{} {
 		t.Errorf("settle left pending %+v", g.pending)
 	}
 }
@@ -55,8 +56,8 @@ func TestGestureSettle(t *testing.T) {
 func TestWheelRun(t *testing.T) {
 	var g gestureTrack
 	t0 := time.Unix(1_800_000_000, 0)
-	g.wheelStep([2]bool{true, false}, [2]Range{{0, 8}, {0, 1}}, t0)
-	g.wheelStep([2]bool{true, false}, [2]Range{{1, 6}, {0, 1}}, t0.Add(100*time.Millisecond))
+	g.wheelStep([axisCount]bool{true, false}, [axisCount]Range{{0, 8}, {0, 1}}, t0)
+	g.wheelStep([axisCount]bool{true, false}, [axisCount]Range{{1, 6}, {0, 1}}, t0.Add(100*time.Millisecond))
 	if !g.wheelFlush(t0.Add(350*time.Millisecond), false) {
 		t.Fatal("run finished 250 ms after its last step, before the wheel rested")
 	}
@@ -71,7 +72,7 @@ func TestWheelRun(t *testing.T) {
 	}
 
 	var h gestureTrack
-	h.wheelStep([2]bool{false, true}, [2]Range{{}, {2, 3}}, t0)
+	h.wheelStep([axisCount]bool{false, true}, [axisCount]Range{{}, {2, 3}}, t0)
 	if h.wheelFlush(t0, true) || h.pending[AxisY1].kind != GestureWheelZoom {
 		t.Errorf("a forced flush left pending %+v", h.pending)
 	}

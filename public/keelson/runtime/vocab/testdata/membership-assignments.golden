@@ -565,3 +565,10 @@
 633	llm-call-changed-tokens	9223372049739678329
 634	agentrun-reasoning-text	9223372049739678330
 635	llm-call-request-entry	9223372049739678331
+636	runtime-kind-window-use	9223372049739678332
+637	window-use-active-ms	9223372049739678333
+638	window-use-last-input-ms	9223372049739678334
+639	window-use-commands	9223372049739678335
+640	window-use-command-counts	9223372049739678336
+641	runtime-lifecycle-opener	9223372049739678337
+642	runtime-lifecycle-opener-app	9223372049739678338

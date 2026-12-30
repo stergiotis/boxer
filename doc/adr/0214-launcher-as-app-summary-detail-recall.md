@@ -513,6 +513,25 @@ picture of their own, and nothing kept a picture in step with the window it
 showed. A smaller picture beside the head of the pane, taken by a scene
 step, was the form judged worth building if previews are taken up.
 
+### 2026-12-26 — the filters are remembered, and a filtered list says so
+
+The kind, maturity and topic filters lasted as long as the host. They are now
+kept in the app store under the launcher's id (`launcher.BindSettings`) and
+restored before the first frame, so hiding the demos is done once. The host
+mints the storage client, since the empty-state pane draws the launcher with
+no launcher window mounted. The query is not kept, for the reason a fresh
+launcher window clears it.
+
+Only a change the person makes is stored. A filter an agent sets through
+`set_filter` lasts until the host stops, unless the person then changes a
+facet themselves, which stores the filter they see. The stored form names the
+kinds that are hidden, so a kind added later starts out shown.
+
+A remembered filter can be met long after it was set, with the *Filters* fold
+closed. A line under the fold now marks the list as filtered, says how many
+of the apps that hides, and offers *Show all apps*, which takes the three
+facets off and leaves the search. The fold's title still names what narrows.
+
 ## References
 
 - [ADR-0158](./0158-app-classification-topics-keywords-kind.md) — topics,

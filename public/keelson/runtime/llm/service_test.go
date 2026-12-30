@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -1159,6 +1160,40 @@ func TestDescribeReportsALanesStates(t *testing.T) {
 	}
 	assert.Equal(t, "BOXER_LLM_STATES", StatesVariable(RouteNear))
 	assert.Equal(t, "BOXER_LLM_FAR_STATES", StatesVariable(RouteFar))
+}
+
+// A lane's reasoning allowance for a summary is the deployment's, reported
+// by describe to the apps that ask for one; the service itself sends no
+// reasoning budget.
+func TestDescribeReportsALanesSummaryReasoning(t *testing.T) {
+	near := &fakeProvider{}
+	cfg := localCfg(near)
+	cfg.SummaryReasoningTokens = 4096
+	cfg.Far = LaneConfig{Endpoint: "http://127.0.0.1:1235/v1", Model: "big", Client: &fakeProvider{}, SummaryReasoningTokens: -1}
+	cli, _, _ := serve(t, cfg)
+	d, err := cli.Describe(context.Background())
+	require.NoError(t, err)
+	got := map[string]int32{}
+	for _, l := range d.Lanes {
+		got[l.Id] = l.SummaryReasoningTokens
+	}
+	assert.Equal(t, map[string]int32{RouteNear: 4096, RouteFar: 0}, got)
+	_, err = cli.Complete(context.Background(), Request{Purpose: "p", Messages: []openaichat.Message{{Role: openaichat.ChatRoleUser, Content: "x"}}})
+	require.NoError(t, err)
+	assert.NotContains(t, near.seen.Extra, ReasoningBudgetField)
+}
+
+// Each lane reads its own variable; a negative count is none, and one past
+// the field's range is the largest it holds.
+func TestTheSummaryReasoningIsReadPerLane(t *testing.T) {
+	envtest.Set(t, SummaryReasoning, "4096")
+	envtest.Set(t, FarSummaryReasoning, "700")
+	assert.Equal(t, int32(4096), ConfigFromEnv().SummaryReasoningTokens)
+	assert.Equal(t, int32(700), FarConfigFromEnv().SummaryReasoningTokens)
+	envtest.Set(t, SummaryReasoning, "-1")
+	envtest.Set(t, FarSummaryReasoning, "4294967297")
+	assert.Zero(t, ConfigFromEnv().SummaryReasoningTokens)
+	assert.Equal(t, int32(math.MaxInt32), FarConfigFromEnv().SummaryReasoningTokens)
 }
 
 // A session header that could not be sent is refused when the lane is

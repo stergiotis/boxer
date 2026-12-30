@@ -47,11 +47,11 @@ func TestBuildTenMinutes(t *testing.T) {
 	require.Equal(t, int64(112500), p.Bins(0))
 	require.Equal(t, int32(18), p.Levels())
 	require.Equal(t, int64(1), p.Bins(p.Levels()-1))
-	require.Equal(t, int8(115), p.GlobalPeak(), "0.9 full scale is 114.3, rounded outward")
+	require.Equal(t, int16(29491), p.GlobalPeak(), "0.9 full scale is 29490.3, rounded outward")
 
 	// The whole file across a 1000-column pane, at the level the pane picks.
-	dstMin := make([]int8, 1000)
-	dstMax := make([]int8, 1000)
+	dstMin := make([]int16, 1000)
+	dstMax := make([]int16, 1000)
 	require.Equal(t, 1000, p.Columns(0, frames, 0, dstMin, dstMax))
 	// 28800 frames per column, so the bin of level 6 (16384 frames) is the
 	// coarsest that still fits a column.
@@ -61,14 +61,12 @@ func TestBuildTenMinutes(t *testing.T) {
 // TestMemoryAccountingTwelveHoursStereo pins the resident cost of the shape
 // ADR-0208 §SD2 is sized for. The arithmetic: 12 h at 48 kHz is 2.0736 G
 // frames, so a 256-frame base bin gives 8.1 M bins at level 0 and
-// 16 200 007 bins over all 24 levels; each bin costs one byte of minimum
-// and one of maximum per channel, so two channels cost 64 800 028 bytes.
-//
-// That is 61.8 MiB, about 20 % above the ~52 MB the ADR estimates — the
-// estimate is low, the model is the same.
+// 16 200 007 bins over all 24 levels; each bin costs two bytes of minimum
+// and two of maximum per channel, so two channels cost 129 600 056 bytes,
+// 123.6 MiB (ADR-0208, Updates 2026-12-28).
 func TestMemoryAccountingTwelveHoursStereo(t *testing.T) {
 	if testing.Short() {
-		t.Skip("allocates ~62 MiB")
+		t.Skip("allocates ~124 MiB")
 	}
 	format := pcm.Format{SampleRate: 48000, Channels: 2}
 	frames := format.DurationToFrames(12 * time.Hour)
@@ -78,10 +76,10 @@ func TestMemoryAccountingTwelveHoursStereo(t *testing.T) {
 	require.Equal(t, int64(8_100_000), p.Bins(0))
 	require.Equal(t, int32(24), p.Levels())
 	require.Equal(t, int64(1), p.Bins(p.Levels()-1))
-	require.Equal(t, int64(32_400_000), p.Bins(0)*2*int64(format.Channels), "level 0 alone")
-	require.Equal(t, int64(64_800_028), p.MemoryBytes())
-	require.Greater(t, p.MemoryBytes(), int64(60)<<20)
-	require.Less(t, p.MemoryBytes(), int64(63)<<20)
+	require.Equal(t, int64(64_800_000), p.Bins(0)*2*2*int64(format.Channels), "level 0 alone")
+	require.Equal(t, int64(129_600_056), p.MemoryBytes())
+	require.Greater(t, p.MemoryBytes(), int64(123)<<20)
+	require.Less(t, p.MemoryBytes(), int64(124)<<20)
 }
 
 // BenchmarkFoldStereo measures the fold alone — no source, no allocation

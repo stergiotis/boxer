@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 )
 
 const (
@@ -108,8 +109,8 @@ func (inst *App) renderTexts(art *artefact) {
 			if i > 0 {
 				c.Separator().Horizontal().Send()
 			}
-			label := e.name + " · " + plural(e.lines, "line") + " · " + humanBytes(int64(len(e.text)))
-			if c.Button(inst.ids.PrepareStr("row"), c.Atoms().Text(label).Keep()).Frame(false).Selected(v.shown == e.name).SendResp().HasPrimaryClicked() {
+			if listrow.New(inst.ids.PrepareStr("row"), e.name, v.shown == e.name).
+				Right(plural(e.lines, "line") + " · " + humanBytes(int64(len(e.text)))).SendResp().HasPrimaryClicked() {
 				if v.shown == e.name {
 					v.shown = ""
 				} else {

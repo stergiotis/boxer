@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/cell"
 	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
+	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/headstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
@@ -240,6 +241,9 @@ type App struct {
 	surface surfaceView
 	// flow is the panel's picture of who worked when (ADR-0412 §SD11).
 	flow flowView
+	// ctxView is the panel's plot of context length and compaction across
+	// the full conversation (ADR-0316).
+	ctxView contextView
 	// server is the Model server view: what the model's server did for
 	// the conversation's calls (ADR-0420 (proposed), chat_served_render.go).
 	server serverView
@@ -288,6 +292,26 @@ type App struct {
 
 	// stops are the window's stops and their tab (chat_stops_app.go).
 	stops stopsView
+
+	// profiles is the host-mounted profile registry in force for this window
+	// (ADR-0335); nil falls back to the compiled registry.
+	profiles *harness.Registry[ProfileT]
+}
+
+// resolveProfile resolves the selected harness profile from this window's
+// mounted registry (or the compiled registry when none was handed).
+func (inst *App) resolveProfile() (p ProfileT, err error) {
+	return resolveProfileIn(inst.profiles, selectedProfileId(inst.preset))
+}
+
+// activeProfile returns the resolved profile for this window, falling back to
+// profileNow() when the selector names an unknown id (which is refused at
+// first send per ADR-0335 §SD2).
+func (inst *App) activeProfile() (p ProfileT) {
+	if rp, err := inst.resolveProfile(); err == nil {
+		return rp
+	}
+	return profileNow()
 }
 
 // pendingTurn is a turn in flight.
@@ -343,6 +367,23 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.scope = ctx.Lifetime()
 	if d, ok := cell.OfMount(ctx); ok {
 		inst.confinedTier = d.ConfinedTier
+	}
+	reg, handed := mountedProfiles(ctx)
+	if handed {
+		if err = validateAndPublishProfiles(reg); err != nil {
+			return
+		}
+	}
+	inst.profiles = reg
+	if p, perr := inst.resolveProfile(); perr == nil {
+		if inst.preset != nil {
+			if err = inst.preset.validateForProfile(p); err != nil {
+				return
+			}
+			inst.rounds = float64(clampRoundsFor(inst.preset.Rounds, p))
+		} else {
+			inst.rounds = float64(clampRoundsFor(int(inst.rounds), p))
+		}
 	}
 	inst.turnChip = inst.newTurnChip()
 	if err = inst.handOver(ctx.LaunchConfig()); err != nil {
@@ -416,6 +457,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.titleJob.Cancel()
 	inst.authJob.Cancel()
 	inst.flow.job.Cancel()
+	inst.ctxView.job.Cancel()
 	inst.surface.job.Cancel()
 	inst.server.job.Cancel()
 	inst.conv.art.close()
@@ -611,6 +653,17 @@ func (inst *App) startTurnWith(text string, images []artImage) (started bool) {
 	}
 	conv := inst.conv
 	if !conv.started {
+		p, perr := inst.resolveProfile()
+		if perr != nil {
+			inst.report(sourceTurn, "unknown_profile", perr.Error(), nil)
+			return false
+		}
+		if inst.preset != nil {
+			if verr := inst.preset.validateForProfile(p); verr != nil {
+				inst.report(sourceTurn, "invalid_preset_profile", verr.Error(), nil)
+				return false
+			}
+		}
 		conv.keep, conv.apps, conv.questions, conv.artefact = inst.keep, inst.apps, inst.questions, inst.artefact
 		conv.subruns = inst.subruns
 	}
@@ -688,7 +741,7 @@ func (inst *App) launchTurn(req llm.Request, coord *coordinator) (started bool) 
 	if conv.artefact {
 		coord.offerArtefact(conv.art)
 	}
-	limit := clampRounds(int(inst.rounds))
+	limit := clampRoundsFor(int(inst.rounds), inst.activeProfile())
 	// The limit the turn runs under, for its progress line.
 	coord.setRounds(limit)
 	inst.pinForFarDown()
@@ -738,6 +791,7 @@ func (inst *App) newCoordinator(conversation string) (coord *coordinator) {
 	}
 	coord.window = strconv.FormatUint(inst.window, 10)
 	coord.confinedTier = inst.confinedTier
+	coord.profiles = inst.profiles
 	coord.owner, coord.preset, coord.pane = inst.owner(), inst.preset, inst.paneKey()
 	coord.boundLane = inst.conv.boundLane
 	if inst.anchors != nil {

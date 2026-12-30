@@ -17,7 +17,7 @@ scene:
 
 # kanban
 
-Kanban — the result as a board (ADR-0122): the lane/title columns by name, an optional lanes node fixing the column order
+Kanban — the result as a board (ADR-0122): the lane/title columns by name, an optional lanes node fixing the column order. A click selects a card and gives the board the arrow keys: down the lane, across to the next, and Detail follows
 
 ```sql
 WITH lanes AS (
@@ -35,4 +35,14 @@ LIMIT 20 BY lane
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":1800}
 {"do":"capture","text":"07_kanban"}
+{"do":"wait","value":"detail · row 1 / 60","role":"label"}
+{"do":"click","value":"4X-ABG","role":"label","nth":0,"pointer":true,"comment":"the board's card; Detail repeats its title"}
+{"do":"wait","value":"detail · row 21 / 60","role":"label","comment":"the first lane is A320, which the lanes node put before A20N"}
+{"do":"key","text":"ArrowDown"}
+{"do":"wait","value":"detail · row 22 / 60","role":"label"}
+{"do":"key","text":"ArrowRight"}
+{"do":"wait","value":"detail · row 42 / 60","role":"label"}
+{"do":"key","text":"End"}
+{"do":"wait","value":"detail · row 60 / 60","role":"label"}
+{"do":"capture","text":"07_kanban_keys","settleMs":900}
 ```

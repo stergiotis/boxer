@@ -60,7 +60,7 @@ type windowTask struct {
 // mu.
 func (inst *Service) tasksIn(key uint64) (here []windowTask) {
 	for _, t := range inst.tasks {
-		if t.revoked != "" {
+		if t.endedNow() != "" {
 			continue
 		}
 		if e := t.entries[key]; e != nil {
@@ -288,6 +288,7 @@ func (inst *Service) setMode(t *task, key uint64, m ModeE) {
 	derived := t.parent != nil
 	if lowered && (m == ModeObserve || derived) {
 		ids = t.queuedOn(key)
+		inst.discardProposals(t, key, "the person lowered the mode to "+m.String())
 	}
 	inst.mu.Unlock()
 	switch {
@@ -570,7 +571,7 @@ func (inst *Chrome) renderRequest(r *request, windows []windowRow, waiting int, 
 		in.Follows = append(in.Follows, "The running turn may take "+strconv.FormatUint(uint64(r.rounds), 10)+" more rounds of model calls.")
 	}
 	svc.mu.Lock()
-	taintedConv := r.task != nil && svc.tainted(r.task)
+	taintedConv := svc.requestTainted(r)
 	left := svc.leftToPerson(r)
 	svc.mu.Unlock()
 	if left != "" {
@@ -818,8 +819,8 @@ func destinationText(d string) string {
 		return "publish bundles whose names start with " + rest + ", without a confirmation each"
 	case "expose":
 		return "let programs on this machine read the ad-hoc datasets whose names start with " + rest + ", over this host's loopback port, by a token that lapses"
-	case "git":
-		return "read the git repository " + rest
+	case app.ConsentClassGit:
+		return "work in the git repository " + rest
 	case "http":
 		return "fetch over HTTP from " + rest
 	case "llm":

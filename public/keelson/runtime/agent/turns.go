@@ -28,8 +28,9 @@ func EventSubject(task string) (subject string) { return SubjectEventPrefix + ta
 // oldest are dropped, and a coordinator that misses events reads again.
 const eventQueueLen = 1024
 
-// wireEvent is one event on runtime.agent.event.{task}.
+// wireEvent is one event on runtime.agent.event.<alias>.<task>.
 type wireEvent struct {
+	actor    app.AppIdT
 	V        uint8    `json:"v"`
 	Task     string   `json:"task"`
 	Instance uint64   `json:"instance"`
@@ -179,6 +180,10 @@ func (inst *Service) turn(msg *app.Msg) (rep wireTurnReply) {
 		rep.Reason = out.Reason
 		return
 	}
+	if why := t.ceiling.refuseMode(ModeObserve); why != "" {
+		rep.Reason = why
+		return
+	}
 	keys := make([]uint64, 0, len(t.entries))
 	for k := range t.entries {
 		keys = append(keys, k)
@@ -214,11 +219,11 @@ func (inst *Service) hear(key uint64, e opengine.LogEntry) {
 	inst.mu.Lock()
 	var evs []wireEvent
 	for _, t := range inst.tasks {
-		if t.revoked != "" || t.entries[key] == nil {
+		if t.endedNow() != "" || t.entries[key] == nil {
 			continue
 		}
 		pauses := inst.pausesTask(t, key, e)
-		evs = append(evs, wireEvent{V: wireVersion, Task: t.id, Instance: key, Seq: e.Seq,
+		evs = append(evs, wireEvent{actor: t.actor, V: wireVersion, Task: t.id, Instance: key, Seq: e.Seq,
 			Writer: writerKind(e.Writer, t.id), Op: e.Op, Phase: e.Phase.String(), Resource: e.Resources,
 			Pauses: pauses})
 		if _, already := t.pausedAt[key]; pauses && !already {
@@ -245,11 +250,15 @@ func (inst *Service) hear(key uint64, e opengine.LogEntry) {
 func (inst *Service) publishEvents() {
 	defer close(inst.eventsDone)
 	for ev := range inst.events {
+		subj := EventSubjectFor(ev.actor, ev.Task)
+		if subj == "" {
+			continue
+		}
 		payload, err := buscodec.Encode(ev)
 		if err != nil {
 			continue
 		}
-		if err = inst.busClient.Publish(EventSubject(ev.Task), payload); err != nil {
+		if err = inst.busClient.Publish(subj, payload); err != nil {
 			inst.log.Debug().Err(err).Str("task", ev.Task).Msg("agent: publish an event")
 		}
 	}

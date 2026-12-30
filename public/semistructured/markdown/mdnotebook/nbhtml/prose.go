@@ -23,11 +23,11 @@ import (
 const proseFeatures = obsidian.FeatureAll &^ obsidian.FeatureFrontmatter
 
 // renderProse is the body's markdown as HTML that stands alone.
-func renderProse(src []byte, files fs.FS) (out []byte, err error) {
+func renderProse(src []byte, files fs.FS, queries map[string]*Query) (out []byte, err error) {
 	md := obsidian.New(obsidian.Options{Features: proseFeatures})
 	// After the extensions, at a priority that wins: the nodes that reach
 	// outside the page are written by this package.
-	md.Renderer().AddOptions(renderer.WithNodeRenderers(util.Prioritized(&standalone{files: files}, 1)))
+	md.Renderer().AddOptions(renderer.WithNodeRenderers(util.Prioritized(&standalone{files: files, queries: queries}, 1)))
 	var buf bytes.Buffer
 	if err = md.Convert(src, &buf); err != nil {
 		return nil, eh.Errorf("nbhtml: render the prose: %w", err)
@@ -38,7 +38,8 @@ func renderProse(src []byte, files fs.FS) (out []byte, err error) {
 // standalone writes the nodes whose usual HTML would load, link or run
 // something from outside the page.
 type standalone struct {
-	files fs.FS
+	files   fs.FS
+	queries map[string]*Query
 }
 
 func (inst *standalone) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
@@ -52,17 +53,22 @@ func (inst *standalone) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 }
 
 // link keeps a link under LinkSchemes and one into the page; a figure
-// (`val:`) is its stored value, the link's text; any other link is its
-// text.
+// (`val:`) is its stored value, the link's text, and leads to its query; any
+// other link is its text.
 func (inst *standalone) link(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	n := node.(*ast.Link)
 	dest := string(n.Destination)
 	switch {
 	case strings.HasPrefix(dest, mdnotebook.ValScheme):
+		record, column, ok := mdnotebook.ParseVal(dest)
+		if !ok {
+			break
+		}
+		open, closing := figureHTML(record, column, inst.queries)
 		if entering {
-			_, _ = w.WriteString("<span class=\"nb-val\" title=\"" + html.EscapeString(strings.TrimPrefix(dest, mdnotebook.ValScheme)) + "\">")
+			_, _ = w.WriteString(open)
 		} else {
-			_, _ = w.WriteString("</span>")
+			_, _ = w.WriteString(closing)
 		}
 	case linkKept(dest):
 		if entering {

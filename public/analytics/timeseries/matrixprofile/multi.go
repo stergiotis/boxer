@@ -177,7 +177,8 @@ func (prof *MultiProfile) K(k int32) (dist []float64, idx []int32, dims []uint64
 // Compute returns the k-dimensional matrix profile for every k from 1 to d.
 //
 // This is mSTAMP (Yeh et al., Matrix Profile VI, 2017) over this package's
-// STOMP recurrence. Complexity is O(d·n²·log d) time and O(d·n) space: the d
+// STOMP recurrence. Complexity is O(d²·n²) worst-case time (from the per-pair
+// insertion sort over d channels) and O(d·n) space: the d
 // channels' dot-product rows advance in lockstep, and at each candidate pair
 // the d per-channel distances are sorted so that the k smallest — and hence the
 // distance for every k at once — fall out of one cumulative pass.
@@ -454,15 +455,15 @@ func DimChannels(dims uint64, dst []int32) (out []int32) {
 // is cheaper than storing it twice, and bitSize[k-1] is the total over all d
 // channels. The returned k is the argmin.
 //
-// # How to read a flat curve
+// # How to read a curve past the natural k
 //
-// An unrelated channel is **break-even, not expensive**: its difference spans
-// the whole quantization grid, so coding it costs one raw side plus one full
-// width — exactly what storing both sides raw costs. That is the correct MDL
-// answer, and it means the curve is flat rather than rising once past the
-// natural k, with the flat region's ties resolved to the *smallest* k. A curve
-// that is flat from k = 1 says the pair has no dimensionality worth reporting,
-// not that k = 1 is a finding.
+// Because the signed difference of two bits-wide quantized values spans up to
+// [-(2^bits - 1), +(2^bits - 1)], an unrelated channel needs up to bits + 1
+// bits per sample for its difference, costing up to +m bits more than storing
+// both sides raw. The curve therefore stays flat or rises once past the
+// natural k, with ties resolved to the *smallest* k. A curve that never dips
+// below raw storage says the pair has no dimensionality worth reporting, not
+// that k = 1 is a finding.
 //
 // # Two documented deviations
 //
@@ -489,9 +490,18 @@ func (inst *MultiSeries) SelectDimsMDL(prof *MultiProfile, bits int32) (k int32,
 		return
 	}
 	d := inst.NumChannels()
-	if prof.NumChannels != d || prof.Window != inst.window {
+	wantWindows := int(inst.NumWindows())
+	if prof.NumChannels != d || prof.Window != inst.window ||
+		len(prof.Distance) != int(d) || len(prof.Index) != int(d) || len(prof.Dims) != int(d) {
 		err = eb.Build().Int32("profileChannels", prof.NumChannels).Int32("channels", d).Errorf("profile does not belong to this series")
 		return
+	}
+	for c := range d {
+		if len(prof.Distance[c]) != wantWindows || len(prof.Index[c]) != wantWindows || len(prof.Dims[c]) != wantWindows {
+			err = eb.Build().Int32("k", c+1).Int("len", len(prof.Distance[c])).Int("want", wantWindows).
+				Errorf("profile window count does not match this series")
+			return
+		}
 	}
 	if bits <= 0 {
 		bits = DefaultMDLBits
@@ -575,9 +585,9 @@ func (inst *Series) znormInto(idx int32, dst []float64) {
 // of 0s and 1s is one bit either way — but the count degenerates: at most m
 // distinct values can occur among m samples, so on any window shorter than
 // 2^bits a count-based width is below the raw width by construction, every
-// channel compresses, and the argmin is always d. The range does not depend on
-// m and stays break-even for an unrelated channel, which is the answer MDL
-// should give.
+// channel compresses, and the argmin is always d. The signed difference range
+// does not depend on m and costs up to bits+1 (+m bits per unrelated channel),
+// keeping unrelated channels from diluting the selected subset.
 func diffCodeBits(a []float64, b []float64, levels int32) (bits int32) {
 	lo := a[0]
 	hi := a[0]

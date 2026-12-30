@@ -37,7 +37,7 @@ var manifest = app.Manifest{
 		PreferredWidth:  900,
 		PreferredHeight: 620,
 	},
-	Caps:       append(watchbill.ClientCaps(), task.ProducerCaps()...),
+	Caps:       append(watchbill.ClientCapsFor(KindSleep), task.ProducerCaps()...),
 	Operations: ops.Catalog(),
 	Help:       help.MustSub(helpFS, "help"),
 }

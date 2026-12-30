@@ -224,23 +224,17 @@ func TestConfigFromEnv_Precedence(t *testing.T) {
 			wantUser: Defaults().User,
 		},
 		{
-			name:     "url is used when endpoint is unset",
+			name:     "the retired url is not read",
 			env:      []string{"CLICKHOUSE_URL=http://url:8123/"},
-			wantURL:  "http://url:8123/",
-			wantUser: Defaults().User,
-		},
-		{
-			name:     "endpoint beats url",
-			env:      []string{"CLICKHOUSE_ENDPOINT=http://endpoint:8123", "CLICKHOUSE_URL=http://url:8123"},
-			wantURL:  "http://endpoint:8123",
+			wantURL:  Defaults().URL,
 			wantUser: Defaults().User,
 		},
 		{
 			// An exported-but-empty endpoint is indistinguishable from unset,
 			// which is what lets a wrapper export it unconditionally.
-			name:     "empty endpoint defers to url",
-			env:      []string{"CLICKHOUSE_ENDPOINT=", "CLICKHOUSE_URL=http://url:8123"},
-			wantURL:  "http://url:8123",
+			name:     "empty endpoint falls back to Defaults",
+			env:      []string{"CLICKHOUSE_ENDPOINT="},
+			wantURL:  Defaults().URL,
 			wantUser: Defaults().User,
 		},
 		{

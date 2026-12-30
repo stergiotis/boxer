@@ -14,14 +14,12 @@ package notebook
 import (
 	"bytes"
 	"context"
-	"io"
 	"maps"
 	"path"
 	"slices"
 	"strings"
 
 	"github.com/stergiotis/boxer/apps/play"
-	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/identity/tagmint"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
@@ -87,23 +85,6 @@ type collectState struct {
 // store would take.
 func defaultTier() agentrun.TierE { return ladingpublish.LimitsFromEnv().Ceiling }
 
-// runOnServer sends a statement on a connection made from the
-// environment, as `boxer markdown notebook collect` does, and gives beside
-// it the rewrite a record's statement goes through first.
-func runOnServer() (run mdnotebook.RunFunc, rewrite mdnotebook.RewriteFunc) {
-	client := chclient.New(chclient.ConfigFromEnv(), nil)
-	rewrite = stageRewrite(client, nil)
-	run = func(ctx context.Context, statement string) (stream []byte, err error) {
-		body, err := client.Query(ctx, statement)
-		if err != nil {
-			return nil, err
-		}
-		defer body.Close()
-		return io.ReadAll(body)
-	}
-	return
-}
-
 // publishOnBus asks the store's write path whether it would take the tree,
 // then publishes it.
 func publishOnBus(ctx context.Context, bus app.BusI) func(req ladingpublish.Request) (ladingpublish.Result, error) {
@@ -146,7 +127,15 @@ func sentence(reason string) string {
 	if reason == "" {
 		return ""
 	}
-	return strings.ToUpper(reason[:1]) + reason[1:] + "."
+	return capital(reason) + "."
+}
+
+// capital is text with its first letter a capital.
+func capital(text string) string {
+	if text == "" {
+		return ""
+	}
+	return strings.ToUpper(text[:1]) + text[1:]
 }
 
 // whyNoStore is storable for a person.
@@ -161,10 +150,7 @@ func (inst *App) startCollect(tier agentrun.TierE) (err error) {
 	if tier > agentrun.TierRed {
 		return app.RefuseOperation("a tier is CLEAR, GREEN, AMBER, AMBER+STRICT or RED")
 	}
-	publish := inst.publish
-	if publish == nil {
-		publish = publishOnBus(inst.ioCtx, inst.bus)
-	}
+	publish, bus := inst.publish, inst.bus
 	doc, mount, s := inst.doc, inst.collect.mount, inst.sealing()
 	inst.collect.armed = false
 	inst.collect.from = doc
@@ -182,7 +168,11 @@ func (inst *App) startCollect(tier agentrun.TierE) (err error) {
 				return nil, cErr
 			}
 			report(0, 0, "writing the snapshot")
-			return publishSealed(sealed, doc, mount, tier, publish)
+			pub := publish
+			if pub == nil {
+				pub = publishOnBus(ctx, bus)
+			}
+			return publishSealed(sealed, doc, mount, tier, pub)
 		})
 	return nil
 }

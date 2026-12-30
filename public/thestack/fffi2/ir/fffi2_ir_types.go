@@ -43,9 +43,6 @@ type BuilderFactoryFeaturesSpec struct {
 	Retained      bool
 	BlockIterator bool
 }
-type ProcedureFeaturesSpec struct {
-	BlockIterator bool
-}
 
 // EffectE classifies what a node's client apply code reaches beyond the UI
 // it is given (ADR-0281 §SD5). A capture replay re-runs recorded opcodes
@@ -76,36 +73,25 @@ func (inst EffectE) String() string {
 	}
 }
 
-// ColorArgKindE marks whether an argument is to be surfaced as a unified
-// color type in generated Go signatures. Parallel-slice entries on the
-// argument specs carry one value per argument position; the zero value
-// [ColorArgKindNone] preserves pre-ADR-0052 behaviour and is emitted for
-// every non-annotated argument so the slice stays index-synchronous with
-// Names and Types.
-type ColorArgKindE uint8
+// ArgAnnotation names an optional consumer-defined surface-type adapter for an
+// argument (for example "color" or "colors"). Empty string means the default
+// canonical type is emitted. Wire transport is unaffected.
+type ArgAnnotation string
 
 const (
-	// ColorArgKindNone is the zero value: argument is not color-annotated.
-	ColorArgKindNone ColorArgKindE = 0
-	// ColorArgKindScalar marks a scalar color argument; Go signature surfaces
-	// as color.Color regardless of which wire transport (Plain u32 or
-	// Evaluated Color32) carries the value.
-	ColorArgKindScalar ColorArgKindE = 1
-	// ColorArgKindSlice marks a bulk color argument; Go signature surfaces as
-	// color.Colors. Valid only on Plain slice (ctabb.U32h) args; ADR-0052 SD9
-	// forbids retained values in arrays.
-	ColorArgKindSlice ColorArgKindE = 2
+	// ArgAnnotationNone is the zero value: no custom surface-type adapter.
+	ArgAnnotationNone ArgAnnotation = ""
 )
 
 type PlainArgumentSpec struct {
-	Names         []naming.StylableName
-	Types         []canonicaltypes.PrimitiveAstNodeI
-	ColorArgKinds []ColorArgKindE
+	Names       []naming.StylableName
+	Types       []canonicaltypes.PrimitiveAstNodeI
+	Annotations []ArgAnnotation
 }
 type EvaluatedArgumentSpec struct {
 	Names         []naming.StylableName
 	AcceptedTypes []TypeI
-	ColorArgKinds []ColorArgKindE
+	Annotations   []ArgAnnotation
 }
 type LangE string
 
@@ -147,11 +133,10 @@ type CodeHolder struct {
 }
 type IdentityArgumentSpec struct {
 	HasId bool
-	// IsReference marks the id as naming an existing widget rather than
-	// creating a new one. Generated Go call sites take a
-	// widgethandle.WidgetHandle (opaque) instead of WidgetIdCreatorI, and
-	// write the resolved raw id directly without going through the
-	// duplicate-id guard used by widget factories.
+	// IsReference marks the id as naming an existing entity rather than
+	// creating a new one. Generated Go call sites take the configured
+	// reference handle type instead of the ID creator interface and write
+	// the resolved raw ID directly.
 	IsReference bool
 }
 type BuilderFactoryNode struct {
@@ -173,9 +158,7 @@ type ProceduralNode struct {
 	Name              naming.StylableName
 	IdentityArguments IdentityArgumentSpec
 	Arguments         ArgumentSpec
-	Settings          ProcedureFeaturesSpec
 	ApplyCode         CodeHolder
-	ReturnType        TypeI
 	Effect            EffectE
 }
 
@@ -193,40 +176,6 @@ type NodeI interface {
 	GetName() naming.StylableName
 }
 
-type BuilderFactoryCodeGenExprs struct {
-	InterpreterLifetime        string
-	Id                         string
-	Instance                   string
-	SendMessage                string
-	MarkReturn                 string
-	FuncProcIdOuter            string
-	FuncProcIdInner            string
-	MethodProcId               string
-	EguiContext                string
-	EguiUiOptionalOuter        string
-	EguiUiOptionalInner        string
-	EndConsumeFrameIfNecessary string
-	// HostEffectsSuppressed is a boolean expression, true while a capture
-	// replay runs; host-effect apply code is guarded by its negation
-	// (ADR-0281 §SD5).
-	HostEffectsSuppressed         string
-	InterpreterDepth              string
-	InvokeInterpreterInner        string
-	AtomsRegister0Transfer        string
-	AtomsRegister0Reference       string
-	WidgetTextRegister0Reference  string
-	WidgetTextRegister0Transfer   string
-	Color32Register0Transfer      string
-	CodeViewJobRegister0Reference string
-	CodeViewJobRegister0Transfer  string
-	// StyledSections is the ADR-0130 L3 overlay channel: a parallel
-	// evaluated arg whose register accumulates sparse style spans, kept
-	// apart from CodeViewJob so the color-only Section wire struct the
-	// read-only codeview producers share stays put.
-	StyledSectionsRegister0Reference string
-	StyledSectionsRegister0Transfer  string
-}
-
 // A DeferredBlockMap is a first-class argument type in the IDL.
 // It represents a collection of opcode sequences, each addressed by
 // a composite key, that are captured on the Go side and replayed on
@@ -238,23 +187,23 @@ type BuilderFactoryCodeGenExprs struct {
 //
 // The DeferredBlockMap is:
 //   - Declared in the IDL via WithDeferredBlockMap(name, keyTypes...)
-//   - Go side: captured via BeginDeferred(key...) / EndDeferred()
+//   - Go side: captured via Begin<Name>(key...) / End<Name>()
 //   - Serialized: count + (key, len, bytes) tuples, spliced into the
-//     consuming node's message
-//   - Rust side: deserialized into a HashMap and made available as a
-//     local variable in the apply code
+//     consuming node's message before Send()
+//   - Rust side: rustclient defers end_consume_message() until after the
+//     apply code, which deserializes the block map via
+//     self.io.read_deferred_block_map_*()
 //   - Replayed: via self.replay_deferred_block(ctx, ui, &block_bytes)
 
 // DeferredBlockMapSpec declares a deferred block map on an IDL node.
 //
 // The code generator uses this to:
-//   - Go side: generate BeginDeferred/EndDeferred methods and the
-//     writer-swap + splicing logic in .Send().
-//   - Rust side: generate deserialization code in the apply code that
-//     reads the block map from the IPC stream into a local HashMap.
+//   - Go side: generate Begin<Name>/End<Name> methods and the
+//     writer-swap + splicing + ReleaseWithHint logic in .Send().
+//   - Rust side: defer end_consume_message() until after the apply code so
+//     the apply code can read the block map from self.io.
 type DeferredBlockMapSpec struct {
-	// Name of the block map variable in the Rust apply code.
-	// E.g. "cells" → available as `cells: HashMap<K, Vec<u8>>` in apply code.
+	// Name of the block map (used for Go Begin/End methods and ScopeHint kind).
 	Name string
 
 	// KeyTypes defines the composite key type for addressing blocks.

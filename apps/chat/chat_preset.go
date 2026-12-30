@@ -60,6 +60,12 @@ type Preset struct {
 	Reach   string
 	Launch  bool
 	Desktop bool
+	// Unpaced starts the window unpaced when true, letting edits and tool
+	// calls land without the host's per-step pacing pause.
+	Unpaced bool
+	// Profile names a harness profile id from the registry in force
+	// (ADR-0335) when BOXER_CHAT_PROFILE is not explicitly overridden.
+	Profile string
 	// Greeting is what the empty transcript says; Starters the ready-made
 	// first messages it offers. A starter fills the composer and the person
 	// sends it. Neither is the model's to read.
@@ -130,8 +136,14 @@ const presetWindowWidth = chatWindowWidth + 10
 // cannot widen what the host's review of the chat saw — less the artefact
 // store's mount tag (sharedCaps).
 func BaseManifest() (m app.Manifest) {
+	return BaseManifestFor("")
+}
+
+// BaseManifestFor is BaseManifest with its coordinator event capability scoped
+// to targetId.
+func BaseManifestFor(targetId app.AppIdT) (m app.Manifest) {
 	m = manifest
-	m.Caps = sharedCaps()
+	m.Caps = sharedCapsFor(targetId)
 	m.Topics = slices.Clone(manifest.Topics)
 	m.Keywords = slices.Clone(manifest.Keywords)
 	m.PersistedKeys = slices.Clone(manifest.PersistedKeys)
@@ -204,8 +216,22 @@ func (inst Preset) Validate() (err error) {
 	if err = inst.Manifest.Validate(); err != nil {
 		return eb.Build().Str("id", string(inst.Manifest.Id)).Errorf("the preset's manifest: %w", err)
 	}
-	// The section joins the head compaction has to leave room for.
-	if err = profileNow().validateHead(len(inst.System)); err != nil {
+	// When the preset names a host-supplied profile, head and sub-run upper
+	// bounds are checked against that profile at Mount / send time.
+	if inst.Profile == "" {
+		if err = profileNow().validateHead(len(inst.System)); err != nil {
+			return eb.Build().Str("id", string(inst.Manifest.Id)).Errorf("the preset's system prompt: %w", err)
+		}
+	}
+	return
+}
+
+// validateForProfile checks the preset's profile-bounded fields against p.
+func (inst Preset) validateForProfile(p ProfileT) (err error) {
+	if err = inst.validateSubrunsFor(p); err != nil {
+		return
+	}
+	if err = p.validateHead(len(inst.System)); err != nil {
 		return eb.Build().Str("id", string(inst.Manifest.Id)).Errorf("the preset's system prompt: %w", err)
 	}
 	return
@@ -253,7 +279,7 @@ func (inst Preset) limit() (p permissions, err error) {
 	if !ok {
 		return p, eb.Build().Str("id", string(inst.Manifest.Id)).Str("reach", inst.Reach).Errorf("no such reach")
 	}
-	p.launch, p.desktop = inst.Launch, inst.Desktop
+	p.launch, p.desktop, p.unpaced = inst.Launch, inst.Desktop, inst.Unpaced
 	p.pixels = agent.PixelsNone
 	return
 }
@@ -306,8 +332,8 @@ func (inst permissions) capped(limit permissions) permissions {
 }
 
 // serverDestination is how a grant names the server a play window opens on
-// — the endpoint chclient.ConfigFromEnv gives, CLICKHOUSE_ENDPOINT before
-// CLICKHOUSE_URL — empty when that is not a URL with a host.
+// — the endpoint chclient.ConfigFromEnv gives — empty when that is not a URL
+// with a host.
 func serverDestination() string { return destinationOfURL(chclient.ConfigFromEnv().URL) }
 
 // sessionDestination is how a grant names the right to keep session data
@@ -366,21 +392,31 @@ func (inst *coordinator) ownerApp() string {
 	return string(ManifestId)
 }
 
-// sharedCaps are the chat's capabilities as another app takes them on — a
-// chatlet's manifest, a host that embeds a pane — without the publish
-// subject of the artefact store's mount tag. A tag two apps declare is owned
-// by neither (ADR-0341 §SD2): copied, it took the plain chat's export with
-// it as soon as one chatlet was registered. A window of such an app does
-// not export its artefact (exportable).
-func sharedCaps() (caps []app.SubjectFilter) {
+// sharedCapsFor returns the chat's capabilities scoped to targetId — a
+// chatlet's manifest or a host that embeds a pane — without the publish
+// subject of the artefact store's mount tag and with the agent event pattern
+// scoped to targetId. When targetId is empty, the coordinator event cap is
+// dropped rather than retaining chat's own event subscription.
+func sharedCapsFor(targetId app.AppIdT) (caps []app.SubjectFilter) {
 	export := ladingpublish.Subject(exportMountTag)
+	chatEvPat := agent.EventsPatternFor(ManifestId)
+	targetEvPat := agent.EventsPatternFor(targetId)
 	for _, cp := range manifest.Caps {
-		if cp.Pattern != export {
-			caps = append(caps, cp)
+		if cp.Pattern == export {
+			continue
 		}
+		if cp.Pattern == chatEvPat {
+			if targetEvPat == "" {
+				continue
+			}
+			cp.Pattern = targetEvPat
+		}
+		caps = append(caps, cp)
 	}
 	return
 }
+
+func sharedCaps() (caps []app.SubjectFilter) { return sharedCapsFor("") }
 
 // exportable says this window's app owns the artefact store's mount tag:
 // the plain chat does; a chatlet and an embedded pane do not (sharedCaps).

@@ -81,7 +81,8 @@ func (p *Plot) Heatmap(label string, values []float64, rows int, cols int, cm *c
 		p.fitY(y0)
 		p.fitY(y1)
 	}
-	p.series = append(p.series, seriesFrame{kind: kindHeatmap, label: label, slot: p.assignSlot(label),
+	p.series = append(p.series, seriesFrame{kind: kindHeatmap, label: label,
+		xAxis: p.activeXAxis(), yAxis: p.activeYAxis(), slot: p.assignSlot(label),
 		heat: &heatFrame{values: values, rows: rows, cols: cols, cm: cm, x0: x0, y0: y0, x1: x1, y1: y1}})
 	return p
 }
@@ -261,6 +262,11 @@ func (h *heatFrame) signature(n int, invertX, invertY bool) (sig uint64) {
 	sig = hashMix(sig, uint64(len(cm.Palette)))
 	for _, stop := range cm.Palette {
 		sig = hashMix(sig, uint64(stop))
+	}
+	sig = hashMix(sig, uint64(cm.Bins))
+	sig = hashMix(sig, uint64(len(cm.Boundaries)))
+	for _, b := range cm.Boundaries {
+		sig = hashMix(sig, math.Float64bits(b))
 	}
 	return
 }

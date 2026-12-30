@@ -40,7 +40,7 @@ const MaxRecords = 4096
 
 // HostI is what the service needs of the window host.
 type HostI interface {
-	OpsOpen(appId app.AppIdT, kind string, cfg []byte) (key uint64, err error)
+	OpsOpenFrom(surface app.AppIdT, appId app.AppIdT, kind string, cfg []byte) (key uint64, err error)
 	OpsRaise(key uint64) (err error)
 	OpsInstances() (out []opwire.InstanceInfo)
 	OpsRevisions(key uint64) (revs map[string]uint64, ok bool)

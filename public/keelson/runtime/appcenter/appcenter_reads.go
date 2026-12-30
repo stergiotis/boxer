@@ -44,6 +44,7 @@ var readTables = []string{
 	tableClientCaps, tableTasks, tableRunEvents, tableAppState,
 	llm.TableCalls, watchbill.TableJobs, adhocdata.CatalogTableName,
 	providers.TableAppRuns, providers.TableAppLogs, providers.TableAppAudit,
+	providers.TableAppUse, providers.TableAppCommands, providers.TableAppLaunches, providers.TableAppPairs,
 	tableFrameTimes, tableWindows, tableServices,
 }
 
@@ -306,7 +307,7 @@ func (inst *lens[T]) problem(what string, table string) (p problems.Problem, ok 
 }
 
 // readProblems is what the last pass over the tables could not read.
-func readProblems(g *global, p *page, rn *running, running bool) (out []problems.Problem) {
+func readProblems(g *global, p *page, rn *running, pr *pairs, running bool, together bool) (out []problems.Problem) {
 	add := func(p problems.Problem, ok bool) {
 		if ok {
 			out = append(out, p)
@@ -320,9 +321,17 @@ func readProblems(g *global, p *page, rn *running, running bool) (out []problems
 		add(rn.services.problem("The services", tableServices))
 		return
 	}
+	if together {
+		add(pr.pairs.problem("The apps used together", providers.TableAppPairs))
+		return
+	}
 	add(g.adrs.problem("The ADR titles", tableAdr))
 	add(g.coderefs.problem("The ADR citations", tableCoderef))
 	add(g.coverage.problem("Whether coverage is sampled", tableCoverageStatus))
+	add(p.use.problem("Who used the app", providers.TableAppUse))
+	add(p.commands.problem("The app's commands", providers.TableAppCommands))
+	add(p.launches.problem("Who opened the app", providers.TableAppLaunches))
+	add(p.partners.problem("What the app was used with", providers.TableAppPairs))
 	add(p.runs.problem("The app's sessions", providers.TableAppRuns))
 	add(p.logs.problem("The app's log", providers.TableAppLogs))
 	add(p.audit.problem("The app's requests", providers.TableAppAudit))

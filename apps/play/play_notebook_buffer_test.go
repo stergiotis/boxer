@@ -131,3 +131,10 @@ func TestSetNotebookReplacesTheBufferWithTheRecords(t *testing.T) {
 		assert.Equal(t, held, l.inner.sql, "a refused text leaves the buffer as it was")
 	}
 }
+
+func TestBufferOfNotebookSurfacesFrontmatterErrors(t *testing.T) {
+	_, isNotebook, err := bufferOfNotebook([]byte("---\nnotebook: 99\n---\n\n# Future\n"))
+	assert.True(t, isNotebook, "a frontmatter notebook with unsupported version should be recognised as a notebook")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "newer boxer")
+}

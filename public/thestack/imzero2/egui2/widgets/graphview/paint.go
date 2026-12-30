@@ -2,6 +2,7 @@ package graphview
 
 import (
 	"math"
+	"slices"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -188,7 +189,7 @@ func (v *View) paint(w, h float32) {
 				continue
 			}
 			_, sel := v.selEdges[v.g.edgeRef(int32(i))]
-			if sel || int32(i) == v.hoveredEdge || v.g.eLabel[i] != "" {
+			if sel || int32(i) == v.hoveredEdge || v.g.eLabel[i] != "" || v.edgeOut(i) != edgeOutNone {
 				v.edgeLater = append(v.edgeLater, int32(i))
 				continue
 			}
@@ -200,7 +201,7 @@ func (v *View) paint(w, h float32) {
 			if isUnset(col) {
 				col = style.EdgeColor
 			}
-			col = fade(col, v.g.eOpacity[i])
+			col = fade(col, v.edgeOpacity(i))
 			if geo.kind == edgeKindStraight {
 				v.addSegment(i, &geo, col)
 			} else {
@@ -220,7 +221,7 @@ func (v *View) paint(w, h float32) {
 	fixed := 0
 	for i := range v.batches {
 		b := &v.batches[i]
-		rpx := radiusPx(b.radius, v.cam.Zoom)
+		rpx := radiusPx(b.radius, v.markZoom())
 		reach := rpx + strokeW
 		v.batchXs = v.batchXs[:0]
 		v.batchYs = v.batchYs[:0]
@@ -257,11 +258,11 @@ func (v *View) paint(w, h float32) {
 			continue
 		}
 		v.stats.Nodes += len(b.xs)
-		m := c.PaintMarkers(b.xs, b.ys, 0, radiusPx(b.radius, v.cam.Zoom), b.col, 0).Mesh()
+		m := c.PaintMarkers(b.xs, b.ys, 0, radiusPx(b.radius, v.markZoom()), b.col, 0).Mesh()
 		if strokeW > 0 {
 			// The outline fades with the node: the batch key is the faded
 			// fill, so one batch holds one opacity.
-			m = m.Outline(fade(style.NodeStroke, v.g.opacity[b.slots[0]]), strokeW)
+			m = m.Outline(fade(style.NodeStroke, v.nodeOpacity(int(b.slots[0]))), strokeW)
 		}
 		m.Send()
 	}
@@ -269,6 +270,12 @@ func (v *View) paint(w, h float32) {
 
 	// The edges drawn over the batches: recoloured by the selection or the
 	// hover, or carrying a label.
+	if v.em.any {
+		// Those brought out last, so that no other crosses over them.
+		slices.SortStableFunc(v.edgeLater, func(a, b int32) int {
+			return int(v.em.out[a]) - int(v.em.out[b])
+		})
+	}
 	for _, ei := range v.edgeLater {
 		i := int(ei)
 		geo := v.edgeGeometry(i)
@@ -276,11 +283,16 @@ func (v *View) paint(w, h float32) {
 			continue
 		}
 		col := v.g.eCol[i]
-		if isUnset(col) {
-			col = style.EdgeColor
+		out := v.edgeOut(i)
+		if isUnset(col) { // a declared colour says something of its own, and stays
+			col = [...]color.Color{edgeOutNone: style.EdgeColor, edgeOutSelected: style.Selected, edgeOutHovered: style.Highlight}[out]
 		}
-		op := v.g.eOpacity[i]
+		op := v.edgeOpacity(i)
 		width := geo.width
+		if out != edgeOutNone {
+			op = 1
+			width += edgeOutWiden
+		}
 		if _, sel := v.selEdges[v.g.edgeRef(ei)]; sel {
 			col, op = style.Selected, 1
 			width += 1
@@ -298,7 +310,7 @@ func (v *View) paint(w, h float32) {
 		if lbl := v.g.eLabel[i]; lbl != "" && !v.labelsPlaced() {
 			lx, ly := edgeLabelPos(geo, v.textWidth(lbl, style.EdgeLabelFontSize), style.EdgeLabelFontSize)
 			if onCanvas(lx, ly, style.EdgeLabelFontSize*4, w, h) {
-				v.paintLabel(lx, ly, 1, 1, lbl, style.EdgeLabelFontSize, fade(style.EdgeLabelColor, v.g.eOpacity[i]))
+				v.paintLabel(lx, ly, 1, 1, lbl, style.EdgeLabelFontSize, fade(style.EdgeLabelColor, v.edgeOpacity(i)))
 			}
 		}
 	}
@@ -317,7 +329,7 @@ func (v *View) paint(w, h float32) {
 			continue
 		}
 		v.arcs = donutArcs(d, style.DonutTrack, v.arcs[:0])
-		if op := v.g.opacity[i]; op < 1 {
+		if op := v.nodeOpacity(i); op < 1 {
 			for j := range v.arcs {
 				v.arcs[j].col = fade(v.arcs[j].col, op)
 			}
@@ -336,7 +348,7 @@ func (v *View) paint(w, h float32) {
 
 	// Highlights and labels, for the nodes that have any. The pinned ring is
 	// in the ring batch above.
-	dragging := v.dragSlot()
+	dragging, cursor := v.dragSlot(), v.cursorSlot()
 	placed := v.labelsPlaced()
 	if placed {
 		v.layoutLabels(w, h)
@@ -354,14 +366,14 @@ func (v *View) paint(w, h float32) {
 				continue
 			}
 			if geo := v.edgeGeometry(i); !geo.hidden {
-				v.paintEdgeLabelOver(geo, lbl, fade(style.EdgeLabelColor, v.g.eOpacity[i]))
+				v.paintEdgeLabelOver(geo, lbl, fade(style.EdgeLabelColor, v.edgeOpacity(i)))
 			}
 		}
 	}
 	for i := range v.g.ids {
 		id := v.g.ids[i]
 		_, sel := v.selNodes[id]
-		hov := (v.hoveredOk && id == v.hoveredId) || int32(i) == dragging
+		hov := (v.hoveredOk && id == v.hoveredId) || int32(i) == dragging || int32(i) == cursor
 		lbl := v.g.label[i]
 		// A placed label is painted above; what is left for this loop is
 		// the label of a hovered or selected node that has no place.
@@ -383,10 +395,10 @@ func (v *View) paint(w, h float32) {
 		switch {
 		case lbl == "":
 		case !placed:
-			v.paintLabel(sx, sy-r-2, 1, 2, lbl, style.LabelFontSize, fade(style.LabelColor, v.g.opacity[i]))
+			v.paintLabel(sx, sy-r-2, 1, 2, lbl, style.LabelFontSize, fade(style.LabelColor, v.nodeOpacity(i)))
 			v.stats.Labels++
 		case !v.lab.placed[i]:
-			v.paintLabelOver(sx, sy, r, lbl, fade(style.LabelColor, v.g.opacity[i]))
+			v.paintLabelOver(sx, sy, r, lbl, fade(style.LabelColor, v.nodeOpacity(i)))
 		}
 	}
 

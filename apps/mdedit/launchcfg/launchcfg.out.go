@@ -40,6 +40,7 @@ var (
 	kindMdeditLaunchPath     uint64
 	kindMdeditLaunchMode     uint64
 	kindMdeditLaunchLocation uint64
+	kindMdeditLaunchBook     uint64
 )
 
 func init() {
@@ -50,6 +51,7 @@ func init() {
 	kindMdeditLaunchPath = vdd.MembMdeditLaunchPath.GetId().Value()
 	kindMdeditLaunchMode = vdd.MembMdeditLaunchMode.GetId().Value()
 	kindMdeditLaunchLocation = vdd.MembMdeditLaunchLocation.GetId().Value()
+	kindMdeditLaunchBook = vdd.MembMdeditLaunchBook.GetId().Value()
 	buscodec.Register[MdeditLaunch](mdeditLaunchBusCodec)
 }
 
@@ -120,6 +122,7 @@ type MdeditLaunchColumns struct {
 	Path      []string
 	Mode      []string
 	Location  []string
+	Book      []string
 }
 
 // Len returns the number of rows currently in the batch.
@@ -142,6 +145,7 @@ func (c *MdeditLaunchColumns) Append(row MdeditLaunch) {
 	c.Path = append(c.Path, row.Path)
 	c.Mode = append(c.Mode, row.Mode)
 	c.Location = append(c.Location, row.Location)
+	c.Book = append(c.Book, row.Book)
 }
 
 // Row reconstructs entity i as an AoS MdeditLaunch record. Inverse of
@@ -158,6 +162,7 @@ func (c *MdeditLaunchColumns) Row(i int) (row MdeditLaunch) {
 	row.Path = c.Path[i]
 	row.Mode = c.Mode[i]
 	row.Location = c.Location[i]
+	row.Book = c.Book[i]
 	return
 }
 
@@ -321,6 +326,9 @@ func MdeditLaunchBuildEntities[
 		stringArraySecAttr_Location := stringArraySec.BeginAttributeSingle(c.Location[i])
 		stringArraySecAttr_Location.AddMembershipLowCardRefP(kindMdeditLaunchLocation)
 		stringArraySecAttr_Location.EndAttributeP()
+		stringArraySecAttr_Book := stringArraySec.BeginAttributeSingle(c.Book[i])
+		stringArraySecAttr_Book.AddMembershipLowCardRefP(kindMdeditLaunchBook)
+		stringArraySecAttr_Book.EndAttributeP()
 		stringArraySec.EndSection()
 		err = dml.CommitEntity()
 		if err != nil {
@@ -397,6 +405,9 @@ func MdeditLaunchEmitSectionStringArray[
 	stringArraySecAttr_Location := stringArraySec.BeginAttributeSingle(row.Location)
 	stringArraySecAttr_Location.AddMembershipLowCardRefP(kindMdeditLaunchLocation)
 	stringArraySecAttr_Location.EndAttributeP()
+	stringArraySecAttr_Book := stringArraySec.BeginAttributeSingle(row.Book)
+	stringArraySecAttr_Book.AddMembershipLowCardRefP(kindMdeditLaunchBook)
+	stringArraySecAttr_Book.EndAttributeP()
 	return
 }
 
@@ -650,6 +661,9 @@ func MdeditLaunchFillFromArrow[
 		var stringArrayLocationVal string
 		var stringArrayLocationCount int
 		var stringArrayLocationLastAttr int64
+		var stringArrayBookVal string
+		var stringArrayBookCount int
+		var stringArrayBookLastAttr int64
 		nstringArray := stringArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 		for attrJ := int64(0); attrJ < nstringArray; attrJ++ {
 			for membID := range stringArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -687,6 +701,17 @@ func MdeditLaunchFillFromArrow[
 						return
 					}
 					stringArrayLocationVal = val
+				case kindMdeditLaunchBook:
+					if stringArrayBookLastAttr != attrJ+1 {
+						stringArrayBookLastAttr = attrJ + 1
+						stringArrayBookCount++
+					}
+					val, valErr := stringArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+					if valErr != nil {
+						err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdeditLaunchBook").Str("field", "Book").Errorf("slot stringArray@mdeditLaunchBook (field Book) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+						return
+					}
+					stringArrayBookVal = val
 				}
 			}
 		}
@@ -705,6 +730,11 @@ func MdeditLaunchFillFromArrow[
 			return
 		}
 		c.Location = append(c.Location, stringArrayLocationVal)
+		if stringArrayBookCount != 1 {
+			err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdeditLaunchBook").Int("got", stringArrayBookCount).Errorf("slot stringArray@mdeditLaunchBook (field Book) carries %d attributes but the DTO admits exactly 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayBookCount)
+			return
+		}
+		c.Book = append(c.Book, stringArrayBookVal)
 	}
 	return
 }
@@ -870,6 +900,9 @@ func MdeditLaunchReadRow[
 	var stringArrayLocationVal string
 	var stringArrayLocationCount int
 	var stringArrayLocationLastAttr int64
+	var stringArrayBookVal string
+	var stringArrayBookCount int
+	var stringArrayBookLastAttr int64
 	nstringArray := stringArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 	for attrJ := int64(0); attrJ < nstringArray; attrJ++ {
 		for membID := range stringArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -907,6 +940,17 @@ func MdeditLaunchReadRow[
 					return
 				}
 				stringArrayLocationVal = val
+			case kindMdeditLaunchBook:
+				if stringArrayBookLastAttr != attrJ+1 {
+					stringArrayBookLastAttr = attrJ + 1
+					stringArrayBookCount++
+				}
+				val, valErr := stringArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdeditLaunchBook").Str("field", "Book").Errorf("slot stringArray@mdeditLaunchBook (field Book) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				stringArrayBookVal = val
 			}
 		}
 	}
@@ -939,6 +983,16 @@ func MdeditLaunchReadRow[
 		present = true
 	} else {
 		absentSlots = append(absentSlots, "stringArray@mdeditLaunchLocation")
+	}
+	if stringArrayBookCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdeditLaunchBook").Int("got", stringArrayBookCount).Errorf("slot stringArray@mdeditLaunchBook (field Book) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayBookCount)
+		return
+	}
+	if stringArrayBookCount == 1 {
+		row.Book = stringArrayBookVal
+		present = true
+	} else {
+		absentSlots = append(absentSlots, "stringArray@mdeditLaunchBook")
 	}
 	if len(absentSlots) > 0 {
 		if !present {

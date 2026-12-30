@@ -19,7 +19,6 @@ package main
 
 import (
 	"context"
-	"path"
 
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
@@ -38,7 +37,9 @@ import (
 	// the apps a tab may open; each registers itself into app.DefaultRegistry
 	_ "github.com/stergiotis/boxer/apps/fibscope"
 	_ "github.com/stergiotis/boxer/apps/mdedit"
+	_ "github.com/stergiotis/boxer/apps/notebooklet"
 	_ "github.com/stergiotis/boxer/apps/taskdemo"
+	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookcells"
 )
 
 // tab is built at package initialisation, not in main: a wasip1 reactor runs
@@ -46,7 +47,7 @@ import (
 var tab = newTab()
 
 // newTab answers the static keelson tables in process (ADR-0290 §SD4), so
-// play reads them with no ClickHouse when CLICKHOUSE_URL names
+// play reads them with no ClickHouse when CLICKHOUSE_ENDPOINT names
 // tabhost.KeelsonSQLURL; by default it still reaches a server through /ch/.
 func newTab() (inst *tabhost.Program) {
 	reg := introspect.NewRegistry()
@@ -82,26 +83,7 @@ func prepare(ctx context.Context, base string) (id app.AppIdT, err error) {
 	if id, err = sqlapplet.LoadTabApplet(ctx, base); id != "" || err != nil {
 		return
 	}
-	return loadTabNotebook(ctx, base)
-}
-
-// maxNotebookFileBytes bounds the notebook file a tab reads, at what the
-// desktop's file dialog hands a window in one read.
-const maxNotebookFileBytes = 64 << 20
-
-// loadTabNotebook reads the file notebook.TabFile names from the bundle and
-// has the notebook window open it: a tab has no file dialog, so the file a
-// notebook is opened from is one the bundle holds.
-func loadTabNotebook(ctx context.Context, base string) (id app.AppIdT, err error) {
-	p := notebook.TabFile.Get()
-	if p == "" {
-		return
-	}
-	body, err := tabhost.ReadPageFile(ctx, base, p, maxNotebookFileBytes)
-	if err != nil {
-		return
-	}
-	return notebook.SeedFile(ctx, path.Base(p), body)
+	return notebook.LoadTabFile(ctx, base, tabhost.ReadPageFile)
 }
 
 func main() {

@@ -3,10 +3,12 @@ package agentrun
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/agentrunstore"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence"
 )
 
@@ -160,4 +162,56 @@ func TestAReplysReasoningIsAComponentOfItsOwn(t *testing.T) {
 	broken, err = VerifyRun(w.Run(), entries)
 	require.NoError(t, err)
 	assert.Zero(t, broken, "the chain stands")
+}
+
+// A run started under a scheme the journal has since retired: its seed is
+// accepted, its entries' bodies match, and a run row that lags the entries is
+// repaired from them, each entry chaining under the scheme it records.
+func TestAJournalIsReadAcrossASchemeCut(t *testing.T) {
+	fixedOpenings(t)
+	retired := evidence.NewScheme("agentrun-chain/retired-by-this-test")
+	lineage := agentrunstore.ChainLineage
+	agentrunstore.ChainLineage = evidence.NewLineage(ChainScheme, evidence.Retired{Scheme: retired})
+	t.Cleanup(func() { agentrunstore.ChainLineage = lineage })
+	ctx := context.Background()
+	ledger := agentrunstore.NewEntryStore(nil, nil, agentrunstore.EntryStoreConfig{Scheme: retired})
+	defer ledger.Close()
+	vault := agentrunstore.NewEntryVaultStore(nil, nil, agentrunstore.EntryVaultStoreConfig{})
+	defer vault.Close()
+
+	r := Run{Id: 42, Cell: "cell-a", Conversation: "conv-1", OwnerApp: "apps/chat", Coordinator: "coord", Created: time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)}
+	item, err := runSeedItem(r)
+	require.NoError(t, err)
+	r.Digest = retired.ChainDigest("", item)
+	r.Head = r.Digest
+	require.NoError(t, checkRunSeed(r))
+
+	raw := Entry{Run: r.Id, Kind: KindUser, Role: "user", Body: "before the cut"}
+	ent, err := ledgerEntity(raw)
+	require.NoError(t, err)
+	rows, err := contentRows(raw)
+	require.NoError(t, err)
+	_, err = agentrunstore.NewEntryVaulted(ledger, vault).Prepare(ctx, evidence.Head{Digest: r.Head}, ent, rows)
+	require.NoError(t, err)
+	e1 := withPrepared(raw, ent, rows)
+	require.Equal(t, retired.Name(), e1.KeyId)
+	assert.True(t, e1.BodiesMatch())
+	e2, err := Entry{Run: r.Id, Kind: KindReply, Role: "assistant", Body: "after it"}.prepared(ctx, evidence.Head{Ordinal: uint64(e1.Ordinal), Digest: e1.Digest})
+	require.NoError(t, err)
+	assert.Len(t, chained(r, []Entry{e1, e2}), 2)
+
+	tampered := e1
+	tampered.Body = "tampered"
+	assert.False(t, tampered.BodiesMatch())
+	forged := e1
+	forged.Digest = e2.Digest
+	assert.Empty(t, chained(r, []Entry{forged, e2}), "an entry that does not chain ends the prefix")
+	relabelled := e1
+	relabelled.KeyId = ChainScheme.Name()
+	assert.Empty(t, chained(r, []Entry{relabelled}), "a digest does not chain under another scheme than its own")
+
+	agentrunstore.ChainLineage = lineage
+	assert.Error(t, checkRunSeed(r), "a scheme outside the lineage")
+	assert.False(t, e1.BodiesMatch())
+	assert.Empty(t, chained(r, []Entry{e1}))
 }

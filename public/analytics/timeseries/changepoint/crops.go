@@ -133,7 +133,7 @@ func (inst *Series) PenaltyPath(penaltyLo float64, penaltyHi float64, maxRuns in
 		}
 		r := inst.pelt(mid)
 		runs++
-		if r.NumChanges() == br.b.NumChanges() || r.NumChanges() == br.a.NumChanges() {
+		if !(r.NumChanges() > br.b.NumChanges() && r.NumChanges() < br.a.NumChanges()) {
 			continue
 		}
 		found = append(found, r)

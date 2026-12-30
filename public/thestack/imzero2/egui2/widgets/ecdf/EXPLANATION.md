@@ -92,10 +92,11 @@ of 1/n at each X_(i), horizontal extension between consecutive X's.
 
 ## Cursor crosshair
 
-A second API surface — `Crosshair`, `Renderer.At` / `Renderer.AtGrid` /
-`Renderer.AtGridPreview`, `Renderer.PaintCrosshair`, and the
-package-free `WriteStatusLine` — reads the egui_plot hover register
-every frame and surfaces the derived ECDF statistics at the cursor:
+A second API surface — `Crosshair`, `At`, `PaintCrosshair` and
+`WriteStatusLine` — reads the plot's hover position every frame and
+surfaces the derived ECDF statistics at the cursor. `PaintCrosshair`
+marks what the readout says: a dot on the curve, and a bracket over the
+band at that x.
 
 - `F_n(cursor.x)` via `fnAtXSorted` (binary search) or `fnAtXGrid`
   (piecewise-linear, matching what egui_plot's `PlotLine` draws).
@@ -123,10 +124,11 @@ the cursor honestly rather than in bare notation:
   the `X_(i)` clause there instead of mislabelling a grid point.
 
 `WriteStatusLine` renders a plain-language, multi-line paragraph (the
-reading, the nearest clause, and the confidence interval with its
-provenance) via the pure, testable `formatReadout`. It always emits
-`ReadoutLineCount` rows — the description when the cursor is over the
-curve, a one-line hover hint otherwise, padded to a constant height so
+reading, the nearest value of a raw sample, the band at x, and which band
+it is) via the pure, testable `formatReadout`. It always emits
+`ReadoutLineCount` rows: with no hover they say how to read the curve and
+the band, and name the band, which `At` therefore fills in unhovered too.
+The rows are padded to a constant height so
 hovering on / off never reflows the host (which, in the distsummary
 host, would re-enter the plot-width grow guard).
 

@@ -60,6 +60,8 @@ const (
 	// so the newest rows are kept and the excess is counted in the status
 	// line rather than silently dropped.
 	chatMaxMessages = 5000
+	// chatBlockPrefix scopes the transcript's gloss blocks.
+	chatBlockPrefix = "chat"
 	// chatNobody is the viewer picker's first entry.
 	chatNobody = "Nobody"
 )
@@ -438,13 +440,19 @@ func (inst *ChatDriver) viewerIndex() int32 {
 // picker.
 func (inst *ChatDriver) renderOptions(m *chatview.Model, dens styletokens.DensityE) {
 	ids := inst.ids
-	for range c.HorizontalTop().KeepIter() {
+	caption := func(text string) {
+		for rt := range c.RichTextLabel(text) {
+			rt.Small().Weak()
+		}
+	}
+	for range c.Horizontal().KeepIter() {
 		viewerLabel := chatNobody
 		if v := inst.viewerIndex(); v >= 0 && m != nil {
 			viewerLabel = m.Participants[v].Name
 		}
+		caption("Viewer")
 		for range c.ComboBox(ids.PrepareStr("chat-viewer"),
-			c.WidgetText().Text("viewer").Keep(),
+			c.WidgetText().Text("").Keep(),
 			c.WidgetText().Text(viewerLabel).Keep()).KeepIter() {
 			if c.Button(ids.PrepareSeq(0x4100), c.Atoms().Text(chatNobody).Keep()).
 				Frame(false).Selected(inst.viewer == "").SendResp().HasPrimaryClicked() {
@@ -461,8 +469,9 @@ func (inst *ChatDriver) renderOptions(m *chatview.Model, dens styletokens.Densit
 			}
 		}
 		if len(inst.conversations) > 1 {
+			caption("Conversation")
 			for range c.ComboBox(ids.PrepareStr("chat-conversation"),
-				c.WidgetText().Text("conversation").Keep(),
+				c.WidgetText().Text("").Keep(),
 				c.WidgetText().Text(inst.conversation).Keep()).KeepIter() {
 				for i, name := range inst.conversations {
 					if c.Button(ids.PrepareSeq(uint64(0x4400+i)), c.Atoms().Text(name).Keep()).
@@ -472,9 +481,7 @@ func (inst *ChatDriver) renderOptions(m *chatview.Model, dens styletokens.Densit
 				}
 			}
 		}
-		for rt := range c.RichTextLabel(inst.statusLine()) {
-			rt.Small().Weak()
-		}
+		caption(inst.statusLine())
 	}
 	c.AddSpace(styletokens.GapInline(dens))
 }
@@ -482,8 +489,8 @@ func (inst *ChatDriver) renderOptions(m *chatview.Model, dens styletokens.Densit
 func (inst *ChatDriver) statusLine() string {
 	var b strings.Builder
 	if inst.model != nil {
-		n := inst.model.Len()
-		fmt.Fprintf(&b, "%d messages · %d participants", n, len(inst.model.Participants))
+		// The transcript's own header counts the messages.
+		fmt.Fprintf(&b, "%d participants", len(inst.model.Participants))
 		if nr := len(inst.model.ReactionKey); nr > 0 {
 			fmt.Fprintf(&b, " · %d reactions", nr)
 		}
@@ -915,7 +922,7 @@ func (inst *ChatDriver) blockPart(app *PlayApp, rec arrow.RecordBatch, schema *a
 		raw = strings.Clone(raw)
 	}
 	kind := gloss.KindOfArrow(listElemType(schema.Field(ci).Type))
-	block := app.glossBlock(inst.cache, "chat", gc, key, raw, kind)
+	block := app.glossBlock(inst.cache, chatBlockPrefix, gc, key, raw, kind)
 	if block.Render == nil {
 		return nil, false
 	}

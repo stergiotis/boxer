@@ -123,3 +123,30 @@ func recoverN(levels []letterval.LVLevel) int64 {
 	}
 	return 0
 }
+
+// hueInner and hueOuter are how much of [Style.Hue] the innermost and the
+// outermost box have; the rest is the plot's ground.
+const (
+	hueInner = 0.80
+	hueOuter = 0.18
+)
+
+// mixRGB returns a + k·(b − a) per colour channel of two 0xRRGGBBAA colours,
+// opaque.
+func mixRGB(a, b uint32, k float32) (out uint32) {
+	for shift := 8; shift <= 24; shift += 8 {
+		ca, cb := float32((a>>shift)&0xFF), float32((b>>shift)&0xFF)
+		out |= uint32(ca+k*(cb-ca)+0.5) << shift
+	}
+	return out | 0xFF
+}
+
+// valuesBeyond returns the values outside [lo, hi].
+func valuesBeyond(vs []float64, lo, hi float64) (out []float64) {
+	for _, v := range vs {
+		if v < lo || v > hi {
+			out = append(out, v)
+		}
+	}
+	return
+}

@@ -1,11 +1,19 @@
 package adscore
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"sort"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+)
+
+var (
+	// ErrInvalidInput is returned when score or label inputs violate invariants.
+	ErrInvalidInput = errors.New("adscore: invalid input")
+	// ErrInvalidConfig is returned when fixture or evaluation parameters are invalid.
+	ErrInvalidConfig = errors.New("adscore: invalid config")
 )
 
 // Ranges holds labelled anomaly intervals, both endpoints inclusive, in
@@ -77,14 +85,20 @@ func DefaultMaxBuffer(ranges Ranges) (buffer int32) {
 // Where two buffers overlap the larger value wins. dst is filled and returned
 // when it has room for n values, otherwise a fresh slice is allocated.
 func BufferLabels(ranges Ranges, n int32, buffer int32, dst []float64) (out []float64) {
+	if n < 0 {
+		n = 0
+	}
 	if cap(dst) >= int(n) {
 		out = dst[:n]
 		clear(out)
 	} else {
 		out = make([]float64, n)
 	}
+	if n == 0 {
+		return
+	}
 
-	half := buffer / 2
+	half := max(buffer/2, 0)
 	invBuffer := 0.0
 	if buffer > 0 {
 		invBuffer = 1.0 / float64(buffer)
@@ -93,15 +107,17 @@ func BufferLabels(ranges Ranges, n int32, buffer int32, dst []float64) (out []fl
 	for r := range ranges.Len() {
 		start := ranges.Start[r]
 		end := ranges.End[r]
-		for i := start; i <= end && i < n; i++ {
+		lo := max(start, 0)
+		hi := min(end, n-1)
+		for i := lo; i <= hi; i++ {
 			out[i] = 1.0
 		}
 		for k := int32(1); k <= half; k++ {
 			w := math.Sqrt(1.0 - float64(k)*invBuffer)
-			if before := start - k; before >= 0 && w > out[before] {
+			if before := start - k; before >= 0 && before < n && w > out[before] {
 				out[before] = w
 			}
-			if after := end + k; after < n && w > out[after] {
+			if after := end + k; after >= 0 && after < n && w > out[after] {
 				out[after] = w
 			}
 		}
@@ -296,25 +312,25 @@ func (inst *evaluator) areas() (rocArea float64, prArea float64) {
 func validate(scores []float64, labels []bool) (ranges Ranges, n int32, err error) {
 	n = int32(len(scores))
 	if n == 0 {
-		err = eb.Build().Errorf("empty score vector")
+		err = eb.Build().Errorf("empty score vector: %w", ErrInvalidInput)
 		return
 	}
 	if len(labels) != len(scores) {
 		err = eb.Build().Int("scores", len(scores)).Int("labels", len(labels)).
-			Errorf("score and label vectors differ in length")
+			Errorf("score and label vectors differ in length: %w", ErrInvalidInput)
 		return
 	}
 	if slices.ContainsFunc(scores, math.IsNaN) {
-		err = eb.Build().Errorf("score vector contains NaN")
+		err = eb.Build().Errorf("score vector contains NaN: %w", ErrInvalidInput)
 		return
 	}
 	ranges = RangesFromLabels(labels)
 	if ranges.Len() == 0 {
-		err = eb.Build().Errorf("label vector marks no anomaly")
+		err = eb.Build().Errorf("label vector marks no anomaly: %w", ErrInvalidInput)
 		return
 	}
 	if int(ranges.Len()) == 1 && ranges.Start[0] == 0 && int(ranges.End[0]) == len(labels)-1 {
-		err = eb.Build().Errorf("label vector marks the whole series as anomalous")
+		err = eb.Build().Errorf("label vector marks the whole series as anomalous: %w", ErrInvalidInput)
 		return
 	}
 	return
@@ -329,7 +345,7 @@ func RangeAUC(scores []float64, labels []bool, buffer int32) (rocArea float64, p
 		return
 	}
 	if buffer < 0 {
-		err = eb.Build().Int32("buffer", buffer).Errorf("buffer length must not be negative")
+		err = eb.Build().Int32("buffer", buffer).Errorf("buffer length must not be negative: %w", ErrInvalidConfig)
 		return
 	}
 	ev, err := newEvaluator(scores, ranges, n)
@@ -352,13 +368,19 @@ func RangeAUC(scores []float64, labels []bool, buffer int32) (rocArea float64, p
 // The averaging is a plain mean over buffer lengths, matching the reference
 // implementation. The paper states a trapezoidal rule over that axis too; the
 // two differ only in how they weight the endpoints.
+//
+// Following Paparrizos et al.'s original VUS-ROC denominator
+// (n − (binarySum + contSum)/2), an uninformative constant score vector drifts
+// slightly above 0.5 as maxBuffer grows because at the final threshold all
+// positions enter together with fp = n − contSum < negatives; this matches
+// published VUS-ROC benchmarks.
 func Evaluate(scores []float64, labels []bool, maxBuffer int32) (m Measures, err error) {
 	ranges, n, err := validate(scores, labels)
 	if err != nil {
 		return
 	}
 	if maxBuffer < 0 {
-		err = eb.Build().Int32("maxBuffer", maxBuffer).Errorf("buffer length must not be negative")
+		err = eb.Build().Int32("maxBuffer", maxBuffer).Errorf("buffer length must not be negative: %w", ErrInvalidConfig)
 		return
 	}
 	if maxBuffer == 0 {
@@ -374,13 +396,13 @@ func Evaluate(scores []float64, labels []bool, maxBuffer int32) (m Measures, err
 	m.AUCROC, m.AUCPR = ev.areas()
 
 	var rocSum, prSum float64
-	for buffer := int32(0); buffer <= maxBuffer; buffer++ {
-		ev.sweep(buffer, true)
+	for buffer := int64(0); buffer <= int64(maxBuffer); buffer++ {
+		ev.sweep(int32(buffer), true)
 		roc, pr := ev.areas()
 		rocSum += roc
 		prSum += pr
 	}
-	count := float64(maxBuffer + 1)
+	count := float64(int64(maxBuffer) + 1)
 	m.VUSROC = rocSum / count
 	m.VUSPR = prSum / count
 	return
@@ -394,7 +416,7 @@ func CurveAt(scores []float64, labels []bool, buffer int32) (c Curve, err error)
 		return
 	}
 	if buffer < 0 {
-		err = eb.Build().Int32("buffer", buffer).Errorf("buffer length must not be negative")
+		err = eb.Build().Int32("buffer", buffer).Errorf("buffer length must not be negative: %w", ErrInvalidConfig)
 		return
 	}
 	ev, err := newEvaluator(scores, ranges, n)

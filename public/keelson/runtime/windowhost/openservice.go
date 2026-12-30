@@ -111,7 +111,7 @@ func (inst *OpenService) handleRequest(msg *app.Msg) {
 		}
 		resolved = true
 	}
-	key, err := inst.host.OpenWithConfig(target, req.ConfigKind, req.Config)
+	key, err := inst.host.openBy(Opener{By: factsstore.OpenerApp, App: msg.Sender}, target, req.ConfigKind, req.Config)
 	if err != nil {
 		inst.log.Info().Err(err).
 			Str("caller", string(msg.Sender)).

@@ -2,12 +2,12 @@ package docgen
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/ctabb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
-	"github.com/stergiotis/boxer/public/thestack/fffi2/compiletime"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir/idl"
 )
@@ -16,14 +16,23 @@ func n(s string) naming.StylableName {
 	return naming.MustBeValidStylableName(s)
 }
 
-func newTracker() *compiletime.StateAndErrTracker[GeneratorStateE] {
-	return compiletime.NewStateAndErrTracker[GeneratorStateE](GenerateStateInitial, "")
+type failAfterWriter struct {
+	limit  int
+	writes int
+}
+
+func (w *failAfterWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes > w.limit {
+		return 0, errors.New("write failed")
+	}
+	return len(p), nil
 }
 
 func TestGenerateDocProcedure(t *testing.T) {
 	proc := idl.NewProceduralNode(n("setColor")).
 		WithIdentityId(true).
-		WithSettingBlockIterator(true).
+		WithEffect(ir.EffectLocal).
 		AddArguments(idl.NewArgumentsBuilder().
 			PlainArg(n("re"), ctabb.U8).
 			PlainArg(n("gr"), ctabb.U8).
@@ -33,8 +42,7 @@ func TestGenerateDocProcedure(t *testing.T) {
 		Build()
 
 	var buf bytes.Buffer
-	err := GenerateDoc(&buf, []ir.NodeI{proc}, newTracker())
-	if err != nil {
+	if err := GenerateDoc(&buf, []ir.NodeI{proc}); err != nil {
 		t.Fatalf("GenerateDoc: %v", err)
 	}
 	doc := buf.String()
@@ -45,12 +53,12 @@ func TestGenerateDocProcedure(t *testing.T) {
 		"> **Status: draft — pre-human-review.**",
 		"# fffi2 API Reference",
 		"## Summary",
-		"| SetColor | Procedural | Yes | 4 | 0 | - | BlockIterator |",
+		"| SetColor | Procedural | Yes | 4 | 0 | - | - |",
 		"## Procedural Nodes",
 		"### SetColor",
 		"**Type:** Procedural",
 		"**Identity:** Yes",
-		"**Features:** BlockIterator",
+		"**Effect:** local",
 		"#### Constructor Arguments",
 		"| re | plain | u8 |",
 		"| gr | plain | u8 |",
@@ -63,7 +71,6 @@ func TestGenerateDocProcedure(t *testing.T) {
 		}
 	}
 
-	// Should not have factory or fetcher sections
 	if strings.Contains(doc, "## BuilderFactory Nodes") {
 		t.Error("unexpected BuilderFactory section")
 	}
@@ -73,10 +80,13 @@ func TestGenerateDocProcedure(t *testing.T) {
 }
 
 func TestGenerateDocFactory(t *testing.T) {
+	absType := ir.NewAbstractType(n("widgetText"))
+
 	mb := idl.NewMethodBuilder()
 	mb.BeginMethod(n("setWidth")).Arg(n("width"), ctabb.F32).EndMethod()
 	mb.BeginMethod(n("setHeight")).Arg(n("height"), ctabb.F32).EndMethod()
-	mb.BeginMethod(n("setLabel")).Arg(n("text"), ctabb.S).EndMethod()
+	mb.BeginMethod(n("setLabel")).Arg(n("text"), ctabb.S).EvaluatedArg(n("rich"), absType).EndMethod()
+	mb.BeginMethod(n("internalTint")).Unexported().Arg(n("col"), ctabb.U32).AsColor().EndMethod()
 
 	returnType := ir.NewConcreteType(n("myWidgetResponse"))
 
@@ -84,35 +94,39 @@ func TestGenerateDocFactory(t *testing.T) {
 		WithIdentityId(true).
 		WithSettingImmediate(true).
 		WithSettingRetained(true).
+		WithEffect(ir.EffectHost).
 		WithReturnType(returnType).
 		AddArguments(idl.NewArgumentsBuilder().
 			PlainArg(n("label"), ctabb.S).
 			PlainArg(n("width"), ctabb.F32).
+			PlainArg(n("tint"), ctabb.U32).AsColor().
 			Build()).
 		AddMethods(mb.Build()...).
 		WithDeferredBlockMap("cells", ctabb.U64, ctabb.U32).
 		Build()
 
 	var buf bytes.Buffer
-	err := GenerateDoc(&buf, []ir.NodeI{factory}, newTracker())
-	if err != nil {
+	if err := GenerateDoc(&buf, []ir.NodeI{factory}); err != nil {
 		t.Fatalf("GenerateDoc: %v", err)
 	}
 	doc := buf.String()
 
 	checks := []string{
-		"| MyWidget | BuilderFactory | Yes | 2 | 0 | 3 | Immediate, Retained |",
+		"| MyWidget | BuilderFactory | Yes | 3 | 0 | 4 | Immediate, Retained |",
 		"## BuilderFactory Nodes",
 		"### MyWidget",
 		"**Type:** BuilderFactory",
 		"**Identity:** Yes",
 		"**Features:** Immediate, Retained",
+		"**Effect:** host",
 		"| label | plain | s |",
 		"| width | plain | f32 |",
+		"| tint | plain | u32 [@color] |",
 		"#### Builder Methods",
 		"**SetWidth**(width: f32)",
 		"**SetHeight**(height: f32)",
-		"**SetLabel**(text: s)",
+		"**SetLabel**(text: s, rich: WidgetText)",
+		"**internalTint**(col: u32 [@color]) *(unexported)*",
 		"#### Deferred Block Maps",
 		"**Cells** — keys: (u64, u32)",
 		"#### Return Type",
@@ -125,6 +139,24 @@ func TestGenerateDocFactory(t *testing.T) {
 	}
 }
 
+func TestGenerateDocIdentityReference(t *testing.T) {
+	proc := idl.NewProceduralNode(n("focusWidget")).
+		WithIdentityIdReference().
+		Build()
+
+	var buf bytes.Buffer
+	if err := GenerateDoc(&buf, []ir.NodeI{proc}); err != nil {
+		t.Fatalf("GenerateDoc: %v", err)
+	}
+	doc := buf.String()
+	if !strings.Contains(doc, "| FocusWidget | Procedural | Reference |") {
+		t.Errorf("summary should report Reference identity:\n%s", doc)
+	}
+	if !strings.Contains(doc, "**Identity:** Reference") {
+		t.Errorf("detail should report Reference identity:\n%s", doc)
+	}
+}
+
 func TestGenerateDocFetcher(t *testing.T) {
 	fetcher := idl.NewFetcherNode(n("fetchCounters")).
 		AddReturnValue(n("count"), ctabb.U64).
@@ -132,8 +164,7 @@ func TestGenerateDocFetcher(t *testing.T) {
 		Build()
 
 	var buf bytes.Buffer
-	err := GenerateDoc(&buf, []ir.NodeI{fetcher}, newTracker())
-	if err != nil {
+	if err := GenerateDoc(&buf, []ir.NodeI{fetcher}); err != nil {
 		t.Fatalf("GenerateDoc: %v", err)
 	}
 	doc := buf.String()
@@ -174,13 +205,11 @@ func TestGenerateDocSummaryTable(t *testing.T) {
 		Build()
 
 	var buf bytes.Buffer
-	err := GenerateDoc(&buf, []ir.NodeI{proc, factory, fetcher}, newTracker())
-	if err != nil {
+	if err := GenerateDoc(&buf, []ir.NodeI{proc, factory, fetcher}); err != nil {
 		t.Fatalf("GenerateDoc: %v", err)
 	}
 	doc := buf.String()
 
-	// Verify all three appear in the summary table
 	if !strings.Contains(doc, "| SetColor | Procedural |") {
 		t.Error("summary missing SetColor")
 	}
@@ -191,7 +220,6 @@ func TestGenerateDocSummaryTable(t *testing.T) {
 		t.Error("summary missing FetchState")
 	}
 
-	// Verify summary comes before detail sections
 	summaryIdx := strings.Index(doc, "## Summary")
 	factoryIdx := strings.Index(doc, "## BuilderFactory Nodes")
 	procIdx := strings.Index(doc, "## Procedural Nodes")
@@ -207,7 +235,6 @@ func TestGenerateDocSummaryTable(t *testing.T) {
 }
 
 func TestGenerateDocMixedNodes(t *testing.T) {
-	// Multiple nodes of each type
 	proc1 := idl.NewProceduralNode(n("doA")).Build()
 	proc2 := idl.NewProceduralNode(n("doB")).
 		WithIdentityId(true).
@@ -229,20 +256,17 @@ func TestGenerateDocMixedNodes(t *testing.T) {
 	nodes := []ir.NodeI{proc1, factory1, proc2, fetcher1, fetcher2}
 
 	var buf bytes.Buffer
-	err := GenerateDoc(&buf, nodes, newTracker())
-	if err != nil {
+	if err := GenerateDoc(&buf, nodes); err != nil {
 		t.Fatalf("GenerateDoc: %v", err)
 	}
 	doc := buf.String()
 
-	// All 5 nodes should appear in summary
 	for _, name := range []string{"DoA", "DoB", "WidgetX", "FetchA", "FetchB"} {
 		if !strings.Contains(doc, "| "+name+" |") {
 			t.Errorf("summary missing %s", name)
 		}
 	}
 
-	// Grouped sections should exist
 	if !strings.Contains(doc, "## BuilderFactory Nodes") {
 		t.Error("missing BuilderFactory section")
 	}
@@ -253,7 +277,6 @@ func TestGenerateDocMixedNodes(t *testing.T) {
 		t.Error("missing Fetcher section")
 	}
 
-	// Both procedures should be in the Procedural section
 	procSection := doc[strings.Index(doc, "## Procedural Nodes"):]
 	if !strings.Contains(procSection, "### DoA") {
 		t.Error("missing DoA in Procedural section")
@@ -261,13 +284,9 @@ func TestGenerateDocMixedNodes(t *testing.T) {
 	if !strings.Contains(procSection, "### DoB") {
 		t.Error("missing DoB in Procedural section")
 	}
-
-	// DoB should have argument table
 	if !strings.Contains(doc, "| xc | plain | i32 |") {
 		t.Error("missing arg xc for DoB")
 	}
-
-	// FetchB should have return value table
 	if !strings.Contains(doc, "| result | s |") {
 		t.Error("missing return value for FetchB")
 	}
@@ -284,34 +303,29 @@ func TestGenerateDocEvaluatedArgs(t *testing.T) {
 		Build()
 
 	var buf bytes.Buffer
-	err := GenerateDoc(&buf, []ir.NodeI{factory}, newTracker())
-	if err != nil {
+	if err := GenerateDoc(&buf, []ir.NodeI{factory}); err != nil {
 		t.Fatalf("GenerateDoc: %v", err)
 	}
 	doc := buf.String()
 
-	// Plain and evaluated args should both appear
 	if !strings.Contains(doc, "| truncate | plain | b |") {
 		t.Errorf("missing plain arg:\n%s", doc)
 	}
 	if !strings.Contains(doc, "| content | evaluated | Atoms (abstract) |") {
 		t.Errorf("missing evaluated arg:\n%s", doc)
 	}
-	// Summary should show 1 plain, 1 eval
 	if !strings.Contains(doc, "| LabelAtoms | BuilderFactory | No | 1 | 1 | 0 |") {
 		t.Errorf("summary counts wrong:\n%s", doc)
 	}
 }
 
 func TestGenerateDocEmptyFactory(t *testing.T) {
-	// Factory with no methods, no args, no deferred blocks, no return type
 	factory := idl.NewBuilderFactoryNode(n("empty")).
 		WithSettingImmediate(true).
 		Build()
 
 	var buf bytes.Buffer
-	err := GenerateDoc(&buf, []ir.NodeI{factory}, newTracker())
-	if err != nil {
+	if err := GenerateDoc(&buf, []ir.NodeI{factory}); err != nil {
 		t.Fatalf("GenerateDoc: %v", err)
 	}
 	doc := buf.String()
@@ -319,7 +333,6 @@ func TestGenerateDocEmptyFactory(t *testing.T) {
 	if !strings.Contains(doc, "### Empty") {
 		t.Error("missing heading")
 	}
-	// Should NOT have these sections
 	if strings.Contains(doc, "#### Constructor Arguments") {
 		t.Error("unexpected Constructor Arguments for empty factory")
 	}
@@ -331,5 +344,14 @@ func TestGenerateDocEmptyFactory(t *testing.T) {
 	}
 	if strings.Contains(doc, "#### Return Type") {
 		t.Error("unexpected Return Type for empty factory")
+	}
+}
+
+func TestGenerateDoc_PropagatesDetailSectionWriteError(t *testing.T) {
+	proc := idl.NewProceduralNode(n("ping")).Build()
+	// Summary table takes ~9 writes; failing at write 10 hits the detail section.
+	fw := &failAfterWriter{limit: 10}
+	if err := GenerateDoc(fw, []ir.NodeI{proc}); err == nil {
+		t.Fatal("expected GenerateDoc to propagate write error in detail sections")
 	}
 }

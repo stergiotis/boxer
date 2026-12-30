@@ -27,6 +27,8 @@ import (
 //	inherent_p_lo, inherent_p_hi, inherent_impact_lo, inherent_impact_hi
 //	                        optional, numeric, all four or none — the same
 //	                        before controls; a NULL row has no inherent rating
+//	appetite                optional, numeric — the expected annual loss the risk
+//	                        may carry, in the impact's unit; NULL for none stated
 //
 // Two numeric ranges cannot be told apart from a schema, so the pane asks for
 // one `AS` per column instead of guessing which is likelihood. The impact
@@ -42,6 +44,7 @@ const (
 	riskImpactLoCol = "impact_lo"
 	riskImpactHiCol = "impact_hi"
 	riskInhPrefix   = "inherent_"
+	riskAppetiteCol = "appetite"
 	// riskMaxRows bounds the fold. A matrix is a tens-of-risks picture; past
 	// a few hundred the dots are one blot. The excess is dropped and counted
 	// in the status line.
@@ -68,6 +71,7 @@ type riskMatrixClaim struct {
 	idCol, nameCol int
 	residual       [4]int
 	inherent       [4]int // all -1 when the result carries none
+	appetiteCol    int
 	// impact is the unit the impact columns declare.
 	impact columnUnit
 	selRow int64
@@ -146,6 +150,8 @@ func resolveRiskMatrixColumns(schema *arrow.Schema) (k riskMatrixClaim, reason s
 		idCol:   fieldIndexByLabel(schema, riskIdCol),
 		nameCol: fieldIndexByLabel(schema, riskNameCol),
 		selRow:  -1,
+
+		appetiteCol: fieldIndexByLabel(schema, riskAppetiteCol),
 	}
 	for i, name := range riskResidualCols {
 		k.residual[i] = fieldIndexByLabel(schema, name)
@@ -170,6 +176,9 @@ func resolveRiskMatrixColumns(schema *arrow.Schema) (k riskMatrixClaim, reason s
 	if present > 0 {
 		cols = append(cols, k.inherent[:]...)
 	}
+	if k.appetiteCol >= 0 {
+		cols = append(cols, k.appetiteCol)
+	}
 	for _, ci := range cols {
 		if f := schema.Field(ci); !isRiskNumberType(f.Type) {
 			return k, fmt.Sprintf("Column `%s` must be numeric; it is %s.", f.Name, f.Type)
@@ -182,11 +191,15 @@ func resolveRiskMatrixColumns(schema *arrow.Schema) (k riskMatrixClaim, reason s
 // riskImpactUnit is the one unit the impact columns share. A column without
 // one beside a column with one is a disagreement, not a default: a matrix that
 // labels the lot in euros because one column said so would be claiming what
-// the query did not.
+// the query did not. An appetite is a yearly loss in that unit, so it is held
+// to the same rule.
 func riskImpactUnit(schema *arrow.Schema, k riskMatrixClaim, hasInherent bool) (u columnUnit, reason string) {
 	cols := []int{k.residual[2], k.residual[3]}
 	if hasInherent {
 		cols = append(cols, k.inherent[2], k.inherent[3])
+	}
+	if k.appetiteCol >= 0 {
+		cols = append(cols, k.appetiteCol)
 	}
 	first := ""
 	for i, ci := range cols {
@@ -201,7 +214,11 @@ func riskImpactUnit(schema *arrow.Schema, k riskMatrixClaim, hasInherent bool) (
 			continue
 		}
 		if !cu.same(u) {
-			return columnUnit{}, fmt.Sprintf("The impact columns must share one unit: `%s` has %s, `%s` has %s.", first, u, label, cu)
+			what := "The impact columns"
+			if ci == k.appetiteCol {
+				what = "The impact columns and the appetite"
+			}
+			return columnUnit{}, fmt.Sprintf("%s must share one unit: `%s` has %s, `%s` has %s.", what, first, u, label, cu)
 		}
 	}
 	return u, ""
@@ -266,6 +283,14 @@ func (inst *RiskMatrixDriver) rebuild(rec arrow.RecordBatch, schema *arrow.Schem
 		}
 		m.PLo, m.PHi = append(m.PLo, res[0]), append(m.PHi, res[1])
 		m.ImpactLo, m.ImpactHi = append(m.ImpactLo, res[2]), append(m.ImpactHi, res[3])
+		if k.appetiteCol >= 0 {
+			// An appetite that is no positive amount is one not stated.
+			a, has := numericCellValue(rec.Column(k.appetiteCol), row)
+			if !has || !(a > 0) || math.IsInf(a, 1) {
+				a = math.NaN()
+			}
+			m.Appetite = append(m.Appetite, a)
+		}
 		if hasInh {
 			inh, whole := pair(k.inherent, row)
 			if !whole {
@@ -318,7 +343,14 @@ func (inst *RiskMatrixDriver) render(rec arrow.RecordBatch, schema *arrow.Schema
 
 func (inst *RiskMatrixDriver) statusLine() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d risks", inst.model.Len())
+	n := inst.model.Len()
+	fmt.Fprintf(&b, "%d %s", n, plural(n, "risk", "risks"))
+	if outside, of := inst.model.AppetiteCount(); of > 0 {
+		fmt.Fprintf(&b, " · %d outside appetite", outside)
+		if of < n {
+			fmt.Fprintf(&b, " · %d with no appetite stated", n-of)
+		}
+	}
 	if inst.model.HasInherent() {
 		b.WriteString(" · with inherent ratings")
 	}
@@ -326,7 +358,7 @@ func (inst *RiskMatrixDriver) statusLine() string {
 		b.WriteString(" · impact in " + inst.impact.unit)
 	}
 	if inst.skipped > 0 {
-		fmt.Fprintf(&b, " · %s rows skipped (a likelihood or impact that is not a positive number)", humanize.Comma(inst.skipped))
+		fmt.Fprintf(&b, " · %s %s skipped (a likelihood or impact that is not a positive number)", humanize.Comma(inst.skipped), plural(int(inst.skipped), "row", "rows"))
 	}
 	if inst.truncated > 0 {
 		fmt.Fprintf(&b, " · %s more rows not shown (the matrix caps at %d)", humanize.Comma(inst.truncated), riskMaxRows)

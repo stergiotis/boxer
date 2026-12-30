@@ -200,7 +200,7 @@ func TestProfileCommandsRefuseAndSettle(t *testing.T) {
 	require.True(t, settled)
 	row, err := buscodec.Decode[ProfileRow](raw)
 	require.NoError(t, err)
-	assert.Equal(t, ProfileRow{Kind: "heap", Label: "Heap", Alias: "pprof_heap", Revision: 7, Rows: 3}, row)
+	assert.Equal(t, ProfileRow{Kind: "heap", Label: "heap", Alias: "pprof_heap", Revision: 7, Rows: 3}, row)
 
 	// A failed run settles with its error.
 	require.True(t, e.job.Start(nil, bgjob.Spec{Kind: "test"}, func(ctx context.Context) (*profileCapture, error) {
@@ -257,13 +257,13 @@ func TestTheEngineAttributesEachWriter(t *testing.T) {
 	assert.Equal(t, "task:t", w.eng.Writer(resView))
 	assert.True(t, s.IsPaused())
 
-	// The Freeze button and the interval buttons are the person's, through
-	// the same commands; the edge of the clamp is reached, never refused.
+	// The Freeze button and the intervals of the Time menu are the person's, through
+	// the same commands.
 	w.frame(func() { w.inst.freezeGesture(s, false) })
 	assert.Equal(t, opwire.WriterPerson, w.eng.Writer(resView))
 	assert.False(t, s.IsPaused())
 	s.SetInterval(200 * time.Millisecond)
-	w.frame(func() { w.inst.intervalGesture(s, -intervalStep) })
+	w.frame(func() { w.inst.intervalGesture(s, 100*time.Millisecond) })
 	assert.Equal(t, 100*time.Millisecond, s.Interval())
 	log := w.eng.Log()
 	assert.Equal(t, opSetInterval, log[len(log)-1].Op)

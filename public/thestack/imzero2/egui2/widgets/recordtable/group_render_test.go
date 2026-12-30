@@ -1,8 +1,10 @@
 package recordtable
 
 import (
+	"bytes"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 	"github.com/stretchr/testify/assert"
@@ -114,4 +116,131 @@ func TestFormatAgg(t *testing.T) {
 	third.addLeaf(0, true)
 	third.addLeaf(0, true)
 	assert.Equal(t, "0.333", FormatAgg(AggMean, third))
+}
+
+// Under PaneWidth, hiding an earlier column via Column.From must neither break
+// GroupOrder.AggColumn (indexed in the host's Columns) nor look up the wrong
+// column's aggregate when drawing group cells.
+func TestRenderGridGroupedPaneWidthKeepsHostColumns(t *testing.T) {
+	take, reset := egui2test.InstallRecording()
+	t.Cleanup(reset)
+	rec := groupRec(t, []int64{1, 1, 2}, []string{"/a", "/b", "/a"}, []float64{111, 222, 77})
+	defer rec.Release()
+
+	var groups GroupState
+	groups.SetLevels([]GroupLevel{{
+		Arrow: colEnt,
+		Order: GroupOrder{ByAgg: true, AggColumn: colVal},
+	}})
+
+	cols := []Column{
+		{Arrow: colEnt},
+		{Arrow: colPath, From: 900}, // hidden at PaneWidth 400
+		{Arrow: colVal, Agg: AggSum},
+	}
+	var st State
+	in := Input{
+		Ids: c.NewWidgetIdStack(), ScopeKey: "gp", Record: rec, Columns: cols,
+		Groups: &groups, PaneWidth: 400, State: &st,
+	}
+	res := frame(in)
+	require.NoError(t, res.Err)
+	assert.Equal(t, "v2 .2 v1 .0 .1", draw(groups.Layout()), "ordered by host column 2 sums: 77 before 333")
+	recording := take()
+	assert.True(t, bytes.Contains(recording, []byte("333")), "drawn column 1 emits host column 2's built-in sum 333")
+}
+
+// Numeric headers and group aggregates align right on the very first frame,
+// including when every group starts folded so no leaf cells render, and
+// computed columns sample their Cell callback up front.
+func TestRenderGridRightAlignsFromFirstFrameAndWhenCollapsed(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	rec := groupRec(t, []int64{1, 2}, []string{"/a", "/b"}, []float64{10, 20})
+	defer rec.Release()
+
+	var groups GroupState
+	groups.SetLevels([]GroupLevel{{Arrow: colEnt}})
+	groups.CollapseAll()
+
+	cols := []Column{
+		{Arrow: colEnt},
+		{Arrow: colPath},
+		{Arrow: colVal, Agg: AggSum},
+		{Arrow: colVal, Header: "mid", Align: AlignCenter, Agg: AggMean},
+		{Arrow: -1, Header: "calc", Cell: func(row int64) Cell { return Cell{Text: "99", RightAlign: true} }},
+	}
+	var st State
+	in := Input{
+		Ids: c.NewWidgetIdStack(), ScopeKey: "ra", Record: rec, Columns: cols,
+		Groups: &groups, State: &st,
+	}
+	res := frame(in)
+	require.NoError(t, res.Err)
+	assert.Equal(t, []AlignE{AlignRight, AlignLeft, AlignRight, AlignCenter, AlignRight}, st.align)
+}
+
+func TestGroupStripeParityDensityAndBandHover(t *testing.T) {
+	restoreDensity := styletokens.ActiveDensity()
+	t.Cleanup(func() { styletokens.SetActiveDensity(restoreDensity) })
+
+	assert.Equal(t, float32(16), RowHeight(styletokens.DensityTight))
+	assert.Equal(t, DefaultRowHeight, RowHeight(styletokens.DensityStandard))
+	assert.Equal(t, float32(22), RowHeight(styletokens.DensityRoomy))
+
+	take, reset := egui2test.InstallRecording()
+	t.Cleanup(reset)
+
+	// ent 1 has 2 leaves (band at line 0, leaves at 1, 2);
+	// ent 2 has 2 leaves (band at line 3 — odd line! — leaves at 4, 5).
+	// Under per-group parity, the first leaf under BOTH bands (lines 1 and 4)
+	// must be unstriped, and the second leaf (lines 2 and 5) striped.
+	longSeg := "/very_long_nested_group_segment_name_that_clips/leaf"
+	rec := groupRec(t, []int64{1, 1, 2, 2}, []string{longSeg, longSeg, "/b/x", "/b/y"}, []float64{1, 2, 3, 4})
+	defer rec.Release()
+
+	var groups GroupState
+	groups.SetLevels([]GroupLevel{{Arrow: colEnt}, {Segments: segments(rec)}})
+	lay, err := groups.LayoutFor(rec, nil, rec.NumRows(), nil)
+	require.NoError(t, err)
+	for i, ln := range lay.Lines {
+		if ln.IsGroup() {
+			assert.False(t, ln.striped, "group line %d is never striped", i)
+		}
+	}
+	// Find the two leaf pairs under each subgroup and verify [false, true] parity.
+	var leafStripes []bool
+	for _, ln := range lay.Lines {
+		if !ln.IsGroup() {
+			leafStripes = append(leafStripes, ln.striped)
+		}
+	}
+	assert.Equal(t, []bool{false, true, false, true}, leafStripes, "first leaf under every band starts unstriped")
+
+	// Narrow column 0 with an aggregate on column 1 clips the nested band label
+	// and emits a HoverText carrying the full ancestor path + leaf count.
+	cols := []Column{
+		{Arrow: colEnt, Width: 60, NoFit: true},
+		{Arrow: colVal, Width: 80, NoFit: true, Agg: AggSum},
+	}
+	var st State
+	in := Input{
+		Ids: c.NewWidgetIdStack(), ScopeKey: "sh", Record: rec, Columns: cols,
+		Groups: &groups, NoRowNumbers: true, State: &st,
+	}
+
+	styletokens.SetActiveDensity(styletokens.DensityStandard)
+	require.NoError(t, frame(in).Err)
+	stdBytes := take()
+	assert.True(t, bytes.Contains(stdBytes, []byte("1 / very_long_nested_group_segment_name_that_clips (2)")),
+		"clipped nested band carries full key path and count on hover")
+
+	// Switching to Tight density suppresses leaf stripe row blocks (fewer bytes emitted).
+	styletokens.SetActiveDensity(styletokens.DensityStandard)
+	require.NoError(t, frame(in).Err)
+	stdSteady := take()
+
+	styletokens.SetActiveDensity(styletokens.DensityTight)
+	require.NoError(t, frame(in).Err)
+	tightSteady := take()
+	assert.Less(t, len(tightSteady), len(stdSteady), "Tight density omits zebra stripe frames")
 }

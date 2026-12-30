@@ -452,7 +452,7 @@ func TestSetBus_PersistStorageEndToEnd(t *testing.T) {
 	// that Set/Get/Delete round-trip through the bus.
 	reg := app.NewRegistry()
 	m := mkManifest("github.com/example/test.persist")
-	m.PersistedKeys = []string{"selectedTab"}
+	m.PersistedKeys = []string{"selectedTab", "neverSet"}
 	require.NoError(t, reg.Register(&counterApp{manifest: m}))
 
 	bus := inprocbus.NewInst(zerolog.Nop())
@@ -478,10 +478,14 @@ func TestSetBus_PersistStorageEndToEnd(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, []byte("editor"), got)
 
-	// Missing key returns found=false, no error.
+	// Missing declared key returns found=false, no error.
 	_, found, err = storage.Get(t.Context(), "neverSet")
 	require.NoError(t, err)
 	assert.False(t, found)
+
+	// Undeclared key is denied at the bus capability boundary.
+	_, _, err = storage.Get(t.Context(), "undeclaredKey")
+	require.ErrorIs(t, err, inprocbus.ErrPermissionViolation)
 
 	// Delete then Get → found=false.
 	require.NoError(t, storage.Delete(t.Context(), "selectedTab"))

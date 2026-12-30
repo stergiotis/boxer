@@ -507,7 +507,7 @@ func (inst *App) replaceDocument(d newDocument) {
 	inst.saved = d.text
 	inst.caretToTop()
 	inst.readName, inst.readFromSnapshot = d.name, d.snapshot != nil
-	inst.nbHand.name = ""
+	inst.nbHand.name, inst.nbHand.book, inst.nbHand.bookPath = "", "", ""
 	inst.snapRef = d.snapshot
 	inst.setSnapshotImages(d.images)
 	inst.follow, inst.followActive = d.follow, d.follow != nil

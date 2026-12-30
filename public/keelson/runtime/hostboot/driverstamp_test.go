@@ -3,12 +3,15 @@ package hostboot
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/config/env/envtest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
+	"github.com/stergiotis/boxer/public/keelson/runtime/windowhost"
 	"github.com/stergiotis/boxer/public/observability/runinfo"
 )
 
@@ -51,4 +54,24 @@ func TestBoot_ATakeTheRowCannotCarryRefusesTheBoot(t *testing.T) {
 	rt, err := Boot(context.Background(), minimalOptions(t, newTestRegistry(t)))
 	assert.Nil(t, rt)
 	assert.ErrorContains(t, err, "driver stamp")
+}
+
+// A run a scene launched is told apart from a person's (ADR-0444 §SD2).
+func TestStampDriver_AScene(t *testing.T) {
+	var row factsstore.RuntimeStartRow
+	stampDriver(&row, runinfo.BenchTake{}, "appcenter")
+	assert.Equal(t, factsstore.DriverScene, row.Driver)
+	assert.Equal(t, "appcenter", row.DriverJob)
+
+	row = factsstore.RuntimeStartRow{}
+	stampDriver(&row, runinfo.BenchTake{Job: "s/t/1"}, "appcenter")
+	assert.Equal(t, factsstore.DriverBench, row.Driver, "a take a scene drives is the take's")
+	assert.Equal(t, "s/t/1", row.DriverJob)
+}
+
+func TestWindowUseRow(t *testing.T) {
+	assert.Equal(t, trail.WindowUse{}, windowUseRow(windowhost.WindowUse{Key: 1, AppId: "a", At: time.Now()}), "no input is no time, not 1970")
+	at := time.UnixMilli(1_800_000_000_123)
+	assert.Equal(t, trail.WindowUse{ActiveMs: 1500, LastInputMs: 1_800_000_000_123, Commands: []string{"a", "b"}, CommandCounts: []uint64{1, 2}},
+		windowUseRow(windowhost.WindowUse{Active: 1500 * time.Millisecond, LastInput: at, Commands: []windowhost.CommandUse{{Name: "a", Count: 1}, {Name: "b", Count: 2}}}))
 }

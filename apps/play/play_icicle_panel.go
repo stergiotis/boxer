@@ -2,13 +2,12 @@ package play
 
 import (
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/dustin/go-humanize"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/icicle"
@@ -157,6 +156,7 @@ type IcicleDriver struct {
 	colorBy    icicleview.ColorModeE
 	prune      iciclePruneE
 	hideLabels bool
+	static     bool
 
 	// Tree cache: the result identity (the executed timestamp, the same
 	// freshness token the pager, World and Kanban use) plus the schema the
@@ -179,7 +179,7 @@ type IcicleDriver struct {
 	layoutKey icicleLayoutKey
 	layoutErr error
 	// resetView is raised for exactly one frame whenever the layout is
-	// recomputed. implot retains a plot's ranges per plot id and applies the
+	// recomputed, and by the "Whole tree" button. implot retains a plot's ranges per plot id and applies the
 	// initial limits CondOnce, so a new tree — or the same tree pruned, or
 	// flipped — would otherwise be viewed through the previous one's value
 	// window (ADR-0160 §SD3).
@@ -200,6 +200,11 @@ type IcicleDriver struct {
 	// PanelI Render signature carries no result metadata (the World pane's
 	// noteExecuted handoff).
 	pendingExecuted time.Time
+
+	// valueGloss is how the `value` column is written, set before dispatch as
+	// the timestamp is; glossRes is the cache it is resolved through.
+	valueGloss amountGloss
+	glossRes   glossResolution
 }
 
 // NewIcicleDriver builds the driver. It takes no client: unlike Sankey and
@@ -210,6 +215,13 @@ func NewIcicleDriver(ids *c.WidgetIdStack) (inst *IcicleDriver) {
 
 // noteExecuted hands the driver the active result's freshness token before
 // dispatch; the tree cache keys on it.
+// valueText writes an amount of the value column. A gloss goes before the
+// result's `unit`: it says what the number is, and that only what to put after
+// it.
+func (inst *IcicleDriver) valueText(v float64) string {
+	return amountText(inst.valueGloss.format, v, inst.stats.unit)
+}
+
 func (inst *IcicleDriver) noteExecuted(t time.Time) { inst.pendingExecuted = t }
 
 // iciclePanel is the PanelI face. Acceptance is schema-only and cheap — it runs
@@ -301,9 +313,13 @@ func (inst *IcicleDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, cl
 	// the room left for the next widget, so anything drawn underneath would be
 	// pushed past the fold and hold a scrollbar open — which narrows the pane,
 	// which resizes the plot.
-	renderReadoutWithHint(inst.pointerLine(inst.hover), "hover a frame, click to zoom the value axis to it and pin it; "+
-		"double-click fits the whole tree, drag scrolls the depth — over the plot the wheel is the plot's, "+
-		"elsewhere it scrolls the pane")
+	if inst.static {
+		renderPictureNote(inst.statusNotes())
+	} else {
+		renderAreaReadout(inst.pointerLine(inst.hover), "Hover a frame for its value and shares. Click it to fit it to the width and pin it, "+
+			"click it again to see the whole tree. Drag scrolls the depth. Over the plot the wheel zooms, "+
+			"elsewhere it scrolls the pane.")
+	}
 
 	// Fill the pane. The height used to be a fixed 0.31 of the width, measured
 	// off a tour capture of one leaf, because the pane's own height was
@@ -314,7 +330,9 @@ func (inst *IcicleDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, cl
 	// tall it is and a taller one buys what this form spends height on: more
 	// depth rows above the fold, since the axis holds them at RowPx and scrolls
 	// the rest.
-	c.Separator().Horizontal().Send()
+	if !inst.static {
+		c.Separator().Horizontal().Send()
+	}
 	if availW, availH, ok := c.CapturePaneSize(icicleIDSalt ^ inst.idSeed ^ 0x1); ok {
 		inst.paneW, inst.paneH = availW, availH
 	}
@@ -326,12 +344,24 @@ func (inst *IcicleDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, cl
 	// Probe returned before drawing, so anything passed here is dead. The
 	// driver's copy exists for the readout line above, which is drawn before
 	// this call and so reads last frame's.
-	hover, click, clicked := inst.renderer.Show(inst.ids, "frames##playicicle", w, h, inst.layout, icicleview.Opts{
+	axisName := inst.stats.unit
+	notation := inst.valueGloss.notation()
+	if inst.valueGloss.format != nil {
+		// The ticks carry the unit where the gloss has a way of writing them.
+		axisName = ""
+		if notation == nil {
+			axisName = hierValueCol
+		}
+	}
+	hover, click, clicked := inst.renderer.Show(inst.ids, "##playicicle", w, h, inst.layout, icicleview.Opts{
 		Color:      inst.colorBy,
 		Selected:   inst.selected,
 		HideLabels: inst.hideLabels,
-		XLabel:     inst.stats.unit,
+		XLabel:     axisName,
 		ResetView:  reset,
+
+		FormatValue:   inst.valueText,
+		ValueNotation: notation,
 	})
 	inst.hover = hover
 	// Any click updates the pin, including one that landed on no frame — that is
@@ -461,6 +491,10 @@ func (inst *IcicleDriver) nodeAt(h icicleview.Hit) *icicle.Node {
 	return &inst.layout.Nodes[i]
 }
 
+// icicleControlsOneRowPx is about the pane width at which the whole control
+// row fits at the default density. The row wraps on its own past it.
+const icicleControlsOneRowPx = 1060
+
 // renderControls draws the orientation, order, colour and prune switches.
 // Changing one of the first three re-keys the layout cache, so the next frame
 // re-lays-out; the colour and label switches are draw-time only and do not.
@@ -483,8 +517,12 @@ func (inst *IcicleDriver) nodeAt(h icicleview.Hit) *icicle.Node {
 // control rows, which is how it was found — and how the Flow, Network and
 // Sankey panels were then found to have it too.
 func (inst *IcicleDriver) renderControls() {
+	if inst.static {
+		return
+	}
 	gap := styletokens.GapSections(styletokens.ActiveDensity())
-	for range c.HorizontalTop().KeepIter() {
+	narrow := inst.paneW > 0 && inst.paneW < icicleControlsOneRowPx
+	for range c.HorizontalWrapped().KeepIter() {
 		selector.Segmented(inst.ids, "icicle-orient", &inst.orient).
 			Inline().
 			Style(selector.StyleSelectable).
@@ -509,18 +547,41 @@ func (inst *IcicleDriver) renderControls() {
 			Option(icicleview.ColorByLabel, "label").
 			Option(icicleview.ColorByDepth, "depth").
 			SendResp()
-		c.AddSpace(gap)
-		c.Label("prune").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
-		selector.Segmented(inst.ids, "icicle-prune", &inst.prune).
-			Inline().
-			Style(selector.StyleSelectable).
-			Option(iciclePruneOff, "off").
-			Option(iciclePruneTenth, "0.1%").
-			Option(iciclePrunePercent, "1%").
-			SendResp()
-		c.AddSpace(gap)
-		c.Checkbox(inst.ids.PrepareStr("icicle-hidelabels"), inst.hideLabels, "hide labels").
-			SendRespVal(&inst.hideLabels)
+		if !narrow {
+			c.AddSpace(gap)
+			inst.renderViewControls(gap)
+		}
+	}
+	// A row of its own when one is not enough: left to the wrapping, the break
+	// falls between a caption and its options.
+	if narrow {
+		for range c.HorizontalWrapped().KeepIter() {
+			inst.renderViewControls(gap)
+		}
+	}
+}
+
+// renderViewControls draws the second half of the control row: what is left
+// out of the picture, and the way back to the whole of it.
+func (inst *IcicleDriver) renderViewControls(gap float32) {
+	c.Label("prune").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
+	selector.Segmented(inst.ids, "icicle-prune", &inst.prune).
+		Inline().
+		Style(selector.StyleSelectable).
+		Option(iciclePruneOff, "off").
+		Option(iciclePruneTenth, "0.1%").
+		Option(iciclePrunePercent, "1%").
+		SendResp()
+	c.AddSpace(gap)
+	c.Checkbox(inst.ids.PrepareStr("icicle-hidelabels"), inst.hideLabels, "hide labels").
+		SendRespVal(&inst.hideLabels)
+	c.AddSpace(gap)
+	for range c.EnabledUi(inst.renderer.Zoomed()).KeepIter() {
+		if c.Button(inst.ids.PrepareStr("icicle-whole"), c.Atoms().Text("Whole tree").Keep()).
+			HoverText("Zoom back out to the whole tree").
+			SendResp().HasPrimaryClicked() {
+			inst.resetView = true
+		}
 	}
 }
 
@@ -540,11 +601,11 @@ func (inst *IcicleDriver) pointerLine(hover icicleview.Hit) string {
 		}
 		var b strings.Builder
 		b.WriteString(icicleFramePath(lay, int(h.Node)))
-		fmt.Fprintf(&b, " — %s", icicleQty(n.Total, inst.stats.unit))
+		fmt.Fprintf(&b, " — %s", inst.valueText(n.Total))
 		if t := lay.Report.Total; t > 0 {
-			fmt.Fprintf(&b, " (%.1f%%)", 100*n.Total/t)
+			fmt.Fprintf(&b, " (%s)", humanfmt.Share(n.Total/t))
 		}
-		fmt.Fprintf(&b, " · self %s · depth %d", icicleQty(n.Self, inst.stats.unit), n.Depth)
+		fmt.Fprintf(&b, " · self %s · depth %d", inst.valueText(n.Self), n.Depth)
 		return b.String()
 	}
 	if s := describe(hover); s != "" {
@@ -589,16 +650,28 @@ const icicleFramePathRunes = 96
 // statusLine reports the tree's shape and everything the build or the layout
 // noticed but could not decide.
 func (inst *IcicleDriver) statusLine() string {
+	return inst.statusCounts() + inst.statusNotes()
+}
+
+// statusCounts is the shape that is drawn.
+func (inst *IcicleDriver) statusCounts() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s frames", humanize.Comma(int64(inst.stats.nodes)))
 	if lay := inst.layout; lay != nil {
-		fmt.Fprintf(&b, " · %d deep · %s total", lay.Report.Rows, icicleQty(lay.Report.Total, inst.stats.unit))
-		if lay.Report.Pruned > 0 {
-			fmt.Fprintf(&b, " · %s frame(s) pruned (%s)", humanize.Comma(int64(lay.Report.Pruned)),
-				icicleQty(lay.Report.PrunedValue, inst.stats.unit))
-		}
+		fmt.Fprintf(&b, " · %d deep · %s total", lay.Report.Rows, inst.valueText(lay.Report.Total))
 	}
 	fmt.Fprintf(&b, " · %s input", inst.stats.mode)
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: what it leaves
+// out of the result, or could not follow.
+func (inst *IcicleDriver) statusNotes() string {
+	var b strings.Builder
+	if lay := inst.layout; lay != nil && lay.Report.Pruned > 0 {
+		fmt.Fprintf(&b, " · %s frame(s) pruned (%s)", humanize.Comma(int64(lay.Report.Pruned)),
+			inst.valueText(lay.Report.PrunedValue))
+	}
 	if inst.stats.droppedPath > 0 {
 		fmt.Fprintf(&b, " · %s row(s) without a path", humanize.Comma(int64(inst.stats.droppedPath)))
 	}
@@ -634,27 +707,6 @@ func icicleReason(err error) string {
 	return truncateRunes(firstLineOf(err.Error()), 140)
 }
 
-// icicleQty formats a quantity for the status and pointer lines, suffixing the
-// unit when the result declared one. The job is only to keep a big total from
-// crowding the line out.
-func icicleQty(v float64, unit string) string {
-	var s string
-	switch av := math.Abs(v); {
-	case av >= 1e9:
-		s = strconv.FormatFloat(v/1e9, 'f', 1, 64) + "G"
-	case av >= 1e6:
-		s = strconv.FormatFloat(v/1e6, 'f', 1, 64) + "M"
-	case av >= 1e4:
-		s = strconv.FormatFloat(v/1e3, 'f', 1, 64) + "k"
-	default:
-		s = strconv.FormatFloat(v, 'g', 4, 64)
-	}
-	if unit != "" {
-		s += " " + unit
-	}
-	return s
-}
-
 // renderIcicleTab is the Icicle dock tab body (ADR-0160): the active result as
 // an icicle plot or a flamegraph. A plain PanelI observer with the same guards
 // as the World and Kanban tabs, plus the executed timestamp handed to the driver
@@ -675,7 +727,9 @@ func (inst *PlayApp) renderIcicleTab(rec arrow.RecordBatch, schema *arrow.Schema
 		return
 	}
 
-	inst.icicleDriver.noteExecuted(executed)
+	d := inst.icicleDriver
+	d.noteExecuted(executed)
+	d.valueGloss = inst.amountGlossOf(&d.glossRes, schema, hierValueCol).amountOnly()
 	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("icicle"), rec: rec, schema: schema, sig: inst.frameSig},
 	}

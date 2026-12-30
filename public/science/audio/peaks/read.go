@@ -38,7 +38,7 @@ func (inst *Pyramid) readableBins(level int32) (bins int64) {
 // level, channel or firstBin copies nothing.
 //
 // Safe from any goroutine, concurrently with the builder.
-func (inst *Pyramid) Query(level int32, firstBin int64, ch int, dstMin []int8, dstMax []int8) (n int) {
+func (inst *Pyramid) Query(level int32, firstBin int64, ch int, dstMin []int16, dstMax []int16) (n int) {
 	if level < 0 || level >= inst.levels || ch < 0 || ch >= int(inst.format.Channels) || firstBin < 0 {
 		return 0
 	}
@@ -77,7 +77,7 @@ func (inst *Pyramid) Query(level int32, firstBin int64, ch int, dstMin []int8, d
 // [0, Frames()]. Nothing is allocated.
 //
 // Safe from any goroutine, concurrently with the builder.
-func (inst *Pyramid) Columns(fromFrame int64, toFrame int64, ch int, dstMin []int8, dstMax []int8) (builtColumns int) {
+func (inst *Pyramid) Columns(fromFrame int64, toFrame int64, ch int, dstMin []int16, dstMax []int16) (builtColumns int) {
 	columns := min(len(dstMin), len(dstMax))
 	if columns == 0 || fromFrame < 0 || fromFrame >= inst.frames || toFrame <= fromFrame || ch < 0 || ch >= int(inst.format.Channels) {
 		return 0

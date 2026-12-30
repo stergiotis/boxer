@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/science/imaging/display"
 )
@@ -360,29 +361,7 @@ func ClippedText(share display.ClippedShare) string {
 	if !share.Exact {
 		about = "about "
 	}
-	return "clipped " + about + formatShare(share.Below) + " below, " + about + formatShare(share.Above) + " above"
-}
-
-// formatShare writes a share as a percentage with the decimals that show
-// its first significant digit, at least one for a share of a percent or
-// more; nothing but 0 is written as 0, and nothing but the whole as 100.
-func formatShare(share float64) string {
-	p := share * 100
-	switch {
-	case !(p > 0):
-		return "0 %"
-	case p >= 100:
-		return "100 %"
-	case p < 1e-6:
-		return "under 0.000001 %"
-	case p > 99:
-		// Enough decimals that what is not the whole does not read as it.
-		d := min(int(-math.Floor(math.Log10(100-p))), 6)
-		return strconv.FormatFloat(p, 'f', max(d, 1), 64) + " %"
-	case p >= 1:
-		return strconv.FormatFloat(p, 'f', 1, 64) + " %"
-	}
-	return strconv.FormatFloat(p, 'f', int(-math.Floor(math.Log10(p))), 64) + " %"
+	return "clipped " + about + humanfmt.Share(share.Below) + " below, " + about + humanfmt.Share(share.Above) + " above"
 }
 
 // clippedLine is the strip's statement of what is clipped, a composite's

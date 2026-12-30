@@ -71,9 +71,8 @@ type clickHouseTestClient struct {
 	httpCli  *http.Client
 }
 
-// newClickHouseTestClient takes the endpoint with or without a trailing slash
-// (the registry's example has none, CLICKHOUSE_URL's default has one); the
-// paths below are appended to it without one.
+// newClickHouseTestClient takes the endpoint with or without a trailing slash;
+// the paths below are appended to it without one.
 func newClickHouseTestClient(endpoint string) *clickHouseTestClient {
 	return &clickHouseTestClient{
 		endpoint: strings.TrimRight(endpoint, "/"),

@@ -57,6 +57,9 @@ func registry(t *testing.T) *app.Registry {
 	notebooklet := app.Manifest{Id: "github.com/x/apps/notebooklet/throughput", Display: "Throughput", Summary: "the throughput report, read live",
 		Kind: app.KindNotebooklet, Keywords: []string{"throughput"}, Surface: app.SurfaceWindowed, Topics: []app.TopicT{app.Topics()[0]}}
 	require.NoError(t, r.RegisterFactory(notebooklet, func() (app.AppI, error) { return nil, nil }))
+	demoApp := app.Manifest{Id: "github.com/x/apps/notebookdemo", Display: "Notebook Demo", Summary: "embedded notebook harness",
+		Kind: app.KindDemo, Keywords: []string{"harness"}, Surface: app.SurfaceWindowed, Topics: []app.TopicT{app.Topics()[0]}}
+	require.NoError(t, r.RegisterFactory(demoApp, func() (app.AppI, error) { return nil, nil }))
 	return r
 }
 
@@ -66,7 +69,7 @@ func serve(t *testing.T) *Client {
 	svc, err := NewService(t.Context(), bus, zerolog.Nop(), Config{Journal: AcceptAnyIntent{}, Registry: registry(t)})
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
-	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test: drive apps")))
+	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test.coordinator", "test: drive apps")))
 	cli.Timeout = 5 * time.Second
 	return cli
 }
@@ -75,7 +78,7 @@ func TestDescribeListsAgentOperationsWithoutSchemas(t *testing.T) {
 	cli := serve(t)
 	apps, err := cli.Describe(context.Background(), DescribeRequest{})
 	require.NoError(t, err)
-	require.Len(t, apps, 2, "an app without a catalog is listed too: it can be opened")
+	require.Len(t, apps, 2, "an app without a catalog is listed too: it can be opened; demos and book entries stay out of the unfiltered list")
 	assert.Equal(t, "Notes", apps[0].Display)
 	assert.Equal(t, "Plain", apps[1].Display)
 	assert.Empty(t, apps[1].Operations, "it has nothing to operate")
@@ -98,6 +101,11 @@ func TestDescribeListsAgentOperationsWithoutSchemas(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, found, 1, "a keyword finds a notebooklet")
 	assert.Equal(t, "Throughput", found[0].Display)
+	// A demo app likewise: omitted unfiltered, found when searched or named.
+	found, err = cli.Describe(context.Background(), DescribeRequest{Search: "harness"})
+	require.NoError(t, err)
+	require.Len(t, found, 1, "a keyword finds a demo app")
+	assert.Equal(t, "Notebook Demo", found[0].Display)
 	require.Len(t, apps[0].Operations, 1, "debug_dump is not exposed to agents")
 	op := apps[0].Operations[0]
 	assert.Equal(t, "set_note", op.Name)
@@ -160,7 +168,7 @@ func TestDescribeCarriesWhenToUseAndDirect(t *testing.T) {
 	svc, err := NewService(t.Context(), bus, zerolog.Nop(), Config{Journal: AcceptAnyIntent{}, Registry: r})
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
-	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test: drive apps")))
+	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test.coordinator", "test: drive apps")))
 	cli.Timeout = 5 * time.Second
 
 	apps, err := cli.Describe(context.Background(), DescribeRequest{})

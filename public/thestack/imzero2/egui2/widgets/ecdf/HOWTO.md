@@ -127,9 +127,10 @@ for _, m := range methods {
 
 Wire a hover-driven vertical crosshair on the plot plus a verbose,
 plain-language readout beneath it that describes the cursor's reading
-— `F_n(x)`, the nearest observation (or grid point), and the
-confidence interval with its provenance (exact family + calibration n,
-or the conservative DKW preview).
+— the share of the values at or below x, the nearest value of a raw
+sample, the band at x, and which band that is (exact family +
+calibration n, or the DKW preview). Set `Input.Format` to write the
+values in the readout as the host writes them elsewhere, with a unit.
 
 ```go
 in := ecdf.Input{Style: ecdf.Style{SeriesName: "p99-latency"}, Sorted: sample, Band: ecdf.BandExact}
@@ -137,7 +138,7 @@ in := ecdf.Input{Style: ecdf.Style{SeriesName: "p99-latency"}, Sorted: sample, B
 p := implot.Begin(ids, "##ecdf-p99", 600, 300)
 ch := ecdf.At(p, in)                    // reads the hover, computes F_n / band / nearest
 _ = ecdf.Paint(p, in)                   // band + ECDF polyline
-ecdf.PaintCrosshair(p, in.Style, ch)    // vertical crosshair; no-op when !ch.Valid
+ecdf.PaintCrosshair(p, in.Style, ch)    // line, dot on the curve, the band there; no-op when !ch.Valid
 p.End()
 
 ecdf.WriteStatusLine(ch)                // the verbose readout below the plot
@@ -155,9 +156,9 @@ instead — one compact line in standard notation, no-op when `!ch.Valid`.
 
 `Crosshair.Valid` is false when the cursor is outside the plot or no
 plot has rendered yet this session. `PaintCrosshair` no-ops on
-`!ch.Valid`; `WriteStatusLine` does *not* — it emits a one-line hover
-hint padded to the same `ecdf.ReadoutLineCount` height as the full
-readout, so the status area never reflows as the cursor enters and
+`!ch.Valid`; `WriteStatusLine` does *not* — it says how to read the
+curve and the band and which band is drawn, padded to the same
+`ecdf.ReadoutLineCount` height as the full readout, so the status area never reflows as the cursor enters and
 leaves the curve.
 
 ## Verification

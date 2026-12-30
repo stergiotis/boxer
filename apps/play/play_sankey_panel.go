@@ -10,6 +10,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/dustin/go-humanize"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sankey"
@@ -449,6 +450,11 @@ type SankeyDriver struct {
 	ids    *c.WidgetIdStack
 	idSeed uint64
 
+	// valueGloss is how the flows' `value` column is written, set before
+	// dispatch; glossRes is the cache it is resolved through.
+	valueGloss amountGloss
+	glossRes   glossResolution
+
 	// flowsLane / nodesLane run the `flows` / `nodes` CTEs of the user's split
 	// on their own lanes (nil for an unwired host — tests). The status mirrors
 	// let a failed lane say so rather than reading as "no flows".
@@ -465,10 +471,13 @@ type SankeyDriver struct {
 	// capture is absent from the drain), and resizing the plot to a fallback on
 	// those frames would flash.
 	paneW, paneH float32
+	static       bool
 
 	// renderer holds the ribbon-sampling scratch across frames — one per pane,
 	// per ADR-0159; the free functions allocate a throwaway per call.
-	renderer   sankeyview.Renderer
+	renderer sankeyview.Renderer
+	// resetView is raised for one frame by the "Whole diagram" button.
+	resetView  bool
 	fill       sankeyview.FillMode
 	gradient   bool
 	hideLabels bool
@@ -702,8 +711,13 @@ func (inst *SankeyDriver) render(flowsRec arrow.RecordBatch, fc sankeyFlowsClaim
 	// the room left for the next widget, so anything drawn underneath would be
 	// pushed past the fold and hold a scrollbar open — which narrows the pane,
 	// which resizes the plot.
-	renderReadoutWithHint(inst.pointerLine(inst.hover), "hover a bar or a ribbon, click to pin it; drag pans and "+
-		"the wheel zooms — over the diagram the wheel is the plot's, elsewhere it scrolls the pane")
+	if inst.static {
+		renderPictureNote(inst.statusNotes())
+	} else {
+		renderAreaReadout(inst.pointerLine(inst.hover), "Hover a bar or a ribbon for its value and shares, click to pin it. "+
+			"Drag pans, the wheel zooms, a double-click shows the whole diagram. Away from the diagram the wheel "+
+			"scrolls the pane.")
+	}
 
 	// Fill the pane: a full-width separator, then a seq-keyed probe of the free
 	// rect that reads back next frame (a per-seq r21 slot, so it contends with
@@ -716,17 +730,23 @@ func (inst *SankeyDriver) render(flowsRec arrow.RecordBatch, fc sankeyFlowsClaim
 	// available answer while the pane's height was unreadable, and one that left
 	// any other leaf either scrolling or part empty. captureUiAvailableRect
 	// carries the height, so the leaf can simply say.
-	c.Separator().Horizontal().Send()
+	if !inst.static {
+		c.Separator().Horizontal().Send()
+	}
 	if availW, availH, ok := c.CapturePaneSize(sankeyIDSalt ^ inst.idSeed ^ 0x1); ok {
 		inst.paneW, inst.paneH = availW, availH
 	}
 	w, h := sankeyPaneFill.box(inst.paneW, inst.paneH)
 
-	hover, click, clicked := inst.renderer.Show(inst.ids, "flow##playsankey", w, h, inst.layout, sankeyview.Opts{
-		Fill:       inst.fill,
-		Gradient:   inst.gradient,
-		HideLabels: inst.hideLabels,
-		Selected:   inst.selected,
+	reset := inst.resetView
+	inst.resetView = false
+	hover, click, clicked := inst.renderer.Show(inst.ids, "##playsankey", w, h, inst.layout, sankeyview.Opts{
+		Fill:        inst.fill,
+		Gradient:    inst.gradient,
+		HideLabels:  inst.hideLabels,
+		Selected:    inst.selected,
+		FormatValue: inst.valueText,
+		ResetView:   reset,
 	})
 	inst.hover = hover
 	// Any click updates the pin, including one that landed on empty area — that
@@ -766,8 +786,11 @@ func (inst *SankeyDriver) selectedNodeID() string {
 // makes the control row that tall, and shoves the diagram off the bottom — the
 // trap the Table pane's options bar hit first.
 func (inst *SankeyDriver) renderControls(stagesGiven bool) {
+	if inst.static {
+		return
+	}
 	gap := styletokens.GapSections(styletokens.ActiveDensity())
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.Label("mode").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
 		selector.Segmented(inst.ids, "sankey-mode", &inst.choice).
 			Inline().
@@ -794,6 +817,14 @@ func (inst *SankeyDriver) renderControls(stagesGiven bool) {
 		c.AddSpace(gap)
 		c.Checkbox(inst.ids.PrepareStr("sankey-hidelabels"), inst.hideLabels, "hide labels").
 			SendRespVal(&inst.hideLabels)
+		c.AddSpace(gap)
+		for range c.EnabledUi(inst.renderer.Zoomed()).KeepIter() {
+			if c.Button(inst.ids.PrepareStr("sankey-whole"), c.Atoms().Text("Whole diagram").Keep()).
+				HoverText("Zoom back out to the whole diagram").
+				SendResp().HasPrimaryClicked() {
+				inst.resetView = true
+			}
+		}
 	}
 	if inst.choice == sankeyChoiceAlluvial && !stagesGiven {
 		for rt := range c.RichTextLabel("alluvial needs a `stage` for every node — add one to the `nodes` CTE, " +
@@ -801,6 +832,12 @@ func (inst *SankeyDriver) renderControls(stagesGiven bool) {
 			rt.Small().Weak()
 		}
 	}
+}
+
+// valueText writes a quantity of the flows: by the value column's gloss, else
+// as a short number.
+func (inst *SankeyDriver) valueText(v float64) string {
+	return amountText(inst.valueGloss.format, v, "")
 }
 
 // pointerLine describes what the pointer is over, falling back to the pinned
@@ -816,14 +853,14 @@ func (inst *SankeyDriver) pointerLine(hover sankeyview.Hit) string {
 		case sankeyview.HitNode:
 			if i := h.Node(); i >= 0 && i < len(lay.Nodes) {
 				n := &lay.Nodes[i]
-				return fmt.Sprintf("%s — %s in, %s out", n.Label, sankeyQty(n.In), sankeyQty(n.Out))
+				return fmt.Sprintf("%s — %s in, %s out", n.Label, inst.valueText(n.In), inst.valueText(n.Out))
 			}
 		case sankeyview.HitLink:
 			if i := h.Link(); i >= 0 && i < len(lay.Links) {
 				l := &lay.Links[i]
-				s := fmt.Sprintf("%s → %s — %s", lay.Nodes[l.Source].Label, lay.Nodes[l.Target].Label, sankeyQty(l.Value))
+				s := fmt.Sprintf("%s → %s — %s", lay.Nodes[l.Source].Label, lay.Nodes[l.Target].Label, inst.valueText(l.Value))
 				if lay.Report.Total > 0 {
-					s += fmt.Sprintf(" (%.1f%% of total)", 100*l.Value/lay.Report.Total)
+					s += " (" + humanfmt.Share(l.Value/lay.Report.Total) + " of total)"
 				}
 				if l.Label != "" {
 					s += " · " + truncateRunes(l.Label, 60)
@@ -846,14 +883,29 @@ func (inst *SankeyDriver) pointerLine(hover sankeyview.Hit) string {
 // noticed but could not decide: folded duplicates, dropped rows, flows too thin
 // to see, and quantities that do not balance.
 func (inst *SankeyDriver) statusLine() string {
+	return inst.statusCounts() + inst.statusNotes()
+}
+
+// statusCounts is the shape that is drawn.
+func (inst *SankeyDriver) statusCounts() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d nodes · %d flows", inst.stats.nodes, inst.stats.links)
 	if inst.layout != nil {
-		fmt.Fprintf(&b, " · %d stages · %s total", inst.layout.Stages, sankeyQty(inst.layout.Report.Total))
+		fmt.Fprintf(&b, " · %d stages · %s total", inst.layout.Stages, inst.valueText(inst.layout.Report.Total))
 		if inst.modeUsed == sankey.ModeAlluvial {
 			b.WriteString(" · alluvial")
 		}
+		if n := sankeyview.PaletteRepeats(inst.layout, sankeyview.Opts{}); n > 0 {
+			fmt.Fprintf(&b, " · %d bar(s) reuse a hue", n)
+		}
 	}
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: what it leaves
+// out of the result, or could not follow.
+func (inst *SankeyDriver) statusNotes() string {
+	var b strings.Builder
 	if inst.modeFallback != "" {
 		fmt.Fprintf(&b, " · not alluvial: %s", inst.modeFallback)
 	}
@@ -873,9 +925,6 @@ func (inst *SankeyDriver) statusLine() string {
 		if n := inst.layout.Report.ThinLinks; n > 0 {
 			fmt.Fprintf(&b, " · %d flow(s) too thin to read", n)
 		}
-		if n := sankeyview.PaletteRepeats(inst.layout, sankeyview.Opts{}); n > 0 {
-			fmt.Fprintf(&b, " · %d bar(s) reuse a hue", n)
-		}
 		if nc := inst.layout.Report.NonConserving; len(nc) > 0 {
 			fmt.Fprintf(&b, " · unbalanced: %s", truncateRunes(strings.Join(nc, ", "), 60))
 		}
@@ -889,22 +938,6 @@ func (inst *SankeyDriver) statusLine() string {
 		b.WriteString(" · …")
 	}
 	return b.String()
-}
-
-// sankeyQty formats a quantity for the status and pointer lines. The diagram
-// carries no unit — a `value` column is a bare number — so the job is only to
-// keep a big total from crowding the line out.
-func sankeyQty(v float64) string {
-	switch av := math.Abs(v); {
-	case av >= 1e9:
-		return strconv.FormatFloat(v/1e9, 'f', 1, 64) + "G"
-	case av >= 1e6:
-		return strconv.FormatFloat(v/1e6, 'f', 1, 64) + "M"
-	case av >= 1e4:
-		return strconv.FormatFloat(v/1e3, 'f', 1, 64) + "k"
-	default:
-		return strconv.FormatFloat(v, 'g', 4, 64)
-	}
 }
 
 // renderSankeyTab is the Sankey dock tab body: the two named CTEs demanded on
@@ -929,6 +962,9 @@ func (inst *PlayApp) renderSankeyTab() {
 	// nodes" rather than as pending).
 	if nodesRec != nil || nodesSchema != nil {
 		inputs[chNodes] = channelInput{node: sankeyNodesNodeID, rec: nodesRec, schema: nodesSchema, sig: inst.frameSig}
+	}
+	if d := inst.sankeyDriver; d != nil {
+		d.valueGloss = inst.amountGlossOf(&d.glossRes, flowsSchema, sankeyValueCol).amountOnly()
 	}
 	panel := sankeyPanel{driver: inst.sankeyDriver}
 	reject := dispatchPanel(panel, inputs, inst.sigEmit)

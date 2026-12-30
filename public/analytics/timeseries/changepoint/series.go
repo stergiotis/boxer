@@ -77,7 +77,8 @@ func NewSeries(vals []float64, cfg Config) (inst *Series, err error) {
 		}
 		sigma := 0.0
 		if scale > 0 {
-			sigma = max(inst.noiseScale/scale, noiseScaleFloorRel)
+			floorRel := max(noiseScaleFloorRel, math.Sqrt(float64(n))*1e-7)
+			sigma = max(inst.noiseScale/scale, floorRel)
 			inst.noiseScale = sigma * scale
 		}
 		inst.table = newCostTable(CostMean, work, sigma)

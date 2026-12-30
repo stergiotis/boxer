@@ -26,6 +26,8 @@ type strictModel struct {
 	density int
 	// failPart, when set, is the part answered with a server error.
 	failPart int
+	// cutPart, when set, is the part whose answer ends at its ceiling.
+	cutPart int
 
 	mu      sync.Mutex
 	taken   []openaichat.CompletionRequest
@@ -55,6 +57,10 @@ func (f *strictModel) Complete(_ context.Context, req openaichat.CompletionReque
 	f.parts++
 	if f.parts == f.failPart {
 		return openaichat.CompletionResponse{}, fmt.Errorf("HTTP 503: %w", openaichat.ErrServer)
+	}
+	if f.parts == f.cutPart {
+		return openaichat.CompletionResponse{Content: "SUMMARY after pa", FinishReason: "length", InputTokens: int32(in), OutputTokens: req.MaxTokens},
+			fmt.Errorf("finish_reason length: %w", openaichat.ErrIncompleteCompletion)
 	}
 	return openaichat.CompletionResponse{Content: "SUMMARY after part " + strconv.Itoa(f.parts), FinishReason: "stop", InputTokens: int32(in), OutputTokens: 5}, nil
 }
@@ -197,7 +203,9 @@ func TestAPartThatFailsLeavesNoCompaction(t *testing.T) {
 
 func TestAContextWithNoRoomForAPartSaysSo(t *testing.T) {
 	c := defaultProfile().Compact
-	assert.GreaterOrEqual(t, partBytes(compactContext, c), projection.MinPartBytes)
-	assert.Less(t, partBytes(2048, c), projection.MinPartBytes)
-	assert.True(t, summaryFits(projection.Plan{Estimated: 1 << 30}, c, "", 0), "an unknown context is not guessed at")
+	b := summaryBudgetOf(c, 0, compactContext)
+	assert.GreaterOrEqual(t, partBytes(compactContext, b), projection.MinPartBytes)
+	assert.Less(t, partBytes(2048, b), projection.MinPartBytes)
+	_, fits := wholeBudget(projection.Plan{Estimated: 1 << 30}, "", b, 0)
+	assert.True(t, fits, "an unknown context is not guessed at")
 }

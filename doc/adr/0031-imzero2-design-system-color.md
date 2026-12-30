@@ -339,6 +339,20 @@ Status lifecycle: `Proposed → Accepted → (Deprecated | Superseded by ADR-XXX
 
 ## Updates
 
+### 2026-12-26 — on the dark theme the hover and press fills leave `bg.surface`
+
+§SD6 gave a hovered and a pressed control `bg.surface` as its fill, which is
+also `window_fill`. A framed button showed the pointer by its accent ring, but
+what has no ring showed nothing: a ghost button (ADR-0273) and every entry of
+a menu, where egui removes the strokes. `widgets.{hovered,active}.weak_bg_fill`
+is now a step from `bg.surface` toward `border.faint`, and so is
+`widgets.hovered.bg_fill`, which a check box takes. They are the two steps
+[`widgets/listrow`](../../public/thestack/imzero2/egui2/widgets/listrow)
+already used, in one place (`NEUTRAL_STEPS` in
+[`tokens/visuals.rs`](../../rust/imzero2/imzero2_egui/src/style/tokens/visuals.rs)).
+A framed button is lighter under the pointer for it and keeps its ring. No
+token is added, and the light theme, whose hover fill is a tint, is unchanged.
+
 ### 2026-09-24 — a second, light palette chosen at launch (ADR-0258)
 
 The Context's "dark theme only for v1" stands for the IDS palette, and the

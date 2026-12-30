@@ -123,6 +123,9 @@ pub struct Table {
     ///
     /// Useful for log views or terminal emulation.
     stick_to_bottom: bool,
+
+    /// boxer delta: height of an optional non-scrolling footer row at the bottom.
+    footer_height: f32,
 }
 
 impl Default for Table {
@@ -137,6 +140,7 @@ impl Default for Table {
             scroll_to_columns: None,
             scroll_to_rows: None,
             stick_to_bottom: false,
+            footer_height: 0.0,
         }
     }
 }
@@ -162,6 +166,16 @@ pub struct HeaderCellInfo {
 
     /// Header row
     pub row_nr: usize,
+
+    /// The unique [`Id`] of this table.
+    pub table_id: Id,
+}
+
+/// boxer delta: column address for [`TableDelegate::footer_cell_ui`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FooterCellInfo {
+    pub col_nr: usize,
 
     /// The unique [`Id`] of this table.
     pub table_id: Id,
@@ -211,6 +225,9 @@ pub trait TableDelegate {
     /// The [`CellInfo::row_nr`] is ignoring header rows.
     fn cell_ui(&mut self, ui: &mut Ui, cell: &CellInfo);
 
+    /// boxer delta: the contents of a cell in the optional non-scrolling footer row.
+    fn footer_cell_ui(&mut self, _ui: &mut Ui, _cell: &FooterCellInfo) {}
+
     /// Compute the offset for the top of the given row.
     ///
     /// Implement this for arbitrary row heights. The default implementation uses
@@ -219,6 +236,12 @@ pub trait TableDelegate {
     /// Note: must always return 0.0 for `row_nr = 0`.
     fn row_top_offset(&self, _ctx: &Context, _table_id: Id, row_nr: u64) -> f32 {
         row_nr as f32 * self.default_row_height()
+    }
+
+    /// boxer delta: whether the column lines run through the given row. A row
+    /// whose content spans several columns, such as a group's heading, says no.
+    fn row_has_column_lines(&self, _row_nr: u64) -> bool {
+        true
     }
 
     /// Default row height.
@@ -273,6 +296,13 @@ impl Table {
     #[inline]
     pub fn headers(mut self, headers: impl Into<Vec<HeaderRow>>) -> Self {
         self.headers = headers.into();
+        self
+    }
+
+    /// boxer delta: height of an optional non-scrolling footer row pinned below the body.
+    #[inline]
+    pub fn footer_height(mut self, height: f32) -> Self {
+        self.footer_height = height;
         self
     }
 
@@ -468,10 +498,14 @@ impl Table {
                     }
                 }
 
+                let footer_height = self.footer_height.max(0.0);
                 SplitScroll {
                     scroll_enabled: Vec2b::new(true, true),
                     fixed_size: sticky_size,
-                    scroll_outer_size: (ui.available_size() - sticky_size).at_least(Vec2::ZERO),
+                    scroll_outer_size: (ui.available_size()
+                        - sticky_size
+                        - vec2(0.0, footer_height))
+                    .at_least(Vec2::ZERO),
                     scroll_content_size: Vec2::new(
                         self.columns[self.num_sticky_cols..]
                             .iter()
@@ -480,6 +514,7 @@ impl Table {
                         self.get_row_top_offset(ui, id, table_delegate, self.num_rows),
                     ),
                     stick_to_bottom: self.stick_to_bottom,
+                    footer_height,
                 }
                 .show(
                     ui,
@@ -494,6 +529,7 @@ impl Table {
                         visible_column_lines: Default::default(),
                         do_full_sizing_pass,
                         has_prefetched: false,
+                        bare_rows: Vec::new(),
                         egui_ctx: ui.clone(),
                     },
                 );
@@ -544,6 +580,10 @@ struct TableSplitScrollDelegate<'a> {
     do_full_sizing_pass: bool,
 
     has_prefetched: bool,
+
+    /// boxer delta: where on screen the visible rows without column lines
+    /// lie, top to bottom.
+    bare_rows: Vec<Rangef>,
 
     egui_ctx: Context,
 }
@@ -737,6 +777,11 @@ impl TableSplitScrollDelegate<'_> {
             );
             row_ui.set_min_size(row_rect.size());
 
+            // boxer delta: both regions walk the same rows; one of them notes.
+            if do_prefetch && !self.table_delegate.row_has_column_lines(row_nr) {
+                self.bare_rows.push(row_rect.y_range());
+            }
+
             self.table_delegate.row_ui(&mut row_ui, row_nr);
 
             for col_nr in col_range.clone() {
@@ -778,6 +823,57 @@ impl TableSplitScrollDelegate<'_> {
         for col_nr in col_range.clone() {
             let column = &self.table.columns[col_nr];
             if column.resizable {
+                update(
+                    &mut self.visible_column_lines,
+                    col_nr,
+                    ColumnResizer {
+                        scroll_offset,
+                        top: *self.header_row_y.last(),
+                    },
+                );
+            }
+        }
+    }
+
+    /// boxer delta: lay out cells in the optional non-scrolling bottom footer row.
+    fn footer_ui(&mut self, ui: &mut Ui, scroll_offset: Vec2) {
+        if self.table.footer_height <= 0.0 {
+            return;
+        }
+        let y_range = ui.max_rect().y_range();
+        for col_nr in 0..self.table.columns.len() {
+            let mut cell_rect =
+                Rect::from_x_y_ranges(self.col_x[col_nr]..=self.col_x[col_nr + 1], y_range)
+                    .translate(-scroll_offset);
+            let clip_rect = cell_rect;
+            let auto_size_this_frame = self.table.columns[col_nr].auto_size_this_frame;
+            if auto_size_this_frame {
+                cell_rect.max.x = cell_rect.min.x + self.table.columns[col_nr].range.min;
+            }
+            let mut ui_builder = UiBuilder::new()
+                .max_rect(cell_rect)
+                .id_salt(("footer", col_nr))
+                .layout(egui::Layout::left_to_right(egui::Align::Center));
+            if auto_size_this_frame {
+                ui_builder = ui_builder.sizing_pass();
+            }
+            let mut cell_ui = ui.new_child(ui_builder);
+            cell_ui.shrink_clip_rect(clip_rect);
+
+            self.table_delegate.footer_cell_ui(
+                &mut cell_ui,
+                &FooterCellInfo {
+                    col_nr,
+                    table_id: self.id,
+                },
+            );
+
+            let width = &mut self.max_column_widths[col_nr];
+            *width = width.max(cell_ui.min_size().x);
+
+            if self.table.columns[col_nr].resizable
+                && ui.clip_rect().x_range().contains(clip_rect.right())
+            {
                 update(
                     &mut self.visible_column_lines,
                     col_nr,
@@ -859,6 +955,15 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
         );
     }
 
+    fn left_footer_ui(&mut self, ui: &mut Ui) {
+        self.footer_ui(ui, Vec2::ZERO);
+    }
+
+    fn right_footer_ui(&mut self, ui: &mut Ui) {
+        let scroll_offset = vec2(self.scroll_origin().x - ui.min_rect().min.x, 0.0);
+        self.footer_ui(ui, scroll_offset);
+    }
+
     fn finish(&mut self, ui: &mut Ui) {
         // Paint column resize lines
 
@@ -930,7 +1035,25 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
                 ui.visuals().widgets.noninteractive.bg_stroke
             };
 
-            ui.painter().vline(x, yrange, stroke);
+            // boxer delta: the line leaves out the bare rows, and is whole
+            // while it is pointed at or dragged.
+            let mut from = yrange.min;
+            if !resize_hover && !resize_response.dragged() {
+                for row in &self.bare_rows {
+                    // A row scrolled up under the header does not cut the
+                    // header's part of the line.
+                    let row_top = row.min.max(*self.header_row_y.last());
+                    if row_top < row.max && row_top < yrange.max {
+                        if from < row_top {
+                            ui.painter().vline(x, Rangef::new(from, row_top), stroke);
+                        }
+                        from = from.max(row.max);
+                    }
+                }
+            }
+            if from < yrange.max {
+                ui.painter().vline(x, Rangef::new(from, yrange.max), stroke);
+            }
         }
     }
 }

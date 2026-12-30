@@ -333,6 +333,9 @@ func NewProjector(ids *c.WidgetIdStack, cards *CardDriver) *Projector {
 			Layout:        graphview.LayoutForceDirected,
 			NodeClicking:  true,
 			NodeSelection: true,
+			// The picture is read by the clusters' colours, with a row
+			// selected as without.
+			NoSelectionFocus: true,
 		}),
 		auras:             true,
 		exaggeration:      1,
@@ -1118,17 +1121,10 @@ func (inst *Projector) statusLine(res *projectionResult) string {
 	var b strings.Builder
 	g := res.graph.Graph
 	fmt.Fprintf(&b, "%s nodes · %s neighbour edges · k=%d · features: %s", humanize.Comma(int64(g.NumVertices())), humanize.Comma(g.NumEdges()), res.graph.K, res.params.FeatureSet)
-	fmt.Fprintf(&b, " · %d cluster(s), %s noise (min cluster %d)", res.clusters.NumClusters, humanize.Comma(int64(res.noise())), res.params.MinClusterSize)
-	m := inst.view.Metrics()
-	switch {
-	case inst.paused:
-		b.WriteString(" · paused")
-	case inst.frozen:
-		fmt.Fprintf(&b, " · frozen after %d steps, still moving (%.3f) — settle or re-lay-out", m.Steps, m.LastDisplacement)
-	case inst.view.IsSettled():
-		fmt.Fprintf(&b, " · settled at exaggeration %.3g", m.Exaggeration)
-	case m.Steps > 0:
-		fmt.Fprintf(&b, " · settling (%.3f) at exaggeration %.3g", m.LastDisplacement, m.Exaggeration)
+	fmt.Fprintf(&b, " · %d %s, %s noise (min cluster %d)", res.clusters.NumClusters, plural(int(res.clusters.NumClusters), "cluster", "clusters"), humanize.Comma(int64(res.noise())), res.params.MinClusterSize)
+	b.WriteString(graphviewSettleStatus(inst.view, inst.paused, inst.frozen))
+	if m := inst.view.Metrics(); m.Steps > 0 {
+		fmt.Fprintf(&b, " · exaggeration %.3g", m.Exaggeration)
 	}
 	return b.String()
 }

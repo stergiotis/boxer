@@ -1,5 +1,7 @@
 // Package humanfmt renders byte counts and other metric quantities as compact
-// human-readable strings for UI and CLI output.
+// human-readable strings for UI and CLI output. A value with a unit declared on
+// its column is the gloss catalog's to write (public/hmi/gloss), which builds on
+// this package.
 package humanfmt
 
 import "fmt"

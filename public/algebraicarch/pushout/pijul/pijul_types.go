@@ -4,17 +4,17 @@
 // imzero2/egui2 GUI consumer lives in an external repository, which
 // imports this package.
 //
-// The package is structured around two seams:
+// The package is structured around one pure-Go domain seam:
 //
 //   - [BackendI]/[RepoI] — pure-domain interfaces taking [KVLine] cells.
-//     Two realisations exist: [pijulTextBackend] serialises cells into
-//     pijul's textual flat-KV format and shells out to the `pijul`
-//     binary; [NewPushoutBackend] operates natively on pushoutgraph patch
+//     [NewPushoutBackend] operates natively on pushoutgraph patch
 //     operations (in-memory store + on-disk envelopes) without ever
-//     materialising text.
+//     materialising text or spawning subprocesses.
 //
-//   - [RunnerI] — a CLI-verb-level seam used internally by the
-//     text backend; one method per `pijul` subcommand.
+// The sibling subpackage `pijul/textcli` provides the CLI-backed
+// [BackendI] realisation that serialises cells into pijul's textual
+// flat-KV format and shells out to the external `pijul` binary via its
+// `RunnerI` seam.
 package pijul
 
 // KVLine is one parsed `<path> "<value>"` cell from the demo's flat-KV

@@ -46,9 +46,8 @@ that does not address a live entry of that app and kind is refused.
 
 ## What guards it
 
-- **Consent.** `ClientCaps()` is not sticky, so the broker asks on every
-  Mount — a remembered, silent grant to clear every app's state is what
-  should not exist.
+- **Declaration.** `ClientCaps()` must be declared in `Manifest.Caps` so
+  ordinary apps cannot reach `runtime.appstate.*`.
 - **Audit.** The verbs are requests, and the bus records every request,
   a refused one included. A publish would go unrecorded.
 - **No early stop.** `forget` attempts every entry and reports per kind

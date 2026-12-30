@@ -7,6 +7,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/float16"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,6 +129,74 @@ func TestKindOfArrow(t *testing.T) {
 	assert.Equal(t, ValueKindOther, KindOfArrow(arrow.ListOf(arrow.PrimitiveTypes.Float64)), "a list is applied to its items by the host, not glossed whole")
 	assert.Equal(t, ValueKindOther, KindOfArrow(nil))
 	assert.Equal(t, ValueKindText, KindOfArrow(&arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int32, ValueType: arrow.BinaryTypes.String}))
+	assert.Equal(t, ValueKindText, KindOfArrow(arrow.BinaryTypes.StringView))
+	assert.Equal(t, ValueKindBytes, KindOfArrow(arrow.BinaryTypes.BinaryView))
+	assert.Equal(t, ValueKindNumeric, KindOfArrow(arrow.FixedWidthTypes.Float16))
+	assert.Equal(t, ValueKindNumeric, KindOfArrow(&arrow.Decimal32Type{Precision: 7, Scale: 2}))
+	assert.Equal(t, ValueKindNumeric, KindOfArrow(&arrow.Decimal64Type{Precision: 15, Scale: 4}))
+}
+
+func TestArrowCellDictionaryViewsAndFloat16(t *testing.T) {
+	mem := memory.NewGoAllocator()
+
+	t.Run("Dictionary of ints and null dictionary entry", func(t *testing.T) {
+		vb := array.NewInt64Builder(mem)
+		defer vb.Release()
+		vb.Append(42)
+		vb.AppendNull()
+		dictVals := vb.NewArray()
+		defer dictVals.Release()
+
+		ib := array.NewInt32Builder(mem)
+		defer ib.Release()
+		ib.Append(0)
+		ib.Append(1) // valid index pointing at a null dictionary entry
+		ib.AppendNull()
+		indices := ib.NewArray()
+		defer indices.Release()
+
+		dt := &arrow.DictionaryType{IndexType: arrow.PrimitiveTypes.Int32, ValueType: arrow.PrimitiveTypes.Int64}
+		dictArr := array.NewDictionaryArray(dt, indices, dictVals)
+		defer dictArr.Release()
+
+		c0 := ArrowCell{Arr: dictArr, Row: 0}
+		assert.False(t, c0.IsNull())
+		assert.Equal(t, ValueKindNumeric, c0.Kind())
+		assert.Equal(t, "42", c0.Text())
+
+		c1 := ArrowCell{Arr: dictArr, Row: 1}
+		assert.True(t, c1.IsNull(), "a row pointing at a null dictionary value is null")
+		assert.Equal(t, "", c1.Text())
+
+		c2 := ArrowCell{Arr: dictArr, Row: 2}
+		assert.True(t, c2.IsNull())
+		assert.Equal(t, "", c2.Text())
+	})
+
+	t.Run("StringView BinaryView and Float16", func(t *testing.T) {
+		svb := array.NewStringViewBuilder(mem)
+		defer svb.Release()
+		svb.Append("inline")
+		svb.Append("longer than twelve bytes for out-of-line view")
+		svarr := svb.NewArray()
+		defer svarr.Release()
+		assert.Equal(t, "inline", FormatArrowElem(svarr, 0))
+		assert.Equal(t, "longer than twelve bytes for out-of-line view", FormatArrowElem(svarr, 1))
+
+		bvb := array.NewBinaryViewBuilder(mem)
+		defer bvb.Release()
+		bvb.Append([]byte{0xde, 0xad, 0xbe, 0xef})
+		bvarr := bvb.NewArray()
+		defer bvarr.Release()
+		assert.Equal(t, "deadbeef", FormatArrowElem(bvarr, 0))
+
+		f16b := array.NewFloat16Builder(mem)
+		defer f16b.Release()
+		f16b.Append(float16.New(3.5))
+		f16arr := f16b.NewArray()
+		defer f16arr.Release()
+		assert.Equal(t, "3.5", FormatArrowElem(f16arr, 0))
+	})
 }
 
 // byteCell is a cell of raw bytes, the shape an Arrow binary column hands a

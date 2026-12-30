@@ -115,6 +115,7 @@ func (st *State) search(fsys fs.FS, showHidden bool, keep func(Entry) bool, task
 	s = &st.found
 	dir := st.Dir()
 	key := strings.Join([]string{st.cacheKey, dir, st.filterSrc, strconv.FormatBool(showHidden)}, "\x00")
+	follow := st.followLinks
 	if s.key != key {
 		st.job.Invalidate()
 		*s = searchT{key: key, since: time.Now()}
@@ -125,7 +126,7 @@ func (st *State) search(fsys fs.FS, showHidden bool, keep func(Entry) bool, task
 		s.started = st.job.StartReporting(tasks,
 			bgjob.Spec{Kind: "fsbrowser-search", Title: "find " + st.filterSrc + " under " + dir, Tag: key},
 			func(ctx context.Context, report bgjob.Reporter) (*searchResult, error) {
-				return runSearch(ctx, fsys, dir, re, showHidden, keep, feed, report)
+				return runSearch(ctx, fsys, dir, re, showHidden, follow, keep, feed, report)
 			})
 	}
 	if s.started && !s.done {
@@ -178,7 +179,7 @@ func (st *State) searching() bool {
 // ([fsmatch.FS] — a snapshot store runs the pattern in ClickHouse);
 // [errors.ErrUnsupported] from it, or a file system without the seam, is
 // walked. It runs on the job's goroutine and touches nothing of the State.
-func runSearch(ctx context.Context, fsys fs.FS, dir string, re *regexp.Regexp, showHidden bool, keep func(Entry) bool, feed *searchFeed, report bgjob.Reporter) (res *searchResult, err error) {
+func runSearch(ctx context.Context, fsys fs.FS, dir string, re *regexp.Regexp, showHidden bool, follow bool, keep func(Entry) bool, feed *searchFeed, report bgjob.Reporter) (res *searchResult, err error) {
 	if fsys == nil {
 		return nil, errors.New("fsbrowser: no file system")
 	}
@@ -200,7 +201,7 @@ func runSearch(ctx context.Context, fsys fs.FS, dir string, re *regexp.Regexp, s
 			return nil, merr
 		}
 	}
-	return walkSearch(ctx, fsys, dir, re, showHidden, keep, feed, report)
+	return walkSearch(ctx, fsys, dir, re, showHidden, follow, keep, feed, report)
 }
 
 // walkSearch reads the tree under dir breadth-first, to the caps, feeding
@@ -211,7 +212,7 @@ func runSearch(ctx context.Context, fsys fs.FS, dir string, re *regexp.Regexp, s
 // found-but-unread. That share can fall while the walk is still discovering
 // more than it reads, so what is reported is the most it has been: a bar that
 // may wait, and does not go back.
-func walkSearch(ctx context.Context, fsys fs.FS, dir string, re *regexp.Regexp, showHidden bool, keep func(Entry) bool, feed *searchFeed, report bgjob.Reporter) (res *searchResult, err error) {
+func walkSearch(ctx context.Context, fsys fs.FS, dir string, re *regexp.Regexp, showHidden bool, follow bool, keep func(Entry) bool, feed *searchFeed, report bgjob.Reporter) (res *searchResult, err error) {
 	res = &searchResult{}
 	pending := []string{dir}
 	read, best := 0, uint64(0)
@@ -222,7 +223,7 @@ func walkSearch(ctx context.Context, fsys fs.FS, dir string, re *regexp.Regexp, 
 		}
 		d := pending[0]
 		pending = pending[1:]
-		l := readListing(fsys, d)
+		l := readListing(fsys, d, follow)
 		read++
 		if l.err != nil {
 			if read == 1 {
@@ -235,7 +236,7 @@ func walkSearch(ctx context.Context, fsys fs.FS, dir string, re *regexp.Regexp, 
 			if !shown(e, showHidden, keep) {
 				continue
 			}
-			if e.IsDir {
+			if e.IsDir && !e.IsSymlink {
 				pending = append(pending, e.Path)
 			}
 			if re.MatchString(e.Path) {

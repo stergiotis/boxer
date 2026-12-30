@@ -15,11 +15,6 @@ func DialogWriteCap(reason string) (c app.SubjectFilter) {
 	return app.SubjectFilter{Pattern: SubjectDialogWrite, Direction: app.CapDirectionPub, Reason: reason}
 }
 
-// DialogBundleCap asks the person to pick a bundle of files.
-func DialogBundleCap(reason string) (c app.SubjectFilter) {
-	return app.SubjectFilter{Pattern: SubjectDialogBundle, Direction: app.CapDirectionPub, Reason: reason}
-}
-
 // DialogWatchCap asks the person to pick a folder to watch.
 func DialogWatchCap(reason string) (c app.SubjectFilter) {
 	return app.SubjectFilter{Pattern: SubjectDialogWatch, Direction: app.CapDirectionPub, Reason: reason}
