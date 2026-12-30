@@ -624,6 +624,8 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 					if {{EguiUiOptionalOuter}}.is_some() {
 						{{Instance}}.show({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+							// What uiKeepPlace corrected this area's content by.
+							crate::imzero2::keep_place::settle(ui);
 						});
 					} else {
 						self.interpret_outer({{EguiContext}}, &mut None)?;
