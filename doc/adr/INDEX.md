@@ -456,3 +456,5 @@ withdrawn, deferred — is described in the
 | [0442](./0442-notebook-values-to-set.md) | A notebook's parameters are a query of constants, drawn as fields | proposed | 2026-12-27 |  |
 | [0443](./0443-agile-hash-constructions-cshake256-for-long-lived-evidence.md) | Agile hash constructions with cSHAKE256 for long-lived evidence | proposed | 2026-12-27 |  |
 | [0444](./0444-who-uses-an-app.md) | Who uses an app — the person's use beside the agents', who opens it, and what it is used with | accepted | 2026-12-27 |  |
+| [0445](./0445-watching-a-headless-host-from-a-window.md) | Watching a headless host from a window — the video lane, decoded by an ffmpeg process | proposed | 2026-12-30 |  |
+| [0446](./0446-operating-a-headless-host-from-a-window.md) | Operating a headless host from a window — an input area that hands its events to Go | proposed | 2026-12-30 |  |

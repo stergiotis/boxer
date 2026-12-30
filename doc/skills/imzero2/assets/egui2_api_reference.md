@@ -79,6 +79,7 @@ status: draft
 | FetchR27Windows | Fetcher | No | 0 | 0 | - | - |
 | FetchR28TextRects | Fetcher | No | 0 | 0 | - | - |
 | FetchR29Console | Fetcher | No | 0 | 0 | - | - |
+| FetchR33InputAreas | Fetcher | No | 0 | 0 | - | - |
 | FetchR7 | Fetcher | No | 0 | 0 | - | - |
 | FetchR9EtPrefetch | Fetcher | No | 0 | 0 | - | - |
 | FetchR9F64 | Fetcher | No | 0 | 0 | - | - |
@@ -104,6 +105,7 @@ status: draft
 | Image | BuilderFactory | Yes | 9 | 0 | 0 | Immediate |
 | ImageRelease | BuilderFactory | Yes | 0 | 0 | 0 | Immediate |
 | Indent | BuilderFactory | Yes | 0 | 0 | 0 | Immediate, BlockIterator |
+| InputArea | BuilderFactory | Yes | 2 | 0 | 0 | Immediate, BlockIterator |
 | Label | BuilderFactory | No | 1 | 0 | 4 | Immediate, Retained |
 | LabelAtoms | BuilderFactory | No | 0 | 1 | 5 | Immediate, Retained |
 | LabelAtomsLinked | BuilderFactory | Yes | 3 | 1 | 4 | Immediate, Retained |
@@ -1155,6 +1157,21 @@ Image
 #### Return Type
 
 Block
+
+---
+
+### InputArea
+
+- **Type:** BuilderFactory
+- **Identity:** Yes
+- **Features:** Immediate, BlockIterator
+
+#### Constructor Arguments
+
+| Name | Kind | Type |
+|------|------|------|
+| name | plain | s |
+| cursor | plain | u32 |
 
 ---
 
@@ -3835,6 +3852,21 @@ Block
 ---
 
 ### FetchR29Console
+
+- **Type:** Fetcher
+
+#### Return Values
+
+| Name | Type |
+|------|------|
+| ids | u64h |
+| kinds | u8h |
+| lens | u32h |
+| data | u8h |
+
+---
+
+### FetchR33InputAreas
 
 - **Type:** Fetcher
 

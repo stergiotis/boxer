@@ -382,6 +382,24 @@ func (inst *Fetcher) CollectFetchR29Console() (ids []uint64, kinds []uint8, lens
 	data = inst.iterateU8h()
 	return
 }
+func (inst *Fetcher) FetchR33InputAreas() (ids []uint64, kinds []uint8, lens []uint32, data iter.Seq[uint8]) {
+	inst.invoke(FuncProcIdFetchR33InputAreas)
+	ids = inst.readU64h()
+	kinds = inst.readU8h()
+	lens = inst.readU32h()
+	data = inst.iterateU8h()
+	return
+}
+func (inst *Fetcher) IssueFetchR33InputAreas() {
+	inst.invoke(FuncProcIdFetchR33InputAreas)
+}
+func (inst *Fetcher) CollectFetchR33InputAreas() (ids []uint64, kinds []uint8, lens []uint32, data iter.Seq[uint8]) {
+	ids = inst.readU64h()
+	kinds = inst.readU8h()
+	lens = inst.readU32h()
+	data = inst.iterateU8h()
+	return
+}
 func (inst *Fetcher) FetchR7() (ids []uint64, responses iter.Seq[uint32]) {
 	inst.invoke(FuncProcIdFetchR7)
 	ids = inst.readU64h()

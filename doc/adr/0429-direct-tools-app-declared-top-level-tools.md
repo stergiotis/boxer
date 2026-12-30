@@ -111,6 +111,14 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
   ([ADR-0335](./0335-profiles-are-handed-to-the-host-a-mount-value-seam-and-a-selector-over-the-registry-in-force.md))
   can raise the per-conversation direct-tool budget above `8` when needed.
 
+### 2026-12-30 — The apps share the direct tools' room
+
+- Where the apps mark more operations direct than a conversation offers, the
+  chat takes every app's first, then every app's second, and so on, in the
+  order `describe_app` lists the apps. Taken app by app, one catalog of six
+  left the apps listed after it without a direct tool. An app therefore lists
+  its most used direct operation first.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md): app operations catalog and task grants.

@@ -18,6 +18,10 @@ import (
 // as ROLE_PASSIVE because another viewer already holds the session.
 var ErrPassiveSession = errors.New("carrier session is passive (another viewer is active)")
 
+// ErrSilent is returned by [Client.Next] when the host has sent nothing, not
+// even a keepalive ping, for the time the caller allows.
+var ErrSilent = errors.New("the carrier has gone silent")
+
 // One-byte WebSocket message-type prefixes (ADR-0024 SD6). Mirrors
 // `rust/imzero2/src/imzero2/inputproto.rs`; the prefixes are framing, not part
 // of the protobuf schema, so they are the one thing here not generated.
@@ -53,8 +57,8 @@ const (
 // (ADR-0024) — the seam that needs no compositor, no browser and no
 // `egui_inspection` port.
 //
-// It is deliberately *not* a viewer: video access units are counted and
-// discarded. Pixels come back through [Client.Capture], which asks the host to
+// Its request methods are *not* a viewer's: they count video access units and
+// discard them. A viewer reads the stream with [Client.Next] instead. Pixels come back through [Client.Capture], which asks the host to
 // write a PNG and tells us where it landed, so a caller chooses the moment
 // rather than sifting a periodic frame dump.
 //
@@ -76,6 +80,10 @@ type Config struct {
 	// Label shown in the host's roster (ADR-0086), for the operator's benefit
 	// when a human viewer is watching the same host.
 	Label string
+	// DecodesVideo tells the host that this client shows the video it is
+	// sent, so the host may let it take the session over (ADR-0086). A
+	// caller that sets it reads the stream with [Client.Next].
+	DecodesVideo bool
 	// DialTimeout bounds the TCP connect and the opening handshake.
 	DialTimeout time.Duration
 	Logger      zerolog.Logger
@@ -108,11 +116,11 @@ func ConnectContext(ctx context.Context, cfg Config) (inst *Client, err error) {
 		return nil, err
 	}
 	inst = &Client{ws: ws, log: cfg.Logger}
-	// webcodecs=false is the honest answer — this client decodes nothing — and
-	// it keeps the host from offering it a takeover it cannot use well.
+	// webcodecs=false is the honest answer for a driver — it decodes nothing —
+	// and it keeps the host from offering it a takeover it cannot use well.
 	err = inst.sendControl(&SessionControl{
 		Control: &SessionControl_ClientHello{ClientHello: &ClientHello{
-			Webcodecs: false,
+			Webcodecs: cfg.DecodesVideo,
 			Label:     cfg.Label,
 		}},
 	})
@@ -208,6 +216,14 @@ func (inst *Client) SendInput(ev *InputEvent) (err error) {
 	return inst.send(prefixInput, ev)
 }
 
+// PostInput sends one input event without reading the connection and without
+// looking at the role, so it may be called while another goroutine is in
+// [Client.Next]. The host ignores input from a client that is not active.
+func (inst *Client) PostInput(ev *InputEvent) (err error) { return inst.send(prefixInput, ev) }
+
+// PostControl sends one session control under the rules of [Client.PostInput].
+func (inst *Client) PostControl(ctl *SessionControl) (err error) { return inst.sendControl(ctl) }
+
 func (inst *Client) send(prefix byte, msg proto.Message) (err error) {
 	body, err := proto.Marshal(msg)
 	if err != nil {
@@ -241,30 +257,85 @@ func (inst *Client) pump(deadline time.Time) (ctl *SessionControl, err error) {
 		// Audio lane frames are ignored by the headless driver.
 		return nil, nil
 	case prefixSession:
-		ctl = &SessionControl{}
-		if err = proto.Unmarshal(body, ctl); err != nil {
-			return nil, eh.Errorf("unable to decode session control: %w", err)
-		}
-		switch c := ctl.GetControl().(type) {
-		case *SessionControl_Hello:
-			inst.hello = c.Hello
-			inst.log.Debug().
-				Uint32("widthPx", c.Hello.GetWidthPx()).
-				Uint32("heightPx", c.Hello.GetHeightPx()).
-				Float32("pixelsPerPoint", c.Hello.GetPixelsPerPoint()).
-				Msg("carrier session hello")
-		case *SessionControl_Roster:
-			inst.roster = c.Roster
-			inst.log.Debug().
-				Str("role", c.Roster.GetYouRole().String()).
-				Uint32("count", c.Roster.GetCount()).
-				Msg("carrier session roster")
-		}
-		return ctl, nil
+		return inst.foldControl(body)
 	default:
 		inst.log.Debug().Int("prefix", int(prefix)).Msg("unknown carrier message prefix")
 		return nil, nil
 	}
+}
+
+// foldControl decodes one session control and folds it into the client's state.
+func (inst *Client) foldControl(body []byte) (ctl *SessionControl, err error) {
+	ctl = &SessionControl{}
+	if err = proto.Unmarshal(body, ctl); err != nil {
+		return nil, eh.Errorf("unable to decode session control: %w", err)
+	}
+	switch c := ctl.GetControl().(type) {
+	case *SessionControl_Hello:
+		inst.hello = c.Hello
+		inst.log.Debug().
+			Uint32("widthPx", c.Hello.GetWidthPx()).
+			Uint32("heightPx", c.Hello.GetHeightPx()).
+			Float32("pixelsPerPoint", c.Hello.GetPixelsPerPoint()).
+			Msg("carrier session hello")
+	case *SessionControl_Roster:
+		inst.roster = c.Roster
+		inst.log.Debug().
+			Str("role", c.Roster.GetYouRole().String()).
+			Uint32("count", c.Roster.GetCount()).
+			Msg("carrier session roster")
+	}
+	return ctl, nil
+}
+
+// Message is one message of the carrier as [Client.Next] returns it. At most
+// one field is set; a message of a lane the viewer does not read (mesh, audio)
+// or of a kind this build does not know sets none.
+type Message struct {
+	// Control is a session control. A hello or a roster in it is also folded
+	// into [Client.Hello] and [Client.Roster].
+	Control *SessionControl
+	// Video is one access unit of the video lane, in decoding order.
+	Video *VideoChunk
+}
+
+// Next returns the next message of the stream, for a client that shows it
+// rather than driving the host. It fails with [ErrSilent] once nothing at all,
+// the host's keepalive pings included, has arrived for the given time; a quiet
+// screen is not silence. Do not mix it with the request methods, which discard
+// the video they read past.
+func (inst *Client) Next(silence time.Duration) (msg Message, err error) {
+	var payload []byte
+	since := time.Now()
+	for {
+		payload, err = inst.ws.readBinary(since.Add(silence))
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errIdleTimeout) {
+			return msg, err
+		}
+		// readBinary answers pings without returning, so the deadline can
+		// pass on a connection that is alive.
+		if !inst.ws.lastFrame.After(since) {
+			return msg, ErrSilent
+		}
+		since = inst.ws.lastFrame
+	}
+	if len(payload) == 0 {
+		return msg, nil
+	}
+	switch prefix, body := payload[0], payload[1:]; prefix {
+	case prefixVideo:
+		inst.framesSeen++
+		msg.Video = &VideoChunk{}
+		if err = proto.Unmarshal(body, msg.Video); err != nil {
+			return Message{}, eh.Errorf("unable to decode video chunk: %w", err)
+		}
+	case prefixSession:
+		msg.Control, err = inst.foldControl(body)
+	}
+	return msg, err
 }
 
 // Idle keeps the connection serviced for d: it pumps and discards whatever

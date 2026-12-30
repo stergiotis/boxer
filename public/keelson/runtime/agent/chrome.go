@@ -820,7 +820,7 @@ func destinationText(d string) string {
 	case "expose":
 		return "let programs on this machine read the ad-hoc datasets whose names start with " + rest + ", over this host's loopback port, by a token that lapses"
 	case app.ConsentClassGit:
-		return "work in the git repository " + rest
+		return "change files and run commands in the git repository " + rest + ", without a confirmation each"
 	case "http":
 		return "fetch over HTTP from " + rest
 	case "llm":

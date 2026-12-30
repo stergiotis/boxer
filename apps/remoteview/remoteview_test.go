@@ -1,0 +1,148 @@
+package remoteview
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/videodecode"
+)
+
+func TestConforms(t *testing.T) {
+	apptest.ManifestOK(t, manifest)
+	apptest.HelpCorpus(t, AppId)
+	apptest.FrameHeadless(t, app.DefaultRegistry, AppId, apptest.FrameOpts{Strict: true})
+}
+
+func TestThePhaseFollowsTheWatcher(t *testing.T) {
+	lost := errors.New("gone")
+	for _, tc := range []struct {
+		watching bool
+		st       carrierwatch.Status
+		want     phaseE
+	}{
+		{false, carrierwatch.Status{State: carrierwatch.StateWatching}, phaseIdle},
+		{true, carrierwatch.Status{State: carrierwatch.StateConnecting}, phaseConnecting},
+		{true, carrierwatch.Status{State: carrierwatch.StateConnecting, Err: lost}, phaseLost},
+		{true, carrierwatch.Status{State: carrierwatch.StateWaiting, Err: lost}, phaseWaiting},
+		{true, carrierwatch.Status{State: carrierwatch.StateWatching}, phaseWatching},
+		{true, carrierwatch.Status{State: carrierwatch.StateNoVideo}, phaseNoVideo},
+		{true, carrierwatch.Status{State: carrierwatch.StateLost, Err: lost}, phaseLost},
+		{true, carrierwatch.Status{State: carrierwatch.StateStopped, Err: lost}, phaseFailed},
+		{true, carrierwatch.Status{State: carrierwatch.StateStopped}, phaseIdle},
+	} {
+		assert.Equal(t, tc.want, observePhase(tc.watching, tc.st), "%v %v", tc.watching, tc.st.State)
+	}
+}
+
+func TestEveryPhaseIsReachable(t *testing.T) {
+	m := newPhaseMachine()
+	for _, ph := range allPhases[1:] {
+		assert.True(t, m.CanReach(phaseIdle, ph), ph.String())
+		assert.True(t, m.CanReach(ph, phaseIdle), ph.String())
+	}
+}
+
+func TestOwnScreenIsRefused(t *testing.T) {
+	const listen = "127.0.0.1:8089"
+	require.NoError(t, ownScreen("127.0.0.1:9000", listen))
+	require.NoError(t, ownScreen("127.0.0.1:8089", ""), "not served")
+	assert.Error(t, ownScreen("localhost:8089", listen))
+	assert.Error(t, ownScreen("127.0.0.1:8090", listen), "the carrier's second port")
+	assert.Error(t, ownScreen("192.0.2.1:9000", listen), "another machine")
+}
+
+func TestScreenSize(t *testing.T) {
+	for name, tc := range map[string]struct {
+		w, h         int
+		perPoint     float32
+		paneW, paneH float32
+		actual       bool
+		dw, dh       float32
+	}{
+		"smaller than the pane": {400, 200, 1, 1000, 1000, false, 400, 200},
+		"wide":                  {2000, 500, 1, 1000, 1000, false, 1000, 250},
+		"tall":                  {500, 2000, 1, 1000, 1000, false, 250, 1000},
+		"dense":                 {2000, 1000, 2, 1000, 1000, false, 1000, 500},
+		"actual size":           {2000, 500, 1, 1000, 1000, true, 2000, 500},
+		"unknown density":       {400, 200, 0, 1000, 1000, false, 400, 200},
+		"pane not measured":     {2000, 500, 1, 0, 0, false, 2000, 500},
+	} {
+		dw, dh := screenSize(tc.w, tc.h, tc.perPoint, tc.paneW, tc.paneH, tc.actual)
+		assert.InDelta(t, tc.dw, dw, 0.01, name)
+		assert.InDelta(t, tc.dh, dh, 0.01, name)
+	}
+}
+
+// Every phase draws, with and without a picture, and says something.
+func TestEveryPhaseDraws(t *testing.T) {
+	defer egui2test.Install()()
+	inst := newApp()
+	require.NoError(t, inst.Mount(apptest.MountContext(t, AppId)))
+	defer func() { _ = inst.Unmount(nil) }()
+	for _, ph := range allPhases {
+		inst.machine.Mirror(ph)
+		headline, body := inst.emptyText()
+		assert.NotEmpty(t, headline, ph.String())
+		assert.NotEmpty(t, body, ph.String())
+		for _, pic := range []*videodecode.Picture{nil, {W: 2, H: 2, Pixels: make([]uint32, 4)}} {
+			inst.picture = pic
+			inst.renderControls()
+			inst.renderStatus()
+			inst.renderScreen()
+		}
+	}
+}
+
+// A pause ends a running session and its end opens a new one; a window that
+// was not connected stays so.
+func TestAPauseEndsTheSession(t *testing.T) {
+	defer egui2test.Install()()
+	inst := newApp()
+	require.NoError(t, inst.Mount(apptest.MountContext(t, AppId)))
+	defer func() { _ = inst.Unmount(nil) }()
+	inst.SetPaused(true)
+	inst.SetPaused(false)
+	assert.Nil(t, inst.session)
+
+	inst.address = "127.0.0.1:1" // nothing answers there
+	inst.connect()
+	require.NotNil(t, inst.session)
+	first := inst.session
+	inst.SetPaused(true)
+	assert.Nil(t, inst.session)
+	assert.True(t, first.scope.IsRetired())
+	inst.SetPaused(false)
+	assert.NotNil(t, inst.session)
+}
+
+func TestARefusedAddressIsAProblem(t *testing.T) {
+	defer egui2test.Install()()
+	inst := newApp()
+	require.NoError(t, inst.Mount(apptest.MountContext(t, AppId)))
+	defer func() { _ = inst.Unmount(nil) }()
+	inst.address = "example.org:8089"
+	inst.connect()
+	assert.Nil(t, inst.session)
+	require.Len(t, inst.problems.Snapshot().Entries, 1)
+	inst.address = "127.0.0.1:1"
+	inst.connect()
+	assert.Empty(t, inst.problems.Snapshot().Entries)
+}
+
+func TestTheTourDraws(t *testing.T) {
+	defer egui2test.Install()()
+	ids := c.NewWidgetIdStack()
+	state := tourInit(ids)
+	tourRender(ids, state)
+	inst := state.(*App)
+	assert.Nil(t, inst.session, "a tour connects to nothing")
+	assert.Equal(t, "last picture from 15:04:05", inst.summary())
+}

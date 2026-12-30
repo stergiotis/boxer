@@ -2135,6 +2135,30 @@ func (inst IndentFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 		yield(functional.NilIteratorValue)
 	}
 }
+func (inst InputAreaFluid) Send() {
+	r := inst.r
+
+	r.SendIntermediate()
+}
+func (inst InputAreaFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
+
+	r := inst.r
+	consumed := false
+	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
+		inst.idGen.PushIdToStack(inst.id)
+		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
+
+		r.SendIntermediate()
+		defer func() {
+			End()
+		}()
+		yield(functional.NilIteratorValue)
+	}
+}
 func (inst LabelFluid) Selectable(val bool) LabelFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(LabelMethodIdSelectable))

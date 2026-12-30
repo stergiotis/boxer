@@ -772,6 +772,24 @@ func Indent(i WidgetIdCreatorI) (inst IndentFluid) {
 	return
 }
 
+func InputArea(i WidgetIdCreatorI, name string, cursor uint32) (inst InputAreaFluid) {
+	r := typed.NewRetainedFffiBuilder()
+	r.WriteOpCode(uint32(FuncProcIdInputArea))
+	v := i.Derive()
+	r.WriteWidgetId(checkId(v))
+	r.WriteString(name)
+	r.WriteUint32(cursor)
+
+	inst = InputAreaFluid{
+		r: r,
+	}
+
+	inst.id = v
+	inst.idGen = i
+
+	return
+}
+
 func Label(text string) (inst LabelFluid) {
 	r := typed.NewRetainedFffiBuilder()
 	r.WriteOpCode(uint32(FuncProcIdLabel))

@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 78 |
-| [Experimental](#experimental) | 319 |
+| [Experimental](#experimental) | 322 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -208,6 +208,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `apps/mdedit/mdeditlink` — Package mdeditlink is the `mdedit://` link (ADR-0347): the one string that names a document in a lading snapshot, a place in it and the view mode to show it in, and the one way every app follows it — a launch request for a new mdedit window.
 - `apps/notebook/launchcfg` — Package launchcfg is the notebook window's launch configuration (ADR-0371 §SD10): the leeway-declared DTO a launch request may carry (ADR-0135) — a notebook another app hands over.
 - `apps/play/launchcfg` — Package launchcfg holds play's own app id and re-exports the playground's launch contract, which moved to public/keelson/runtime/playground (ADR-0361 §SD4).
+- `apps/remoteview` — Package remoteview is a window on the screen of another imzero2 host that runs headless: it connects to the host's carrier, decodes the video the host sends and shows the newest picture.
 - `apps/sqlappletcreator/appletcreatecfg` — Package appletcreatecfg is the launch contract of the SQL applet creator (ADR-0132 Update "O4" / ADR-0135 §SD7): the target app id, the config kind, and the typed arguments an app opens a creator window with over `runtime.windowhost.open`.
 - `apps/tally/launchcfg` — Package launchcfg is tally's launch configuration (ADR-0200 §SD9): the leeway-declared DTO a launch request may carry (ADR-0135) and a workingset restores (ADR-0148) — the two panes' locations, the synchronized-browsing flag and the target pane.
 - `apps/terrainscope/launchcfg` — Package launchcfg is terrainscope's launch configuration (keelson-app S4): the leeway-declared DTO a launch request may carry (ADR-0135) — the two points a window opens on, so another app can ask for a line-of-sight sweep without importing the app and its registering init().
@@ -490,6 +491,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/browserhost/tabhost` — Package tabhost is a browser-tab binary's body as a library (ADR-0278 SD1, proposed): the program that mounts one registered keelson app on an in-process bus, runs it as a wasip1 reactor inside the page's worker (ADR-0263), runs the same app natively against a client binary over the pipe, builds a bundle and serves one, and reports what its apps declare that a tab does not serve.
 - `public/thestack/imzero2/browserhost/web` — Package web is what the page loads beside the two wasm modules: the worker that runs them and the WASI shim between them (ADR-0263), the file manager of a tab that serves files (ADR-0418, proposed), plus the viewer page itself, gathered so a server can hand them out of the binary that serves the bundle (ADR-0278 SD3).
 - `public/thestack/imzero2/browserhost/web/treecheck` — Package treecheck holds the checks of the tab's file tree (ADR-0418, proposed): the in-memory tree in bridge.mjs and the WASI file and path calls the shim answers from it.
+- `public/thestack/imzero2/carrierwatch` — Package carrierwatch watches the screen of a running imzero2 headless host: it holds the connection to the host's carrier, decodes the video lane and keeps the newest picture.
 - `public/thestack/imzero2/egui2/widgets/bgjobrow` — Package bgjobrow draws a running bgjob as the standard job row — bar, share and time left, the job's note, Cancel — and cancels the job when Cancel is clicked.
 - `public/thestack/imzero2/egui2/widgets/boxenplot` — Package boxenplot is a painter helper (ADR-0267) for letter-value (Hofmann, Wickham & Kafadar 2017) plots.
 - `public/thestack/imzero2/egui2/widgets/canonicaltypeedit` — Package canonicaltypeedit is an immediate-mode widget (ADR-0267): an editor for a single primitive leeway canonical type ([canonicaltypes]), and for a signature of them.
@@ -533,6 +535,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/hostmain` — Package hostmain is the imzero2 host binary's body as a library: the command tree of the desktop and headless host — the `imzero2` group with `demo`, `drive` and `scene`, the observability and watchbill commands — with the logging, profiling, tracing, debugger and coverage flags, and the exit hooks that flush them.
 - `public/thestack/imzero2/lanesink` — Package lanesink is the Go end of the audio lane (ADR-0372 §SD4–§SD6 and §SD9): a device whose samples are played somewhere else — by the viewer page of a remote session, or by the page around a browser tab — and reach it as messages.
 - `public/thestack/imzero2/textmetrics/hostshape` — Package hostshape measures text as the host's client draws it, by doing what the client does with the same font files (ADR-0419): it picks a face for each grapheme from the same chain, shapes each run of one face with HarfBuzz's defaults, and scales and rounds the advances the same way.
+- `public/thestack/imzero2/videodecode` — Package videodecode turns the access units of an imzero2 host's video lane into pictures, by running one ffmpeg process per stream.
 
 ## Internal
 

@@ -1,0 +1,24 @@
+// Package carrierwatch watches the screen of a running imzero2 headless host:
+// it holds the connection to the host's carrier, decodes the video lane and
+// keeps the newest picture. Asked for control, it also sends the host input. It
+// draws nothing, so any window can be built on it.
+//
+// Three rules of the lane shape it:
+//
+//   - A viewer that is alone on a host gets one keyframe, at the start. Every
+//     access unit is therefore decoded, in order, also while nobody looks.
+//     After a gap or a decoding error the connection is closed and opened
+//     again, which is how a viewer asks for a new keyframe.
+//   - The host drops a viewer that stops reading, so reading never waits for a
+//     window.
+//   - A new hello may arrive at any time, with another size or codec. It starts
+//     a new stream and so a new decoder.
+//
+// A viewer that has not asked for control sends nothing, also when the host made
+// it the active one for being the first. Control ends when another viewer takes
+// the session or the connection is lost, and has to be asked for again: a window
+// left open does not type into a host by itself.
+//
+// Only addresses of this machine are accepted: the carrier has neither
+// encryption nor a login.
+package carrierwatch

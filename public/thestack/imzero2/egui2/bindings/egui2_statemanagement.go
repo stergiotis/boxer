@@ -275,6 +275,11 @@ type StateManager struct {
 	// console widget id, each widget's rows in the order it produced them.
 	// Rebuilt each Sync; read via GetConsoleRows.
 	r29Console map[uint64][]ConsoleRow
+
+	// r33InputAreas holds LAST frame's input area rows (ADR-0446 SD1), grouped
+	// by area id, each area's rows in the order they happened. Rebuilt each
+	// Sync; read via GetInputAreaRows.
+	r33InputAreas map[uint64][]InputAreaRow
 	// r22StarvedTextures holds LAST frame's starved-texture report: ids the
 	// host interpreted with no pixels and no usable cache entry (a send-once
 	// upload lost to a discarded hidden-tab buffer, or an idle-LRU eviction).
@@ -336,6 +341,7 @@ func NewStateManager() *StateManager {
 		r26KeyCaptures:       make(map[uint64][]CapturedKey, 4),
 		r28TextRects:         make(map[uint64]TextRectsValue, 8),
 		r29Console:           make(map[uint64][]ConsoleRow, 2),
+		r33InputAreas:        make(map[uint64][]InputAreaRow, 2),
 		r22StarvedTextures:   make(map[uint64]struct{}, 8),
 	}
 }
@@ -840,6 +846,7 @@ func (inst *StateManager) Sync() {
 	fetcher.IssueFetchR26KeyCaptures()
 	fetcher.IssueFetchR28TextRects()
 	fetcher.IssueFetchR29Console()
+	fetcher.IssueFetchR33InputAreas()
 	fetcher.IssueFetchR22StarvedTextures()
 	fetcher.IssueFetchFrameMetrics()
 	fetcher.IssueFetchPaintBudget()
@@ -1066,6 +1073,7 @@ func (inst *StateManager) Sync() {
 		}
 	}
 	inst.collectConsoleRows(fetcher.CollectFetchR29Console())
+	inst.collectInputAreaRows(fetcher.CollectFetchR33InputAreas())
 	{
 		ids := fetcher.CollectFetchR22StarvedTextures()
 		clear(inst.r22StarvedTextures)

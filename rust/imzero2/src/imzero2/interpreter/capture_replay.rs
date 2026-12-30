@@ -482,6 +482,7 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         self.paint_image_cache.read_only = true;
         self.scrolling_texture.read_only = true;
         self.consoles.read_only = true;
+        self.input_areas.read_only = true;
 
         let mut root_ui = egui::Ui::new(
             ctx.clone(),
@@ -524,6 +525,7 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         self.paint_image_cache.read_only = false;
         self.scrolling_texture.read_only = false;
         self.consoles.read_only = false;
+        self.input_areas.read_only = false;
         let refused_after = self.image_cache.refused_uploads
             + self.paint_image_cache.refused_uploads
             + self.scrolling_texture.refused_uploads;

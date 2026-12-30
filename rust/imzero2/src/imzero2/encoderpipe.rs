@@ -967,6 +967,7 @@ fn drain_to_channel_nut<R: std::io::Read>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write as _;
     use std::time::Duration;
 
     // Restart supervision. Before it, a lane that could never encode (an
@@ -1316,6 +1317,81 @@ mod tests {
         );
         assert!(sink.submit_frame(&[0u8; 16]), "the prepared geometry fits");
         assert!(sink.mailbox.inner.lock().expect("mailbox").latest.is_some());
+    }
+
+    /// An encoder that looks ahead keeps a picture back until later ones
+    /// arrive, and a screen at rest sends none: the viewer is left with an old
+    /// screen. Each software lane therefore has to answer every picture while
+    /// its input stays open.
+    #[test]
+    fn a_software_lane_answers_every_picture_at_once() {
+        use crate::imzero2::codeclane::{CodecLane, VideoCodec, ffmpeg_bin, probe_lane};
+        const SIDE: usize = 256;
+        const WAIT: Duration = Duration::from_secs(20);
+        for codec in [
+            VideoCodec::H264,
+            VideoCodec::Vp9,
+            VideoCodec::Av1,
+            VideoCodec::Av1Hi444,
+        ] {
+            // As a lone viewer gets it: no periodic key frame.
+            let lane = CodecLane::software(codec).with_gop(false);
+            if !probe_lane(&lane).is_ok() {
+                eprintln!("{codec:?}: this ffmpeg has no such encoder; skipped");
+                continue;
+            }
+            let mut child = std::process::Command::new(ffmpeg_bin())
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "bgra",
+                ])
+                .args([
+                    "-video_size",
+                    &format!("{SIDE}x{SIDE}"),
+                    "-framerate",
+                    "30",
+                    "-i",
+                    "pipe:0",
+                ])
+                .args(&lane.encoder_args)
+                .args(["-flush_packets", "1", "-f", "nut", "pipe:1"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("the probe ran this program");
+            let mut input = child.stdin.take().expect("piped");
+            let output = child.stdout.take();
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<EncodedFrame>(64);
+            let drain = std::thread::spawn(move || {
+                drain_to_channel_nut(output, &tx, &AtomicBool::new(false), 1);
+            });
+            let mut answered = 0;
+            for picture in 0..4_u8 {
+                input.write_all(&vec![picture * 60; SIDE * SIDE * 4]).expect("the encoder reads");
+                let deadline = std::time::Instant::now() + WAIT;
+                while std::time::Instant::now() < deadline {
+                    if rx.try_recv().is_ok() {
+                        answered += 1;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                if answered <= picture {
+                    break;
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            drop(input);
+            drain.join().expect("the drain ends with its encoder");
+            assert_eq!(answered, 4, "{codec:?} held a picture back");
+        }
     }
 
     /// Encode a short NUT stream with the host ffmpeg, or None if none of the

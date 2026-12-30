@@ -24,9 +24,15 @@ type service struct {
 	cmd    *exec.Cmd
 	exited chan struct{}
 	export map[string]string
+	// session is a service that is a host of its own; it has no cmd.
+	session *Session
 }
 
 func (inst *service) stop() {
+	if inst.session != nil {
+		_ = inst.session.Close()
+		inst.session = nil
+	}
 	if inst.cmd != nil {
 		select {
 		case <-inst.exited:
@@ -47,12 +53,19 @@ func (inst *service) stop() {
 // needs no network and captures the same pixels every run.
 const ServiceTileStub = "tilestub"
 
+// ServiceRemoteHost is a second headless host on loopback, for the scene of a
+// window that watches one. It shows the hello app, and nobody is connected to
+// it when the scene starts.
+const ServiceRemoteHost = "remotehost"
+
 func startService(name string, opts Options) (svc *service, err error) {
 	switch name {
 	case ServiceTileStub:
 		return startTileStub(opts)
+	case ServiceRemoteHost:
+		return startRemoteHost(opts)
 	default:
-		return nil, eb.Build().Str("service", name).Errorf("unknown scene service (known: " + ServiceTileStub + ")")
+		return nil, eb.Build().Str("service", name).Errorf("unknown scene service (known: " + ServiceTileStub + ", " + ServiceRemoteHost + ")")
 	}
 }
 
@@ -80,6 +93,31 @@ func (b *limitedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return strings.TrimSpace(b.buf.String())
+}
+
+// startRemoteHost launches the host the way a scene's own host is launched.
+// VP9, because more builds of ffmpeg both encode and decode it than the
+// others.
+func startRemoteHost(opts Options) (svc *service, err error) {
+	name := opts.Name + "-remote"
+	session, err := Launch(Spec{
+		Launch: "hello",
+		Size:   "800x500",
+		Env:    map[string]string{"IMZERO2_HEADLESS_CODEC": "vp9"},
+	}, Options{
+		Name: name, OutDir: filepath.Join(opts.OutDir, name),
+		HostBinary: opts.HostBinary, RepoRoot: opts.RepoRoot, HostDir: opts.HostDir, ClientBinary: opts.ClientBinary,
+		Timeout: opts.Timeout, Logger: opts.Logger, Ctx: opts.Ctx,
+	})
+	if err != nil {
+		return nil, eb.Build().Errorf("unable to start the remote host: %w", err)
+	}
+	// The driver connection proved that the host answers; nothing reads it
+	// from here on, and it would hold the active place.
+	_ = session.Client.Close()
+	return &service{name: ServiceRemoteHost, session: session, export: map[string]string{
+		"BOXER_REMOTEVIEW_ADDRESS": strings.TrimSuffix(strings.TrimPrefix(session.URL, "ws://"), "/"),
+	}}, nil
 }
 
 func startTileStub(opts Options) (svc *service, err error) {

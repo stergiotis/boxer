@@ -233,7 +233,8 @@ func TestDescribeAppReadsByNameOrInFull(t *testing.T) {
 	assert.Equal(t, `error: detail is names or full, not "all"`, refused)
 }
 
-// The direct tools are bounded, in the order the host lists the apps.
+// The direct tools are bounded, and the apps share the room: each app's first
+// is offered before any app's second.
 func TestDirectToolsAreBounded(t *testing.T) {
 	bus := inprocbus.NewInst(zerolog.Nop())
 	var more []app.Manifest
@@ -243,9 +244,13 @@ func TestDirectToolsAreBounded(t *testing.T) {
 	}
 	_, coord, _, _, ctx := coordRigCfg(t, bus, &scriptedModel{}, false, noteOps, nil, nil, more...)
 	ops := coord.directOps(ctx)
+	var names []string
+	for _, d := range ops {
+		names = append(names, d.name)
+	}
 	require.Len(t, ops, maxDirectTools)
-	assert.Equal(t, "a1_get_note", ops[0].name)
-	assert.Equal(t, "a4_set_note", ops[maxDirectTools-1].name)
+	assert.Equal(t, []string{"a1_get_note", "a1_set_note", "a2_get_note", "a2_set_note",
+		"a3_get_note", "a3_set_note", "a4_get_note", "a5_get_note"}, names, "in the order the host lists the apps")
 	assert.Equal(t, "document", coord.effectOf(ctx, "a1_set_note", `{}`), "a direct tool's effect is its operation's")
 	assert.Equal(t, agentrun.EffectNone, coord.effectOf(ctx, "a1_get_note", `{}`))
 }

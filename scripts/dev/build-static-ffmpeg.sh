@@ -1,11 +1,12 @@
 #!/bin/bash
 # Build a fully static, software-only ffmpeg carrying exactly the components the
-# imzero2 headless encoder invokes — and nothing else.
+# imzero2 headless encoder invokes, the ones that decode its streams again for a
+# native viewer — and nothing else.
 #
 # WHY: the headless pixel-streaming head shells out to `ffmpeg` (ADR-0024 SD3,
 # ADR-0088 SD4). A distro ffmpeg drags in ~290 shared objects, which is a poor
 # fit for a size-constrained or network-isolated deployment. This builds one
-# self-contained binary (~18-21 MiB) from pinned source tarballs, with no
+# self-contained binary (~21-24 MiB) from pinned source tarballs, with no
 # runtime library dependencies at all. Point the host at it with
 # IMZERO2_FFMPEG_BIN rather than shadowing the system ffmpeg on PATH.
 #
@@ -14,6 +15,7 @@
 # as NotBuilt and CodecLane::best falls back to the software lane — that path is
 # supervised and tested, so this is a supported configuration, not a surprise.
 # If you need hardware encode, you need a dynamically linked ffmpeg instead.
+# Decoding is software-only for the same reason.
 #
 # OFFLINE: --fetch downloads the five tarballs; without it they must already be
 # in --src-dir, so a target with no network can build from a staged source set.
@@ -46,7 +48,7 @@
 #       link needs libstdc++.a. Without it ffmpeg's configure reports "openh264
 #       >= 1.3.0 not found using pkg-config" -- which reads as a missing
 #       openh264, though openh264 built and installed perfectly well.
-#       --without-h264 drops that requirement along with the encoder.
+#       --without-h264 drops that requirement along with the H.264 codec.
 set -e
 set -o pipefail
 
@@ -80,7 +82,8 @@ usage: $(basename "$0") [options]
   --prefix DIR    codec libraries are staged here (default: <src-dir>/_prefix)
   --out FILE      output binary (default: ./ffmpeg-static)
   --fetch         download the source tarballs (needs network)
-  --without-h264  drop libopenh264: AV1 + VP9 only, royalty-free, ~1 MiB smaller.
+  --without-h264  drop H.264, encoder and decoder: AV1 + VP9 only, royalty-free,
+                  ~2 MiB smaller.
                   NOTE the default IMZERO2_HEADLESS_CODEC is h264, which will
                   then resolve to the encoderless mesh lane -- set the codec
                   explicitly (av1 is the portable choice) if you use this.
@@ -136,6 +139,9 @@ run() {
     fi
 }
 have() { [ -f "$prefix/lib/$1" ]; }
+# A libaom staged by an older version of this script is encoder-only. Reusing it
+# would leave ffmpeg without its AV1 decoder, so it counts as absent.
+have_aom() { have libaom.a && grep -q aom_codec_av1_dx "$prefix/lib/libaom.a"; }
 
 step "preflight"
 
@@ -352,15 +358,16 @@ done
 # on RPM distros, and ffmpeg's --pkg-config-flags=--static probe then reports
 # "aom >= 2.0.0 not found" even though the archive built perfectly well.
 
-# libaom -- the AV1 4:4:4 lane (libsvtav1 is 4:2:0 only). Encoder only.
-if have libaom.a; then step "libaom cached"; else
+# libaom -- the AV1 4:4:4 lane (libsvtav1 is 4:2:0 only), and the decoder for both
+# AV1 lanes: ffmpeg's own av1 decoder only drives hardware.
+if have_aom; then step "libaom cached"; else
     step "build libaom ${AOM_VER}"
     mkdir -p "$src_dir/_b/aom" && cd "$src_dir/_b/aom"
     run aom cmake "$src_dir/libaom-${AOM_VER}" \
         -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=0 \
         -DENABLE_TESTS=0 -DENABLE_EXAMPLES=0 -DENABLE_TOOLS=0 -DENABLE_DOCS=0 \
-        -DCONFIG_AV1_DECODER=0
+        -DCONFIG_AV1_DECODER=1
     run aom make -j"$jobs" install
 fi
 
@@ -384,7 +391,7 @@ if have libSvtAv1Enc.a; then step "SVT-AV1 cached"; else
     run svt make -j"$jobs" install
 fi
 
-# libvpx -- the VP9 lane. Encoder only.
+# libvpx -- the VP9 lane. Encoder only: ffmpeg decodes VP9 by itself.
 if have libvpx.a; then step "libvpx cached"; else
     step "build libvpx ${VPX_VER}"
     mkdir -p "$src_dir/_b/vpx" && cd "$src_dir/_b/vpx"
@@ -404,21 +411,25 @@ if [ "$with_h264" = 1 ]; then
 fi
 
 # ffmpeg. --disable-everything plus exactly the components codeclane.rs and
-# encoderpipe.rs name:
+# encoderpipe.rs name, and those that turn a lane's stream back into pictures:
 #   encode : -f rawvideo -pix_fmt bgra pipe:0 -> -f nut (wire) | -f h264 (dump)
 #   probe  : -f lavfi -i color=... -> -f null -        (codeclane.rs probe_lane)
 #   bsf    : dump_extra=freq=keyframe                  (H.264 lanes)
+#   decode : -f ivf pipe:0 -> -f rawvideo -pix_fmt rgba pipe:1
 #
-# Three selections that are not obvious, each of which produced a binary that
+# IVF is the decode input because it states every frame's length. A raw H.264
+# stream does not, so its last frame would wait for one that may never come.
+#
+# Four selections that are not obvious, each of which produced a binary that
 # built cleanly and then failed at run time:
 #   * `-f lavfi` is an input DEVICE, not a demuxer. --disable-avdevice silently
 #     removes the entire lane-probe path, so every lane probes as unavailable.
 #   * the bitstream filter is `dump_extradata` to configure and `dump_extra` on
 #     the command line. --enable-bsf=dump_extra only WARNS, then dies at encoder
 #     spawn with "Bitstream filter not found".
-#   * no parsers: nothing here demuxes an elementary stream, and enabling the
-#     h264 parser alone breaks the static link (h2645_sei.o references
-#     ff_aom_uninit_film_grain_params, which only hevc_sei selects).
+#   * the hevc parser is there for the linker alone. The h264 decoder pulls in
+#     h2645_sei.o, which references ff_aom_uninit_film_grain_params, and only
+#     hevc_sei selects the object that defines it. Nothing here reads H.265.
 step "build ffmpeg ${FFMPEG_VER}"
 cd "$src_dir/ffmpeg-${FFMPEG_VER}"
 conf=(
@@ -432,18 +443,19 @@ conf=(
     --disable-postproc
     --disable-programs --enable-ffmpeg
     --enable-swscale --enable-avfilter --enable-swresample
-    --enable-decoder=rawvideo,wrapped_avframe
-    --enable-demuxer=rawvideo
-    --enable-muxer=nut,h264,null
+    --enable-decoder=rawvideo,wrapped_avframe,vp9,libaom_av1
+    --enable-demuxer=rawvideo,ivf
+    --enable-muxer=nut,h264,null,rawvideo
     --enable-filter=scale,format,null,copy,color
     --enable-avdevice --enable-indev=lavfi
     --enable-bsf=dump_extradata
     --enable-protocol=pipe,file
     --enable-libsvtav1 --enable-libaom --enable-libvpx
-    --enable-encoder=libsvtav1,libaom_av1,libvpx_vp9
+    --enable-encoder=libsvtav1,libaom_av1,libvpx_vp9,rawvideo
 )
 if [ "$with_h264" = 1 ]; then
-    conf+=(--enable-libopenh264 --enable-encoder=libopenh264)
+    conf+=(--enable-libopenh264 --enable-encoder=libopenh264
+        --enable-decoder=h264 --enable-parser=hevc)
 fi
 run ffmpeg-configure ./configure "${conf[@]}"
 run ffmpeg-make make -j"$jobs"

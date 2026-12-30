@@ -17,6 +17,7 @@ pub mod console;
 #[cfg(feature = "headless_soft")]
 pub mod cputopo;
 pub mod ctable_widths;
+pub mod cursorshape;
 pub mod date_picker_button;
 pub mod datetime_picker;
 pub mod debugtools;
@@ -32,6 +33,7 @@ pub mod framesink;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod image;
+pub mod input_area;
 #[cfg(any(feature = "headless", feature = "browser"))]
 pub mod inputmap;
 #[cfg(any(feature = "headless", feature = "browser"))]

@@ -32,8 +32,8 @@ var DirectToolsEnv = env.NewBool(env.Spec{
 	Category:    env.CategoryE("boxer-chat"),
 })
 
-// maxDirectTools bounds the direct tools a conversation offers, in the
-// order describe_app lists the apps.
+// maxDirectTools bounds the direct tools a conversation offers. Where the
+// apps mark more, they share the room: see [shareDirectTools].
 const maxDirectTools = 8
 
 // directOpenWait bounds how long a direct call waits, beyond the host's own
@@ -137,8 +137,8 @@ func (inst *coordinator) buildDirectOps(ctx context.Context) (ops []directOp, co
 	complete = true
 	limit := inst.maxDirectToolsNow()
 	taken := make(map[string]bool, limit)
-outer:
-	for _, a := range apps {
+	offered := make([][]directCandidate, len(apps))
+	for i, a := range apps {
 		for _, o := range a.Operations {
 			if !o.Direct {
 				continue
@@ -148,21 +148,50 @@ outer:
 				log.Warn().Str("app", a.App).Str("operation", o.Name).Msg("chat: a direct operation's tool name is taken; it is not offered")
 				continue
 			}
-			if len(ops) == limit {
-				log.Warn().Str("app", a.App).Str("operation", o.Name).Int("max", limit).Msg("chat: more direct operations than the chat offers; the rest are reached through call_operation")
-				break outer
-			}
-			full, ferr := inst.cli.Describe(ctx, agent.DescribeRequest{App: a.App, Operation: o.Name})
+			taken[name] = true
+			offered[i] = append(offered[i], directCandidate{name: name, operation: o.Name})
+		}
+	}
+	for i, n := range shareDirectTools(offered, limit) {
+		a := apps[i]
+		if left := offered[i][n:]; len(left) > 0 {
+			log.Warn().Str("app", a.App).Int("offered", n).Int("left", len(left)).Int("max", limit).Msg("chat: more direct operations than the chat offers; the rest are reached through call_operation")
+		}
+		for _, d := range offered[i][:n] {
+			full, ferr := inst.cli.Describe(ctx, agent.DescribeRequest{App: a.App, Operation: d.operation})
 			if ferr != nil || len(full) == 0 || len(full[0].Operations) == 0 {
 				complete = false
 				continue
 			}
-			fo := full[0].Operations[0]
-			ops = append(ops, directOpOf(name, a, fo))
-			taken[name] = true
+			ops = append(ops, directOpOf(d.name, a, full[0].Operations[0]))
 		}
 	}
 	inst.noteEffects(apps)
+	return
+}
+
+// directCandidate is an operation an app marks direct, under its tool name.
+type directCandidate struct{ name, operation string }
+
+// shareDirectTools is how many of each app's direct operations are offered
+// when at most limit are: every app's first, then every app's second, and so
+// on. Were they taken app by app, those listed first would leave the others
+// none.
+func shareDirectTools(offered [][]directCandidate, limit int) (counts []int) {
+	counts = make([]int, len(offered))
+	for depth, more := 0, true; more; depth++ {
+		more = false
+		for i, ops := range offered {
+			if limit == 0 {
+				return
+			}
+			if depth < len(ops) {
+				counts[i]++
+				limit--
+				more = true
+			}
+		}
+	}
 	return
 }
 
