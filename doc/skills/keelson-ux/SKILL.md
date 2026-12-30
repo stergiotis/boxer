@@ -216,14 +216,14 @@ what the thing is:
 | --- | --- | --- |
 | a choice among two to five exclusive options | `selector.Segmented` (`StyleSegmented`, or `StyleRadio` in a settings list) | a row of buttons with one highlighted |
 | a choice among many | `c.ComboBox` | — |
-| an on/off setting | `c.Checkbox` | a button whose label flips |
+| an on/off setting | `c.Checkbox`; in a menu a checked item, `cmdwidget.Check(id, label, on)` | a button whose label flips |
 | a filter facet | a selectable chip, `badge.New(…).Selected(on)`; text filters per keelson-app F1 | a button per facet |
 | a switch between panes or views | the dock's tabs (`c.DockArea`), at every level of the window; a view the person opens and closes is in the declared layout always, passed to `Tab` only while open, closable from its tab (`Closable`, `CloseRequested`) and a checked item in a *View* menu; a pane alone in its leaf draws no strip (`HideTabBarWhenAlone`) | buttons, or a segmented bar, that swap a body; a pane header of your own |
 | picking an item to look at | selection: `recordtable` (`Result.Clicked`), `tree` and `fsbrowser` (`Activated` for Enter and double-click), with the detail beside it | an *Open* button on every row |
 | a place in a side pane's list: a view to open, a section to jump to | `listrow.New(id, label, marked)` in the caller's loop, inside `listrow.Rows()`; several rows or none can be marked | a small ghost button per row |
 | a command on one item among many | select the item, then act from the detail pane or one bar that says what is selected; or `c.ContextMenu` on the row; at most one `ButtonKindGhost` or `ButtonKindDangerGhost` icon per row for the row's dominant command | the same framed button on every row |
-| a command used rarely | the window's menu bar, which the host draws: implement `app.MenuBarAppI` and draw a `c.MenuButton` per menu in `RenderMenus`, each named for what it holds; the host's Window menu follows them. A menu lists every command of its subject, the ones that also have a button included | a place on the toolbar; a lone *More* button; a menu of the leftovers |
-| a command used constantly | a button and a key, with the key shown (`ButtonFluid.ShortcutText`; capture per [ADR-0177](../../adr/0177-imzero2-focus-scoped-keyboard-capture.md)) | a button only |
+| a command used rarely | the window's menu bar, which the host draws: implement `app.MenuBarAppI` and draw a `c.MenuButton` per menu in `RenderMenus`, each named for what it holds, with a `cmdwidget.Item(id, label)` per command; the host's Window menu follows them. A menu lists every command of its subject, the ones that also have a button included | a place on the toolbar; a lone *More* button; a menu of the leftovers |
+| a command used constantly | a button (`cmdwidget.Button(id, label)`) and a key, with the key shown in the menu's item (`Shortcut`; capture per [ADR-0177](../../adr/0177-imzero2-focus-scoped-keyboard-capture.md)) | a button only |
 | a parameter | the input itself, applied as it changes (`c.Slider*`, `c.DragValue*`, `c.TimeRangePicker`) | an input plus *Apply*, unless the computation is costly; then one primary |
 | moving, zooming, ranging or drilling a picture | the gesture on the picture (implot's hover, legend and `DragSelects`; treemap and icicle drill; the shared `camera`), with one hint line and a *fit* or *reset* | zoom, pan and range buttons |
 | going somewhere | `breadcrumbs.Render` inside the app; the handover verb to the playground (keelson-app D4, L3); `c.Hyperlink` for a URL | a button that reads like a command |
@@ -273,6 +273,10 @@ beside or above it, not only in a tooltip.
   greyed, with the reason in its hover and, where several are greyed for
   one reason, in a short line under them. A menu that opens on a sentence
   and no items reads as a tooltip.
+- `widgets/cmdwidget` draws a menu's item, a checked item and a toolbar's
+  button with this rule: `.Why(…)` greys it, puts the first reason that
+  holds in the hover, and drops a click that arrives late. By hand, note
+  that a `c.HoverText` inside `c.EnabledUi(false)` never shows.
 
 **C5 — Destructive commands are armed, then confirmed, and say what is
 kept.** Inline arm-and-confirm for the person's own click; the host

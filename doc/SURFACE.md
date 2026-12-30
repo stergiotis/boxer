@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 78 |
-| [Experimental](#experimental) | 322 |
+| [Experimental](#experimental) | 323 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -496,6 +496,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/boxenplot` — Package boxenplot is a painter helper (ADR-0267) for letter-value (Hofmann, Wickham & Kafadar 2017) plots.
 - `public/thestack/imzero2/egui2/widgets/canonicaltypeedit` — Package canonicaltypeedit is an immediate-mode widget (ADR-0267): an editor for a single primitive leeway canonical type ([canonicaltypes]), and for a signature of them.
 - `public/thestack/imzero2/egui2/widgets/canonicaltypesummary` — Package canonicaltypesummary is an immediate-mode widget (ADR-0267): a tethered value-inspector for a single leeway canonical type ([canonicaltypes]).
+- `public/thestack/imzero2/egui2/widgets/cmdwidget` — Package cmdwidget draws a command the person can give: an item of a menu, a setting a menu shows as a checked item, and a button of a toolbar.
 - `public/thestack/imzero2/egui2/widgets/componentview` — Package componentview is an immediate-mode widget (ADR-0267), the typed per-component complement to the generic leewaywidgets.RecordCard (ADR-0075).
 - `public/thestack/imzero2/egui2/widgets/decision` — Package decision is an immediate-mode widget (ADR-0267) that draws one question the person settles with a button: what is asked, the thing it is asked about, what follows from answering, notes that the question has gone stale or cannot be granted, and the options.
 - `public/thestack/imzero2/egui2/widgets/distsummary` — Package distsummary is an immediate-mode widget (ADR-0267) summarising a single statistical distribution on two levels.
