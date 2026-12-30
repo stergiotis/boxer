@@ -125,7 +125,7 @@ func TestThePlaceThatIsKept(t *testing.T) {
 		p.begin(get, 101, 400, anchor)
 		y := -scroll
 		for i := range uint64(5) {
-			p.drawn(i, i, false)
+			p.drawn(i, i, 200+i, false)
 			rects[i] = c.UiRectValue{MinY: y}
 			y += 200
 		}
@@ -149,7 +149,7 @@ func TestAFarCellStandsInAsSpace(t *testing.T) {
 	var p placeKeeper
 	begin := func() {
 		for k := range uint64(3) {
-			p.drawn(k, k, false)
+			p.drawn(k, k, 200+k, false)
 		}
 		p.begin(get, 101, 400, 0)
 	}
@@ -168,9 +168,40 @@ func TestAFarCellStandsInAsSpace(t *testing.T) {
 	begin()
 	assert.False(t, far(1), "near the view")
 	rects[1], rects[2], rects[101] = c.UiRectValue{MinY: 3000}, c.UiRectValue{MinY: 3100}, c.UiRectValue{MaxX: 700}
-	p.drawn(1, 1, true)
+	p.drawn(1, 1, 201, true)
 	p.begin(get, 101, 400, 0)
 	assert.False(t, far(1), "the width changed")
+}
+
+// A run fills the cells above the one that is kept: the client moves them up
+// after their tops were captured. They have the heights they were laid out
+// with, stand where they were painted, and the one before the kept cell does
+// not stand in with a height below zero, which put the cells after it over the
+// ones before.
+func TestTheCellsMovedForTheKeptOneAreWhereTheyWerePainted(t *testing.T) {
+	const view, end = 101, 200
+	heights := []float32{300, 300, 300, 50}
+	rects := map[uint64]c.UiRectValue{view: {MaxX: 500}}
+	y := float32(-300) // as laid out, before the move of 600
+	for i, h := range heights {
+		if i == 3 {
+			y -= 600 // the kept cell, where it was before the run
+		}
+		rects[uint64(i)], rects[uint64(end+i)] = c.UiRectValue{MinY: y}, c.UiRectValue{MinY: y + h}
+		y += h
+	}
+	get := func(seq uint64) (r c.UiRectValue, ok bool) { r, ok = rects[seq]; return }
+	var p placeKeeper
+	for k := range uint64(4) {
+		p.drawn(k, k, end+k, false)
+	}
+	p.drawn(4, 4, end+4, false)
+	rects[4], rects[end+4] = c.UiRectValue{MinY: y}, c.UiRectValue{MinY: y}
+	p.begin(get, view, 200, 3)
+	for k, h := range heights {
+		assert.Equal(t, h, p.heights[uint64(k)], "cell %d", k)
+	}
+	assert.Equal(t, map[uint64]float32{0: -900, 1: -600, 2: -300, 3: 0, 4: 50}, p.ys)
 }
 
 // While a cell is open, a changed cell out of view keeps the room it had and
@@ -180,7 +211,7 @@ func TestAChangeOutOfViewIsHeld(t *testing.T) {
 	get := func(seq uint64) (r c.UiRectValue, ok bool) { r, ok = rects[seq]; return }
 	var p placeKeeper
 	for k := range uint64(3) {
-		p.drawn(k, k, false)
+		p.drawn(k, k, 200+k, false)
 	}
 	p.begin(get, 101, 400, 2)
 	p.change([]uint64{0, 7, 1, 2}, map[uint64]bool{0: true, 7: true, 1: true}, true)

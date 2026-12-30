@@ -206,14 +206,15 @@ func (inst *cellStack) renderCell(i int, draw func()) {
 	}
 	key := inst.keys[i]
 	for range c.IdScope(inst.ids.PrepareSeq(key)) {
-		seq := inst.ids.ProbeSeq("cell")
+		seq, endSeq := inst.ids.ProbeSeq("cell"), inst.ids.ProbeSeq("cell-end")
 		c.UiKeepPlace(seq, key == inst.place.anchor)
 		c.CaptureUiAvailableRect(seq)
 		height, far := inst.place.standIn(key)
 		far = far && key != inst.open && key != inst.textKey && !inst.addingBefore(key) && key != inst.clashAt && !inst.suggestedAt(key)
-		inst.place.drawn(key, seq, far)
+		inst.place.drawn(key, seq, endSeq, far)
 		if far {
 			c.AddSpace(height)
+			c.CaptureUiAvailableRect(endSeq)
 			continue
 		}
 		if inst.addingBefore(key) {
@@ -251,6 +252,7 @@ func (inst *cellStack) renderCell(i int, draw func()) {
 		}
 		inst.renderComparison(key)
 		inst.renderSuggested(key, false)
+		c.CaptureUiAvailableRect(endSeq)
 	}
 }
 

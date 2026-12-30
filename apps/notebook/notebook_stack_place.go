@@ -34,6 +34,8 @@ type placeKeeper struct {
 type placedCell struct {
 	key uint64
 	seq uint64
+	// endSeq is what its bottom is measured under.
+	endSeq uint64
 	// y is its top on screen.
 	y  float32
 	ok bool
@@ -68,27 +70,24 @@ func (inst *placeKeeper) begin(get func(uint64) (c.UiRectValue, bool), viewSeq u
 	if w := view.MaxX - view.MinX; abs32(w-inst.width) > 0.5 || inst.heights == nil {
 		inst.width, inst.heights = w, make(map[uint64]float32, len(drawn))
 	}
+	unshift(get, drawn)
 	was := inst.ys
 	inst.ys = make(map[uint64]float32, len(drawn))
 	topmost := uint64(0)
 	seen := false
 	for i := range drawn {
 		p := &drawn[i]
-		r, found := get(p.seq)
-		if !found {
+		if !p.ok {
 			continue
 		}
-		p.ok, p.y = true, r.MinY
 		inst.ys[p.key] = p.y
 		if _, known := was[p.key]; known && (topmost == 0 || p.y <= inst.top+1) {
 			topmost = p.key
 		}
 		if p.key == anchor && p.y < inst.bottom {
 			seen = i+1 == len(drawn)
-			if !seen {
-				if next, nok := get(drawn[i+1].seq); nok {
-					seen = next.MinY > inst.top
-				}
+			if !seen && drawn[i+1].ok {
+				seen = drawn[i+1].y > inst.top
 			}
 		}
 	}
@@ -108,9 +107,33 @@ func (inst *placeKeeper) begin(get func(uint64) (c.UiRectValue, bool), viewSeq u
 	}
 }
 
-// drawn notes a cell the frame draws, whose top is measured under seq.
-func (inst *placeKeeper) drawn(key uint64, seq uint64, space bool) {
-	inst.cells = append(inst.cells, placedCell{key: key, seq: seq, space: space})
+// unshift reads where the cells were. The client keeps a place by moving what
+// it has painted above it, after the tops of the cells there were captured: a
+// cell above the anchor stood as much higher as the anchor's top differs from
+// the bottom of the cell before it. Taken as captured, that cell would have a
+// height short by the move, below zero after a run that filled the cells above
+// it, and one that stands in with such a height puts the cells after it over
+// the ones before.
+func unshift(get func(uint64) (c.UiRectValue, bool), drawn []placedCell) {
+	for i := range drawn {
+		p := &drawn[i]
+		r, ok := get(p.seq)
+		if p.ok, p.y = ok, r.MinY; !ok || i == 0 {
+			continue
+		}
+		end, ok := get(drawn[i-1].endSeq)
+		if moved := end.MinY - p.y; ok && moved != 0 {
+			for j := range drawn[:i] {
+				drawn[j].y -= moved
+			}
+		}
+	}
+}
+
+// drawn notes a cell the frame draws, whose top is measured under seq and
+// whose bottom under endSeq.
+func (inst *placeKeeper) drawn(key uint64, seq uint64, endSeq uint64, space bool) {
+	inst.cells = append(inst.cells, placedCell{key: key, seq: seq, endSeq: endSeq, space: space})
 }
 
 // standIn is the height of a cell that need not be drawn: it was measured
