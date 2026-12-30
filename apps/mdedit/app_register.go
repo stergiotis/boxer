@@ -14,6 +14,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 )
 
 // helpFS embeds the inline help (apps/mdedit/help/*.md), indexed by the
@@ -77,6 +78,9 @@ var manifest = app.Manifest{
 		windowopen.OpenCap("mdedit: Send to play — open the playground on the document persisted as a boxer.facts row (ADR-0347)"),
 		applink.FollowCap("mdedit: follow a boxer: link, mdedit:// among them, clicked in the preview, the notebook or Blocks (ADR-0409)"),
 		applink.DescribeCap("mdedit: the hover of a boxer: link in the preview, the notebook or Blocks (ADR-0409)"),
+		// The tiles under a map in a notebook, fetched by the host
+		// (ADR-0262, ADR-0371 update of 2026-12-30).
+		basemap.ClientCaps("mdedit: basemap tiles under a map in a notebook")[0],
 		// Restore, open, save and send run as keelson tasks owned by the
 		// window.
 		task.ProducerCaps()[0],

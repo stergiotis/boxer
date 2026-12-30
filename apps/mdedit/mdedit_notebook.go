@@ -21,6 +21,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
@@ -143,6 +144,7 @@ func (inst *App) renderNotebook() (drawn bool) {
 				Statements: notebookview.StatementsHidden,
 				LinkClaims: applink.Claimed,
 				LinkHover:  inst.linkHover,
+				Basemap:    basemap.NewTiles(inst.bus, "mdedit: maps in a notebook"),
 			})
 		}
 		if n.givenBox != box {

@@ -30,6 +30,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
@@ -100,6 +101,8 @@ type App struct {
 	ioCtx context.Context
 	ids   *c.WidgetIdStack
 	bus   app.BusI
+	// tiles fetches what lies under a cell drawn on a map (notebook_tiles.go).
+	tiles *basemap.Tiles
 	log   zerolog.Logger
 	// frame is the frame being drawn, what a command clicked in a cell goes
 	// to the catalog through; nil outside one.
@@ -386,6 +389,8 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.player = nowplaying.New(inst.bus, inst.scope.Go)
 	inst.cells.tasks = inst.tasks
 	inst.cells.view.Opts.Recordings = inst.recordings()
+	inst.tiles = basemap.NewTiles(inst.bus, "notebook: maps in a cell")
+	inst.cells.view.Opts.Basemap = inst.tiles
 	// A caller's launch config wins over the seeds, and a seed over a
 	// restored workingset (ADR-0135 §SD7, ADR-0148 §SD5).
 	file := seededFile.Load()

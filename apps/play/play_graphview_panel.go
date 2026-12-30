@@ -402,9 +402,12 @@ type GraphviewDriver struct {
 	// while the declaration carries lat/lon and the reader has not switched
 	// the basemap off, a portolan map owns the canvas and the graph paints
 	// and picks inside it (ADR-0228). The offline atlas draws country
-	// outlines where no tile server is configured.
+	// outlines where there are no tiles: no server configured, no fetcher
+	// handed over (tiles is nil), or none that answers. pmFetches says pm was
+	// built with a fetcher.
 	pm             *portolan.Map
-	tiles          *basemap.Tiles
+	pmFetches      bool
+	tiles          portolan.TileFetcherI
 	land           *landoverlay.Layer
 	atlas          *worldmap.Atlas
 	hostViewHash   uint64
@@ -1188,10 +1191,15 @@ func (inst *GraphviewDriver) statusCounts() string {
 	}
 	b.WriteString(graphviewSettleStatus(inst.view, inst.paused, inst.frozen))
 	if inst.hosted() {
-		if basemap.DefaultOn() {
+		switch {
+		case inst.tilesFailing():
+			b.WriteString(" · located: over country outlines")
+		case inst.tiled():
 			b.WriteString(" · located: over a basemap")
-		} else {
+		case !basemap.DefaultOn():
 			b.WriteString(" · located: over country outlines (no tile server configured)")
+		default:
+			b.WriteString(" · located: over country outlines (tiles are not fetched here)")
 		}
 	}
 	return b.String()
@@ -1201,6 +1209,9 @@ func (inst *GraphviewDriver) statusCounts() string {
 // out of the result, or could not follow.
 func (inst *GraphviewDriver) statusNotes() string {
 	var b strings.Builder
+	if inst.hosted() && inst.tilesFailing() {
+		b.WriteString(" · the basemap could not be fetched")
+	}
 	if inst.capped {
 		fmt.Fprintf(&b, " · capped at %d nodes / %d edges (add a LIMIT or filter)",
 			graphviewMaxVertices, graphviewMaxEdges)
@@ -1937,6 +1948,24 @@ func (inst *GraphviewDriver) hosted() bool {
 	return inst.located() && inst.effectiveBasemap() && inst.nodes.Len() > 0
 }
 
+// tiled reports that the map fetches tiles: something was handed over to
+// fetch them with, and the environment names a server.
+func (inst *GraphviewDriver) tiled() bool { return inst.tiles != nil && basemap.DefaultOn() }
+
+// tilesFailing reports a map that fetches tiles and has got none.
+func (inst *GraphviewDriver) tilesFailing() bool {
+	return inst.tiled() && inst.pm != nil && inst.pm.TilesFailing()
+}
+
+// closeHost stops the map's tile workers and lets the map go; the next hosted
+// frame builds another.
+func (inst *GraphviewDriver) closeHost() {
+	if inst.pm != nil {
+		inst.pm.Close()
+		inst.pm = nil
+	}
+}
+
 // hostOrigin is the located set's centroid in the host's projected pixels at
 // the reference zoom — the point the pins were measured from (§SD3).
 func (inst *GraphviewDriver) hostOrigin() portolan.Point {
@@ -1954,18 +1983,23 @@ const hostFitMaxZoom = 12
 // map owns the canvas, the pan, the wheel and the camera, and the graph
 // paints and picks inside it at a world fixed at the reference zoom the pins
 // were projected at, so the layout of the unlocated nodes has one equilibrium
-// whatever the map shows. Without a configured tile server the offline atlas
-// draws country outlines under the graph.
+// whatever the map shows. Without tiles the offline atlas draws country
+// outlines under the graph.
 func (inst *GraphviewDriver) renderHosted(w, h float32) {
 	m := inst.lastModel
+	tiled := inst.tiled()
+	if tiled && !inst.pmFetches {
+		inst.closeHost()
+	}
 	if inst.pm == nil {
+		inst.pmFetches = tiled
 		lat0, lon0 := netUnprojectWebMercator(m.GeoOriginX, m.GeoOriginY)
 		inst.pm = portolan.New(inst.ids, "gv-map", portolan.Options{
 			Source:  basemap.PortolanSource(),
-			Loader:  basemap.PortolanLoader(inst.tiles),
+			Loader:  portolan.LoaderOptions{Fetcher: inst.tiles},
 			Center:  portolan.LL(lat0, lon0),
 			Zoom:    netWebMercatorZoom,
-			NoTiles: !basemap.DefaultOn(),
+			NoTiles: !tiled,
 		})
 		inst.land = &landoverlay.Layer{}
 		if a, err := worldmap.LoadAtlas(); err == nil {
@@ -1973,6 +2007,8 @@ func (inst *GraphviewDriver) renderHosted(w, h float32) {
 		}
 		inst.hostFitPending = true
 	}
+	inst.pm.SetNoTiles(!tiled)
+	outlined := !tiled || inst.pm.TilesFailing()
 	origin := inst.hostOrigin()
 	v := inst.pm.View()
 	if inst.hostFitPending && v.Loaded() && v.Size().X > 0 {
@@ -1990,7 +2026,7 @@ func (inst *GraphviewDriver) renderHosted(w, h float32) {
 	inst.pm.SetPointerVeto(claim.Pointer)
 
 	inst.pm.Render(w, h, func(p portolan.Projector) {
-		if !basemap.DefaultOn() && inst.atlas != nil {
+		if outlined && inst.atlas != nil {
 			inst.land.Paint(p, inst.atlas, landoverlay.DefaultStyle())
 		}
 		// The map's handlers ran at the top of this Render, so the paint

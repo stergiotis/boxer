@@ -15,8 +15,10 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
+	"github.com/stergiotis/boxer/public/keelson/runtime/httpegress"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdownhighlight"
 )
@@ -656,14 +658,15 @@ func TestManifestRegisters(t *testing.T) {
 	assert.Equal(t, app.SurfaceWindowed, got.Surface)
 }
 
-// TestManifestDeclaresExactlyTheFiveSubjects pins the app's standing
+// TestManifestDeclaresItsSubjectsExactly pins the app's standing
 // authority. One subject through M3, three from M4, four with send-to-play,
-// five with the task subjects its restore, file gestures and send run under —
+// five with the task subjects its restore, file gestures and send run under,
+// the two of a followed link, the basemap under a notebook's maps —
 // and the list is asserted exactly rather than by presence: a cap the app
 // never exercises is the §SD10 gate's other failure mode, so growth has to be
 // deliberate enough to edit a test for. No runtime.llm.* subject: mdedit reaches a
 // model only through the harness, over its operations (ADR-0318).
-func TestManifestDeclaresExactlyTheSevenSubjects(t *testing.T) {
+func TestManifestDeclaresItsSubjectsExactly(t *testing.T) {
 	want := []string{
 		clipboardbroker.SubjectWrite,
 		fsbroker.SubjectDialogRead,
@@ -671,6 +674,7 @@ func TestManifestDeclaresExactlyTheSevenSubjects(t *testing.T) {
 		windowopen.OpenSubject,
 		applink.FollowSubject,
 		applink.DescribeSubject,
+		httpegress.Subject(basemap.Destination),
 		task.PatternAll,
 	}
 	got := make([]string, 0, len(manifest.Caps))

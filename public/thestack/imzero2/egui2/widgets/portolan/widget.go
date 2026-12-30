@@ -407,6 +407,14 @@ func (m *Map) Loading() bool { return m.pyramid.IsLoading() || m.loader.Pending(
 func (m *Map) Stats() PyramidStats  { return m.pyramid.Stats() }
 func (m *Map) Health() LoaderHealth { return m.loader.Health() }
 
+// TilesFailing says the map has asked for tiles, none has ever arrived and
+// the last answer was a failure: there is nothing under the overlays, and a
+// host with something else to draw there should.
+func (m *Map) TilesFailing() bool {
+	st := m.pyramid.Stats()
+	return !m.opts.NoTiles && st.TileError > 0 && st.TileLoad == 0 && m.loader.Health().ConsecutiveFailures > 0
+}
+
 // BytesShipped is how many pixel bytes have gone through paintImage since
 // construction; Reships how many tiles were sent a second time (starved
 // textures).

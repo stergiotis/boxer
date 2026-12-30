@@ -43,6 +43,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 
 	// Register notebook-specific cell renderers (kv, marks, points) whenever
 	// the notebook app is linked.
@@ -91,6 +92,7 @@ var manifest = app.Manifest{
 		audioout.OpenCap("notebook: play a recording the notebook holds"),
 		fsbroker.DialogReadCap("notebook: Open file… — open a notebook from a file the person chooses"),
 		fsbroker.DialogWriteCap("notebook: Export… — write the notebook and the files it names as one file the person chooses"),
+		basemap.ClientCaps("notebook: basemap tiles under a cell drawn on a map")[0],
 	),
 	ExternalReads: []app.ExternalRead{
 		{

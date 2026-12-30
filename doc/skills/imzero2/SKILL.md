@@ -1631,6 +1631,7 @@ Tiles are painter images, so a headless PNG capture shows the basemap (unlike th
 | Symptom | Cause | Fix |
 |---|---|---|
 | Grey map, `tiles: N requested · 0 loaded`, `consecutive fetch failures` rising | the tile server is unreachable or its TLS does not chain | `BOXER_MAP_TILE_URL` / `_CA_FILE` / `_INSECURE_TLS` (doc/env-vars.md); `m.Health()` carries the last error |
+| Grey map, `m.Health()` says `no tile fetcher` | the map was built with an empty `LoaderOptions` | hand it `basemap.PortolanLoader(...)`, or set `NoTiles` and draw `landoverlay`; a renderer in a notebook takes `notebookview.Basemap()`, nil where there is none. `m.TilesFailing()` says when to fall back |
 | Arrows do nothing | the map never got focus (see §16.2) | click the map first; do not wrap it in a focusable Frame |
 | Overlay drawn at the wrong place after a zoom | geometry projected outside the callback, or cached canvas points | project inside the callback every frame |
 | Second map inert | two maps built with the same scope key | distinct `scopeKey` at `New` (§16.4) |

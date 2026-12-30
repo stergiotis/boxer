@@ -42,14 +42,14 @@ records and nothing else.
 | `timeline` | `_tl_time` | `_tl_time_end`, `_tl_lane`, `_tl_label`; member `bands` |
 | `marks` | `_tl_time` on one time axis, with numbered flags and a legend (up to 64 rows) | `_tl_time_end` for intervals, `_tl_label` to group rows by number and hue |
 | `dist` | `series`, `n`, `ps` and `qs`, one row per distribution | |
-| `graphview` | member `edges` with `source` and `target` | members `vertices` and `graph_opts` |
+| `graphview` | member `edges` with `source` and `target` | members `vertices` and `graph_opts`; `lat` and `lon` in `vertices` put the graph on a map |
 | `network` | member `edges` with `source` and `target` | member `vertices` |
 | `sankey` | member `flows` with `source`, `target` and `value` | member `nodes` |
 | `files` | `path` | `size`, `mtime`, `is_dir`; every other column is a column of the listing |
 | `icicle` | a `stack` array and a `value`; or `id`, `parent` and `value`, one row per node | |
 | `treemap` | as `icicle` | `color`, a number or a category |
 | `world` | a text column of ISO country codes or country names | a numeric column to fill by |
-| `points` | `lat` and `lon` in decimal degrees over country outlines (up to 512 points) | `label` to name each place |
+| `points` | `lat` and `lon` in decimal degrees, on a map (up to 512 points) | `label` to name each place |
 | `kanban` | `lane` and `title` | `subtitle`, `dot_<label>` tallies; member `lanes` |
 | `bowtie` | `top_event`, `side` and `path`, one row per barrier of a path | `step`, `barrier`, `status`, `evidence` |
 | `riskmatrix` | `id`, `p_lo`, `p_hi`, `impact_lo` and `impact_hi` | `name`, the four `inherent_*` columns |
@@ -191,6 +191,15 @@ SELECT * FROM edges
 - **The wheel scrolls the page.** Over a `chart`, `series`, `dist` or
   `graphview` plot the mouse wheel scrolls the notebook; Ctrl+wheel or a
   pinch zooms the plot, and a drag still pans it.
+- **A map has a basemap where the window fetches one.** `points`, and a
+  `graphview` whose vertices have `lat` and `lon`, lie over the tiles of the
+  server `BOXER_MAP_TILE_URL` names, in the notebook window and in mdedit.
+  Opening the notebook then asks that server for the places shown. With no
+  server named, in a notebook embedded in another app or a notebooklet, in
+  the exported page, and where the server does not answer, coarse country
+  outlines stand in. Under what an agent wrote, opened or ran, tiles come
+  only where its task's grant lists the basemap, until the person runs the
+  notebook.
 - **The time column must be a `DateTime64` or a `Date` in the record.**
   ClickHouse writes a plain `DateTime` to Arrow as an unsigned integer, and a
   pane then sees a number.

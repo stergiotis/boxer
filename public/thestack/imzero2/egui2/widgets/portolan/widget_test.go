@@ -88,3 +88,22 @@ func TestMap_ErrorTileURL(t *testing.T) {
 	assert.Equal(t, before+1, m.loader.Pending(), "re-requested from the loader")
 	m.holders[m.wrappedOf[any]]-- // undo the test's extra holder
 }
+
+// A map that was given nothing but failures says so, for a host that has
+// something else to draw there; one without tiles was asked for none.
+func TestMap_TilesFailing(t *testing.T) {
+	m := New(nil, "", Options{Source: NewTileSource("http://tiles.example/{z}/{x}/{y}.png"),
+		Loader: LoaderOptions{Workers: 2, Fetcher: &failingFetcher{}}, Center: LL(0, 0), Zoom: 1})
+	defer m.Close()
+	assert.False(t, m.TilesFailing(), "nothing was asked for yet")
+	m.view.SetSize(Pt(300, 300))
+	m.view.SetView(m.opts.Center, m.opts.Zoom)
+	m.pyramid.Sync(m.view, m.view.TakeEvents())
+	require.Eventually(t, func() bool {
+		m.absorbArrivals(m.loader.Drain(), time.Now())
+		return !m.pyramid.IsLoading()
+	}, 5*time.Second, 2*time.Millisecond)
+	assert.True(t, m.TilesFailing())
+	m.SetNoTiles(true)
+	assert.False(t, m.TilesFailing())
+}

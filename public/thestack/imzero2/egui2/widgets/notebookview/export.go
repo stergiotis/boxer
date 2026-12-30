@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/nbhtml"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostfonts"
 )
@@ -181,6 +182,21 @@ var pickActive atomic.Pointer[func(member string, name string, value any)]
 func Picks() (pick func(member string, name string, value any)) {
 	if take := pickActive.Load(); take != nil {
 		return *take
+	}
+	return nil
+}
+
+// basemapActive is the tile fetcher of the host whose cell is being drawn,
+// nil for one that has none.
+var basemapActive atomic.Pointer[portolan.TileFetcherI]
+
+// Basemap is what a renderer that draws on a map fetches its tiles with, nil
+// where it is to draw without: the host handed none ([Options.Basemap]), or
+// the cell is drawn for an export, whose picture does not wait for a server.
+// It is asked for while the cell is drawn.
+func Basemap() (tiles portolan.TileFetcherI) {
+	if held := basemapActive.Load(); held != nil && !Exporting() {
+		return *held
 	}
 	return nil
 }

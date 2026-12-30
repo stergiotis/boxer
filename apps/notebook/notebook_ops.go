@@ -588,6 +588,7 @@ func (inst *App) startRun(call app.OperationCall, names []string) (err error) {
 		return
 	}
 	inst.agents.holdRun(call, inst.cells.runSeq)
+	inst.takeTiles(call)
 	return nil
 }
 
@@ -1008,6 +1009,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if err := inst.openSample(in.Name); err != nil {
 				return appops.None{}, app.RefuseOperation(err.Error())
 			}
+			inst.takeTiles(call)
 			return appops.None{}, nil
 		})
 	appops.Query(s, app.OperationSpec{Name: opListCommitted, Version: 1, Fork: app.OperationForkReadShared,
@@ -1033,6 +1035,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if err := inst.openCommitted(appbook.Ref{Book: in.Book, Path: in.Path}); err != nil {
 				return appops.None{}, app.RefuseOperation("no registered book holds that notebook; list_committed lists the ones there are")
 			}
+			inst.takeTiles(call)
 			return appops.None{}, nil
 		})
 	appops.Query(s, app.OperationSpec{Name: opListInFile, Version: 1, Fork: app.OperationForkReadShared,
@@ -1056,6 +1059,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if err := inst.openInFile(in.Path); err != nil {
 				return appops.None{}, app.RefuseOperation(err.Error() + "; list_in_file lists the notebooks there are")
 			}
+			inst.takeTiles(call)
 			return appops.None{}, nil
 		})
 	appops.Query(s, app.OperationSpec{Name: opListEdited, Version: 1, Fork: app.OperationForkReadShared,
@@ -1071,7 +1075,11 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if err := inst.whyNotWhole(writerOf(call)); err != nil {
 				return appops.None{}, err
 			}
-			return appops.None{}, inst.openEdited(in.Id)
+			if err := inst.openEdited(in.Id); err != nil {
+				return appops.None{}, err
+			}
+			inst.takeTiles(call)
+			return appops.None{}, nil
 		})
 	appops.Command(s, app.OperationSpec{Name: opOpenSnapshot, Version: 1,
 		Summary: "open a notebook of a lading snapshot in place of the window's document; its stored results are read from the files beside it",
@@ -1086,6 +1094,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 				return appops.None{}, app.RefuseOperation(err.Error())
 			}
 			inst.openSnapshot(ref)
+			inst.takeTiles(call)
 			return appops.None{}, nil
 		})
 	return

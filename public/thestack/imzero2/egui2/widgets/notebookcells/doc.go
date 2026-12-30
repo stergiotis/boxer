@@ -19,7 +19,9 @@
 // results: a new result is framed afresh. Neither takes the wheel, so a
 // report scrolls under the pointer wherever it is.
 //
-// What they do not do: `points` draws no basemap tiles and no H3 cells.
-// Coasts and borders are the vendored country outlines, stroked and not
-// filled, which are coarse past a regional zoom.
+// `points` lies over the basemap where the host hands the view a tile
+// fetcher (notebookview.Options.Basemap) and the environment names a tile
+// server. Elsewhere, in an export and where the server does not answer,
+// coasts and borders are the vendored country outlines, stroked and not
+// filled, which are coarse past a regional zoom. It draws no H3 cells.
 package notebookcells

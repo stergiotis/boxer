@@ -24,6 +24,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/glossview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/imagedecode"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
 
@@ -88,6 +89,12 @@ type Options struct {
 	// leaves a recording drawn and not heard; a click on it is still
 	// reported in [Events.Media].
 	Recordings RecordingsI
+	// Basemap fetches the tiles under a cell drawn on a map, over the host's
+	// own bus and under its own manifest: a host that sets it declares
+	// basemap.ClientCaps. Which server they come from, and whether a map
+	// starts with tiles at all, stays the environment's (package basemap).
+	// Nil draws such a cell over country outlines, and so does an export.
+	Basemap portolan.TileFetcherI
 	// Cell, when not nil, is called for every cell in the place it stands,
 	// and draws it: with draw, which is the cell as the view draws it, inside
 	// whatever the host puts around it, or with something of the host's, such

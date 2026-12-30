@@ -110,10 +110,22 @@ func init() {
 					lastRes = res
 					noteNotebookExecuted(panel, time.Unix(0, seq))
 				}
+				if p, ok := panel.(graphviewPanel); ok {
+					p.driver.tiles = notebookview.Basemap()
+				}
 				return renderNotebookCell(panel, res)
-			}, nil
+			}, notebookPanelClose(panel)
 		})
 	}
+}
+
+// notebookPanelClose is what ends a panel that owns workers, nil for the
+// others: a located graph's map has its tile loader's.
+func notebookPanelClose(panel PanelI) func() {
+	if p, ok := panel.(graphviewPanel); ok {
+		return p.driver.closeHost
+	}
+	return nil
 }
 
 func noteNotebookExecuted(panel PanelI, executed time.Time) {

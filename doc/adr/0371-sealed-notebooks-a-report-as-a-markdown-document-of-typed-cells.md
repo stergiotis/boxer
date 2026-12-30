@@ -1099,6 +1099,41 @@ hash SD8 keeps are unchanged. Q3 is closed if that ADR is accepted.
   without a column, with a `-` in a name, or in a spelling the reader does
   not take was drawn as a link and said nothing.
 
+### 2026-12-30 — A map in a cell has tiles where the window fetches them (Q11)
+
+Q11 waited for a renderer to be handed something of its host. A view now
+takes the host's tile fetcher (`notebookview.Options.Basemap`), and a
+renderer asks for it while its cell is drawn (`notebookview.Basemap`), as it
+asks for `Bare` and `Picks`. `points`, and a `graphview` whose vertices have
+a `lat` and a `lon`, take it. Which server the tiles come from, and whether
+maps start with them, stays with the environment (`BOXER_MAP_TILE_URL`).
+The tile half of Q11 is closed; H3 cells stay open.
+
+What prompted it was a located graph drawn over nothing. Play's panel asked
+only whether a server was configured, so a notebook's copy of it, which had
+no fetcher, requested tiles that all failed and left out the outlines.
+
+- **Something is always under a map.** Country outlines stand in where the
+  host hands no fetcher, where no server is configured, and where no tile
+  has arrived and the last request failed; the last is said under the
+  picture.
+- **Who fetches.** The notebook window and mdedit's reading mode declare the
+  `basemap` destination
+  ([ADR-0262](./0262-http-egress-as-a-keelson-capability.md)). Reading a
+  notebook with a map there tells the configured server which places it
+  shows. Embedded panes and notebooklets do not fetch: their permissions
+  are their host's, and `EmbedCaps` is unchanged.
+- **An export does not fetch.** Its pictures would depend on a server's
+  answer and on how long it is waited for, so they keep the outlines.
+- **An agent's map is its task's work.** A tile's address says where the map
+  looks, and an agent can write that. After an agent writes, opens or runs
+  something in the notebook window, tiles carry its call to the egress wall
+  ([ADR-0312](./0312-exits-sinks-from-the-cell-boundary-approval-tiers-and-exit-budgets.md) §SD4) until the
+  person runs the notebook or opens another.
+
+Not carried: a stored notebook's tier and a record's sensitivity do not
+reach the tile request, which is also so for play's map panes.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

@@ -258,6 +258,9 @@ func (inst *App) written(call app.OperationCall, changed bool) (out nbdraft.Writ
 	var truncated bool
 	out.Problems = nbdraft.Cut(r.Problems, nbdraft.MaxProblemsRead, &truncated)
 	inst.agents.hold(call, out)
+	if changed && call.OnBehalfOf != nil {
+		inst.takeTiles(call)
+	}
 	return
 }
 

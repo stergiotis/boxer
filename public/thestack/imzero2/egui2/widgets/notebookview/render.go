@@ -444,6 +444,10 @@ func (inst *View) renderAnswer(i int, cell *mdnotebook.Cell, cv *cellView) {
 func (inst *View) renderDrawn(cell *mdnotebook.Cell, cv *cellView, bare bool) (drawn bool) {
 	prev := bareActive.Swap(bare)
 	defer bareActive.Store(prev)
+	if inst.Opts.Basemap != nil {
+		basemapActive.Store(&inst.Opts.Basemap)
+		defer basemapActive.Store(nil)
+	}
 	cv.fellBack = ""
 	if cell.Renderer == RendererKV {
 		inst.renderFields(cv)

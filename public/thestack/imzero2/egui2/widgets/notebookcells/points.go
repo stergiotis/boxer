@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
@@ -36,6 +37,8 @@ const (
 	// is shown with the countries around it, and the outlines say little
 	// beyond it.
 	fitMaxZoom = 4
+	// fitMaxZoomTiles is the same over a basemap, which has streets to show.
+	fitMaxZoomTiles = 12
 	// fitFrames is how many frames a new result is framed for: the map
 	// learns its pane's size a frame after it is first drawn.
 	fitFrames   = 2
@@ -51,10 +54,12 @@ func init() {
 }
 
 type points struct {
-	ids   *c.WidgetIdStack
-	m     *portolan.Map
-	land  landoverlay.Layer
-	atlas *worldmap.Atlas
+	ids *c.WidgetIdStack
+	m   *portolan.Map
+	// fetches says m was built with the host's tile fetcher.
+	fetches bool
+	land    landoverlay.Layer
+	atlas   *worldmap.Atlas
 	// labels places the places' names, and unnamed is how many of those in
 	// view found no room at the last frame.
 	labels  labeloverlay.Layer
@@ -93,13 +98,27 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 	if inst.reason != "" {
 		return inst.reason
 	}
+	// Tiles where the host fetches them and the environment names a server;
+	// else the outlines, which place a point well enough to say where it is.
+	fetcher := notebookview.Basemap()
+	tiled := fetcher != nil && basemap.DefaultOn()
+	if inst.m != nil && tiled && !inst.fetches {
+		inst.m.Close()
+		inst.m, inst.fit = nil, fitFrames
+	}
 	if inst.m == nil {
-		// No tiles: a report is read where no tile server need be, and the
-		// outlines place a point well enough to say where it is.
+		inst.fetches = tiled
 		inst.m = portolan.New(inst.ids, "points", portolan.Options{
-			NoTiles: true, Center: inst.bounds.GetCenter(), Zoom: 1, NoScrollWheelZoom: true, NoKeyboard: true,
+			Source: basemap.PortolanSource(), Loader: portolan.LoaderOptions{Fetcher: fetcher},
+			NoTiles: !tiled, Center: inst.bounds.GetCenter(), Zoom: 1, NoScrollWheelZoom: true, NoKeyboard: true,
 		})
 		inst.atlas, _ = worldmap.LoadAtlas()
+	}
+	inst.m.SetNoTiles(!tiled)
+	outlined := !tiled || inst.m.TilesFailing()
+	maxZoom := float64(fitMaxZoom)
+	if tiled {
+		maxZoom = fitMaxZoomTiles
 	}
 	if size := inst.m.View().Size(); size.X > 0 && size.Y > 0 {
 		if inst.lastW > 0 && (size.X < inst.lastW*0.9 || size.X > inst.lastW*1.1) {
@@ -109,7 +128,7 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 			inst.fit--
 			inst.lastW = size.X
 			_ = inst.m.View().FitBounds(inst.bounds, portolan.FitOptions{
-				Padding: portolan.Point{X: 32, Y: 32}, MaxZoom: fitMaxZoom, HasMaxZoom: true,
+				Padding: portolan.Point{X: 32, Y: 32}, MaxZoom: maxZoom, HasMaxZoom: true,
 			})
 			c.RequestRepaint()
 		}
@@ -122,7 +141,7 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 	backingBorder := color.Hex(styletokens.NeutralBorderFaint.AsHex()&^0xFF | 0x99)
 	landBorder := color.Hex(styletokens.NeutralBorderFaint.AsHex()&^0xFF | 0x80)
 	inst.m.RenderFill(480, 240, func(p portolan.Projector) {
-		if inst.atlas != nil {
+		if outlined && inst.atlas != nil {
 			// Outlines alone: the fill is the outline triangulated, and at
 			// some views it draws a sliver across open sea, which on a map
 			// of places reads as a line between two of them. Muted to a faint
@@ -155,6 +174,11 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 			FontSize: labelSize, Ink: ink, Backing: backing, BackingBorder: backingBorder, MarkRadius: pointRadius,
 		}).Left
 	})
+	if inst.m.TilesFailing() {
+		for rt := range c.RichTextLabel("the basemap could not be fetched; country outlines stand in for it") {
+			rt.Small().Weak()
+		}
+	}
 	if inst.unnamed > 0 {
 		for rt := range c.RichTextLabel("no room for " + strconv.Itoa(inst.unnamed) + " of the names (hover a place to read its name)") {
 			rt.Small().Weak()

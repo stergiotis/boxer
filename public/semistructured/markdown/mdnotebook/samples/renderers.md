@@ -225,8 +225,8 @@ SELECT * FROM offices
 
 ### points
 
-Places in decimal degrees (`lat`, `lon`, and optional `label`) over country
-outlines.
+Places in decimal degrees (`lat`, `lon`, and optional `label`) on a map: over
+the basemap where the window fetches one, over country outlines elsewhere.
 
 ```sql points
 SELECT 47.3769 AS lat, 8.5417 AS lon, 'Zurich' AS label
