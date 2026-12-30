@@ -313,6 +313,9 @@ struct Registry {
     active_id: Option<u64>,
     next_id: u64,
     max: usize,
+    /// The generation whose key frame has been fanned out last. A connection
+    /// that is not `video_ready` in that generation came after it.
+    keyframe_generation: Option<u64>,
     /// Input-owner epoch (ADR-0242 SD2): advanced by every change of
     /// `active_id` — admission, disconnect, auto-promotion, takeover — and
     /// stamped on each accepted input item, so an item queued by a departed
@@ -342,6 +345,7 @@ impl Registry {
             active_id: None,
             next_id: 1,
             max,
+            keyframe_generation: None,
             owner_epoch: 0,
             input: Vec::new(),
             owner_reset: false,
@@ -1165,6 +1169,18 @@ impl WsCarrier {
             self.encoder = None;
             self.last_frame_hash = None;
         }
+        // The two switches above are read once a frame, so viewers that change
+        // places between two frames pass unseen: the last one leaves and the
+        // next comes, or a passive one stays behind alone. Without periodic
+        // key frames the one who came would wait for a picture for good.
+        if self.encoder.is_some()
+            && !self.encoder_periodic
+            && self.inner.join_pending.load(Acquire)
+            && keyframe_missed(&self.inner)
+        {
+            tracing::info!("a viewer came after the only key frame — restarting shared encoder");
+            self.encoder = None;
+        }
         if self.encoder.is_none() {
             self.last_frame_hash = None;
             let lane = self.lane.with_gop(want_periodic);
@@ -1315,6 +1331,16 @@ fn refresh_join_pending(inner: &Inner, reg: &Registry) {
     );
 }
 
+/// Whether a connection waits for a key frame that the current generation has
+/// already sent.
+fn keyframe_missed(inner: &Inner) -> bool {
+    let generation = inner.generation.load(std::sync::atomic::Ordering::Acquire);
+    inner.registry.lock().is_ok_and(|reg| {
+        reg.keyframe_generation == Some(generation)
+            && reg.conns.iter().any(|c| !c.video_ready && !c.video_failed)
+    })
+}
+
 fn keyframe_delivered(inner: &Inner, id: u64, generation: u64) {
     if let Ok(mut reg) = inner.registry.lock() {
         if generation != inner.generation.load(std::sync::atomic::Ordering::Acquire) {
@@ -1358,6 +1384,9 @@ fn distribute_frame(inner: &Inner, frame: EncodedFrame) {
             c.video_failed = true;
             c.awaiting_keyframe = false;
         }
+    }
+    if frame.keyframe {
+        reg.keyframe_generation = Some(frame.generation);
     }
     refresh_join_pending(inner, &reg);
 }
@@ -2455,6 +2484,34 @@ mod tests {
         );
         distribute_frame(&inner, frame(false));
         assert!(!rx.try_recv().unwrap().keyframe);
+    }
+
+    /// The last viewer leaves and the next comes between two rendered frames:
+    /// the encoder has sent its only key frame, so the new one has missed it.
+    #[test]
+    fn a_viewer_that_comes_after_the_only_keyframe_has_missed_it() {
+        let inner = mk_inner();
+        inner.generation.store(3, std::sync::atomic::Ordering::Release);
+        let frame = |generation, keyframe| EncodedFrame {
+            generation,
+            keyframe,
+            payload: vec![1],
+        };
+        let first = inner.registry.lock().unwrap().admit(mk_tx()).unwrap();
+        assert!(!keyframe_missed(&inner), "it is still to come");
+        distribute_frame(&inner, frame(3, true));
+        assert!(!keyframe_missed(&inner), "the first viewer has it");
+        {
+            let mut reg = inner.registry.lock().unwrap();
+            reg.remove(first);
+            reg.admit(mk_tx()).unwrap();
+        }
+        distribute_frame(&inner, frame(3, false));
+        assert!(keyframe_missed(&inner));
+        inner.generation.store(4, std::sync::atomic::Ordering::Release);
+        assert!(!keyframe_missed(&inner), "a new encoder will send one");
+        distribute_frame(&inner, frame(4, true));
+        assert!(!keyframe_missed(&inner));
     }
 
     #[test]
