@@ -230,9 +230,12 @@ fn emit_validate() {
     }
 }
 
+type Ring = Vec<(f64, f64)>;
+type ReferencePolygon = (&'static str, Vec<Ring>);
+
 // Reference polygons, each given as (name, rings) where the first ring is
 // the exterior and subsequent rings are holes. Coords are (lng, lat).
-fn reference_polygons() -> Vec<(&'static str, Vec<Vec<(f64, f64)>>)> {
+fn reference_polygons() -> Vec<ReferencePolygon> {
     vec![
         (
             "unit_square",
