@@ -17,6 +17,7 @@
 //     your own loop. The direct analogue of egui's `radio_value`.
 //   - [Segmented]    — a whole option bar over one *T, addressed through a
 //     [c.WidgetIdStack] + scope key (the fsmview / kanban convention).
+//   - [Dropdown]     — the same choice in one line, with its options in a list.
 //
 // All replicate egui's exact change-rule: a primary click assigns
 // `*current = value` and reports changed only when the value actually moved
@@ -439,18 +440,22 @@ func (inst GroupFluid[T]) renderOptions() (changed bool) {
 	return
 }
 
-// idFor derives option i's id under the pushed scope from the option's key.
-// A key offered twice keeps its place as a tie-break, so the two options
-// still read separate clicks; those two, and only they, are identified by
-// place.
+// idFor is option i's id under the pushed scope.
 func (inst GroupFluid[T]) idFor(i int) c.WidgetIdCreatorI {
-	key := inst.opts[i].key
+	return optionId(inst.ids, i, func(j int) string { return inst.opts[j].key })
+}
+
+// optionId derives option i's id from its key. A key offered twice keeps its
+// place as a tie-break, so the two options still read separate clicks; those
+// two, and only they, are identified by place.
+func optionId(ids *c.WidgetIdStack, i int, keyAt func(j int) string) c.WidgetIdCreatorI {
+	key := keyAt(i)
 	for j := range i {
-		if inst.opts[j].key == key {
-			return inst.ids.PrepareSeq(uint64(i))
+		if keyAt(j) == key {
+			return ids.PrepareSeq(uint64(i))
 		}
 	}
-	return inst.ids.PrepareStr(key)
+	return ids.PrepareStr(key)
 }
 
 // Send lays out the bar and discards the change edge.

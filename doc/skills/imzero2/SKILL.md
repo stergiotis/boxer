@@ -690,6 +690,7 @@ func RenderDemoWindow() {
 			c.TextEdit(ids.PrepareSeq(0xf4f4), myText).SendRespVal(&myText)
 			c.DragValueF64(ids.PrepareSeq(0x45445), myDragFloat).SendRespVal(&myDragFloat)
 		}
+		// The raw block; an app picks one value of many with selector.Dropdown.
 		for range c.ComboBox(ids.PrepareStr("combobox"), c.WidgetText().Text("combobox").Keep(), c.WidgetText().Text(fmt.Sprintf("option %d", dropDownSelected)).Keep()).KeepIter() {
 			for i := 0; i < 10; i++ {
 				selected := i == dropDownSelected

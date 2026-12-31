@@ -372,6 +372,12 @@ The list of places in a side pane had no widget, so §SD8's rule had nothing to 
 
 The row shows a mark and reports a click; it does not hold a choice. Rejected: extending `selector`, which assigns one value of several, while several views can be open or none. A second line under the label is left out until a list needs it inside the click area. That ghost buttons hover in the pane's own colour on the dark theme is not changed here.
 
+### 2026-12-31 — A dropdown is a widget
+
+A choice of one among many had only the raw `c.ComboBox`, and each caller drew the options itself. They marked the current one in several ways, and the most frequent one, a selected button without its frame, paints no mark at all. [`selector.Dropdown`](../../public/thestack/imzero2/egui2/widgets/selector/dropdown.go) is the same binding as the segmented bar of §SD5 in one line: the current option has a fill, an option's id follows its value, and a greyed box or option gives its reason in the hover. The closed box can carry a name for the accessibility tree, where before it had only its value.
+
+Three combo boxes stay as they are: two are lists of commands, and the notebook's chart form has one that takes several columns.
+
 ## References
 
 - [ADR-0379](./0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md) — the chat window's earlier pass; SD7 replaces the last paragraph of its §SD5.

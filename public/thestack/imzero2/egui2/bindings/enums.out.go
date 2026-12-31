@@ -211,7 +211,7 @@ const (
 
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; generated clients carry the same value.
-const IdlFingerprint uint64 = 0xaebdf40f5bbd8afb
+const IdlFingerprint uint64 = 0x526b05041845d1bb
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -329,10 +329,11 @@ const (
 const (
 	ComboBoxMethodIdBuild ComboBoxMethodIdE = 0
 
-	ComboBoxMethodIdWidth    ComboBoxMethodIdE = 1
-	ComboBoxMethodIdHeight   ComboBoxMethodIdE = 2
-	ComboBoxMethodIdWrap     ComboBoxMethodIdE = 3
-	ComboBoxMethodIdTruncate ComboBoxMethodIdE = 4
+	ComboBoxMethodIdWidth          ComboBoxMethodIdE = 1
+	ComboBoxMethodIdHeight         ComboBoxMethodIdE = 2
+	ComboBoxMethodIdWrap           ComboBoxMethodIdE = 3
+	ComboBoxMethodIdTruncate       ComboBoxMethodIdE = 4
+	ComboBoxMethodIdAccessibleName ComboBoxMethodIdE = 5
 )
 
 const (

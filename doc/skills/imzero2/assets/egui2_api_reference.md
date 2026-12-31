@@ -35,7 +35,7 @@ status: draft
 | CodeViewJob | BuilderFactory | No | 1 | 0 | 1 | Retained |
 | CollapsingHeader | BuilderFactory | Yes | 0 | 1 | 3 | Immediate, Retained, BlockIterator |
 | Color | BuilderFactory | No | 0 | 0 | 34 | Retained |
-| ComboBox | BuilderFactory | Yes | 0 | 2 | 4 | Immediate, Retained, BlockIterator |
+| ComboBox | BuilderFactory | Yes | 0 | 2 | 5 | Immediate, Retained, BlockIterator |
 | Console | BuilderFactory | Yes | 2 | 0 | 4 | Immediate |
 | ConsoleRelease | BuilderFactory | Yes | 0 | 0 | 0 | Immediate |
 | ContextInspectionUi | Procedural | No | 0 | 0 | - | - |
@@ -534,6 +534,7 @@ Color32
 - **Height**(height: f32)
 - **Wrap**()
 - **Truncate**()
+- **AccessibleName**(name: s)
 
 #### Return Type
 

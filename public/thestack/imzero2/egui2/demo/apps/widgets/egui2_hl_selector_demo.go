@@ -15,12 +15,14 @@ func init() {
 		Name:     "selector",
 		Category: "Layout & widgets",
 		Title:    icons.PhToggleLeft + " selector",
-		Stage:    [2]float32{1024, 520},
+		Stage:    [2]float32{1024, 580},
 		Kind:     registry.DemoKindMixed,
 		Description: "widgets/selector: a segmented bar is one control under one outline, the selected option filled " +
 			"(ADR-0404 SD5), set beside a row of ordinary command buttons. The outline takes the theme's button radius " +
 			"and the segments sit a hairline apart, so a hovered one does not touch its neighbour (SD8). Then the same " +
-			"choice inline, vertical, with a gap, frameless, as selectable labels and as radio buttons.",
+			"choice inline, vertical, with a gap, frameless, as selectable labels and as radio buttons. Below, " +
+			"selector.Dropdown is the choice in one line, for many options: with a caption, with an option that " +
+			"cannot be taken, and greyed with the reason in the hover.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			state = &selectorDemoState{view: 1, lens: 2, density: 1, gapped: 0, frameless: 0, chip: 1, radio: 0}
 			return
@@ -37,6 +39,8 @@ type selectorDemoState struct {
 	view, lens, density, gapped, frameless, chip, radio int
 	clicks                                              int
 	wrap                                                bool
+	rows                                                int
+	changes                                             int
 }
 
 func demoSelector(ids *c.WidgetIdStack, st *selectorDemoState) {
@@ -99,5 +103,30 @@ func demoSelector(ids *c.WidgetIdStack, st *selectorDemoState) {
 				Option(0, "Tight").Option(1, "Standard").Option(2, "Roomy").
 				Send()
 		}
+	}
+	c.Separator().Send()
+	for range c.HorizontalWrapped().KeepIter() {
+		c.Label("Dropdown:").Send()
+		unit := func(n int) string { return strconv.Itoa(n) + " rows" }
+		if selector.Dropdown(ids, "rows", &st.rows).AccessibleName("Rows").Placeholder("Pick a count").
+			Tip("How many rows a page has").
+			Options([]int{25, 50, 100}, unit).
+			OptionWhy(1000, unit(1000), "The table draws at most 100 rows here.").
+			SendResp() {
+			st.changes++
+		}
+		c.Label("changed: " + strconv.Itoa(st.changes)).Send()
+		c.AddSpace(gap)
+		selector.Dropdown(ids, "density-box", &st.density).Caption("density").
+			Option(0, "Tight").OptionTip(1, "Standard", "What the other windows use").Option(2, "Roomy").
+			Send()
+		c.AddSpace(gap)
+		why := ""
+		if st.rows == 0 {
+			why = "Pick a count of rows first."
+		}
+		selector.Dropdown(ids, "order", &st.radio).AccessibleName("Order").Why(why).
+			Option(0, "Oldest first").Option(1, "Newest first").
+			Send()
 	}
 }

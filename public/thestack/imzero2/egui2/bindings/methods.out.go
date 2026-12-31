@@ -792,6 +792,14 @@ func (inst ComboBoxFluid) Truncate() ComboBoxFluid {
 	return inst
 }
 
+func (inst ComboBoxFluid) AccessibleName(name string) ComboBoxFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ComboBoxMethodIdAccessibleName))
+	r.WriteString(name)
+
+	return inst
+}
+
 func (inst ComboBoxFluid) Send() {
 	r := inst.r
 	r.WriteOpCode(uint32(ComboBoxMethodIdBuild))

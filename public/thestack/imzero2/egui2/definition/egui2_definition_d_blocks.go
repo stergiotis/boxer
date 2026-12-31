@@ -548,8 +548,14 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 				BeginMethod("height").Arg("height", ctabb.F32).EndMethod().
 				BeginMethod("wrap").EndMethod().
 				BeginMethod("truncate").EndMethod().
+				// The name the accessibility tree gives the closed box, for
+				// one with no caption of its own: without it the box has only
+				// its value, and a scene or an agent finds it by that or by
+				// its id. Nothing is drawn.
+				BeginMethod("accessibleName").Arg("name", ctabb.S).
+				CodeClientRust(rustClientCode("accessible_name = Some(name);\n")).EndMethod().
 				Build()...).
-			WithConstructionCodeClientRust(rustClientCode("egui::ComboBox::new({{Id}},label).selected_text(selected_text);\n")).
+			WithConstructionCodeClientRust(rustClientCode("egui::ComboBox::new({{Id}},label).selected_text(selected_text);\nlet mut accessible_name: Option<String> = None;\n")).
 			WithSettingImmediate(true).
 			WithSettingRetained(true).
 			WithSettingBlockIterator(true).
@@ -561,6 +567,9 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 								let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 								return Some(true);
 							});
+							if let Some(name) = accessible_name {
+								ui.ctx().accesskit_node_builder(shown.response.id, |b| b.set_label(name));
+							}
 							let width = shown.response.rect.width();
 							(shown.inner, width)
 						}).is_none() {

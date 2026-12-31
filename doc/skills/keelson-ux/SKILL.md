@@ -215,7 +215,7 @@ what the thing is:
 | If it is | Use | Not |
 | --- | --- | --- |
 | a choice among two to five exclusive options | `selector.Segmented` (`StyleSegmented`, or `StyleRadio` in a settings list) | a row of buttons with one highlighted |
-| a choice among many | `c.ComboBox` | — |
+| a choice among many, or among options from data | `selector.Dropdown(ids, key, &value)`, with `AccessibleName`; the caption stands before it | `c.ComboBox` with its options drawn by hand; a dropdown whose entries are commands |
 | an on/off setting | `c.Checkbox`; in a menu a checked item, `cmdwidget.Check(id, label, on)` | a button whose label flips |
 | a filter facet | a selectable chip, `badge.New(…).Selected(on)`; text filters per keelson-app F1 | a button per facet |
 | a switch between panes or views | the dock's tabs (`c.DockArea`), at every level of the window; a view the person opens and closes is in the declared layout always, passed to `Tab` only while open, closable from its tab (`Closable`, `CloseRequested`) and a checked item in a *View* menu; a pane alone in its leaf draws no strip (`HideTabBarWhenAlone`) | buttons, or a segmented bar, that swap a body; a pane header of your own |
