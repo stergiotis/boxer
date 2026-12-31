@@ -200,7 +200,7 @@ type Weights struct {
 // relaxed over its lower triangles (z, x, y) in the rank order of x, so a
 // triangle's lower arcs are final when it is read.
 func (inst *CCH) Customize(w Metric) (out *Weights) {
-	out, _ = inst.CustomizeContext(context.Background(), w)
+	out, _ = inst.CustomizeContext(context.Background(), w) //boxer:lint disable=CS020 reason="documented root: the form without cancellation; a caller with a ctx uses CustomizeContext"
 	return
 }
 
@@ -208,7 +208,7 @@ func (inst *CCH) Customize(w Metric) (out *Weights) {
 // periodically across the triangle-relaxation pass.
 func (inst *CCH) CustomizeContext(ctx context.Context, w Metric) (out *Weights, err error) {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = context.Background() //boxer:lint disable=CS020 reason="a nil ctx is no cancellation"
 	}
 	m := len(inst.upHead)
 	out = &Weights{

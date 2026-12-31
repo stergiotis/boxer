@@ -2,6 +2,8 @@
 type: adr
 status: accepted
 date: 2026-12-18
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-31
 ---
 
 # ADR-0439: `public/analytics` orthogonality, concurrency boundaries, and semantic hardening
@@ -143,9 +145,16 @@ SQL filtering bugs fixed.
   update to the new signatures (all are `StabilityExperimental`). `letterval`
   retains backward compatibility via its deprecated `QuantileOracle` interface.
 
+## Status
+
+Accepted 2026-12-31.
+
+Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
+
 ## References
 
 - [ADR-0175](./0175-writingstylescope-section-compression-distance.md) — `writingstylescope` and compression distance modes.
-- [ADR-0229](./0229-graph-analytics-package-boundary.md) — graph analytics package boundaries and `Truncation`.
-- [ADR-0256](./0256-rutter-routing-graph-cch-and-map-matching.md) — `rutter` routing, CCH, spatial index, and matcher.
+- [ADR-0229](./0229-graph-analytics-engine.md) — graph analytics package boundaries and `Truncation`.
+- [ADR-0256](./0256-rutter-road-routing-engine-customizable-contraction-hierarchies.md) — `rutter` routing, CCH, spatial index, and matcher.
 - `VERSIONING.md` — package stability levels and deprecation policy.

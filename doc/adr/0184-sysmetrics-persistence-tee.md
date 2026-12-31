@@ -20,7 +20,7 @@ down why it could wait: the payload is already facts-shaped, so persistence is
 generically, calling itself "the first realization of ADR-0090 P5".
 
 **History is now wanted, and the want is recorded in code.**
-[`loadstudy`](../../public/analytics/timeseries/loadstudy/doc.go) takes its load
+[`loadstudy`](../trials/timeseries-loadstudy/harness/doc.go) takes its load
 channels from ClickHouse's own `system.asynchronous_metric_log` and documents
 why:
 

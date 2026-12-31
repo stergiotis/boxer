@@ -553,7 +553,7 @@ var _ %s = %s{}
 }
 
 func generateTypeCodeFactory(w io.Writer, factory *ir.BuilderFactoryNode, cfg Config, acc *compiletime.ErrAccumulator) {
-	acc.Prefix = fmt.Sprintf("%s", factory.Name)
+	acc.Prefix = factory.Name.String()
 	b := factory.Name.Convert(naming.UpperCamelCase).String()
 	_, err := fmt.Fprintf(w, `type %sFluid struct {
 	r *typed.RetainedFffiBuilder

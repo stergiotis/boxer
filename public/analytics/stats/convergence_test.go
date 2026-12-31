@@ -55,8 +55,10 @@ func TestConvergenceNormalStream(t *testing.T) {
 	// IsConverged is strictly read-only: repeated calls yield the same result
 	// without changing Stats or VarianceRelativeHalfWidth.
 	hw1 := detector.VarianceRelativeHalfWidth()
-	if !detector.IsConverged() || !detector.IsConverged() {
-		t.Fatalf("IsConverged changed on repeated calls")
+	for range 2 {
+		if !detector.IsConverged() {
+			t.Fatalf("IsConverged changed on repeated calls")
+		}
 	}
 	if detector.VarianceRelativeHalfWidth() != hw1 {
 		t.Fatalf("VarianceRelativeHalfWidth changed on repeated calls")

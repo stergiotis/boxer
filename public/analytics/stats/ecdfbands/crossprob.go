@@ -61,7 +61,7 @@ const steckN = 24
 // any lower[i] > upper[i] or when the constraint chain is otherwise
 // infeasible (e.g. upper[k] < lower[k+1]).
 func CrossingProbability(lower, upper []float64, algo CrossingAlgorithmE) (p float64, err error) {
-	return crossingProbabilityCtx(context.Background(), lower, upper, algo)
+	return crossingProbabilityCtx(context.Background(), lower, upper, algo) //boxer:lint disable=CS020 reason="documented root: one bounded computation; the exported forms with a ctx are the Bands and QuantileBoundaries ones"
 }
 
 func crossingProbabilityCtx(ctx context.Context, lower, upper []float64, algo CrossingAlgorithmE) (p float64, err error) {

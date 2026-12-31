@@ -42,7 +42,7 @@ For design rationale and cross-package contracts, see
 ## Shared contracts
 
 - **Bounded execution & cancellation**: Algorithms that enforce iteration,
-  size, or context budgets embed [`limit.Truncation`](./limit/truncation.go)
+  size, or context budgets embed [`limit.Truncation`](./limit/limit.go)
   (`Truncated bool`, `By limit.LimitE`) or return `ctx.Err()` on cancellation.
   Long-running exact routines (`ecdfbands.*Context`, `rutter.InertialFlowOrderContext`,
   `rutter.CCH.CustomizeContext`, `algo.*`, `knn.Build`, `explain.*`, `stylometry.*`)

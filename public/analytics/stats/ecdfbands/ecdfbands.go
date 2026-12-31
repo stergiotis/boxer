@@ -62,7 +62,7 @@ type SampleBand struct {
 // returned Xs slice is a copy of sorted (mutating the input post-call
 // will not corrupt the returned band).
 func BandsForSample(sorted []float64, alpha float64, method BandMethodE) (b SampleBand, err error) {
-	return BandsForSampleContext(context.Background(), sorted, alpha, method)
+	return BandsForSampleContext(context.Background(), sorted, alpha, method) //boxer:lint disable=CS020 reason="documented root: the form without cancellation; a caller with a ctx uses BandsForSampleContext"
 }
 
 // BandsForSampleContext is [BandsForSample] with context cancellation.
@@ -142,7 +142,7 @@ type GridBand struct {
 // For large samples (n > [ExactMaxN]), BandsForGrid returns
 // [ErrSampleTooLarge]; use [DkwBandForGrid] instead.
 func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
-	return BandsForGridContext(context.Background(), xs, fnAt, n, alpha, method)
+	return BandsForGridContext(context.Background(), xs, fnAt, n, alpha, method) //boxer:lint disable=CS020 reason="documented root: the form without cancellation; a caller with a ctx uses BandsForGridContext"
 }
 
 // BandsForGridContext is [BandsForGrid] with context cancellation.
@@ -281,7 +281,7 @@ func dkwEpsilon(n int, alpha float64) float64 {
 // This is the low-level entry point; callers wanting CDF-axis bands
 // for visualisation should prefer BandsForSample / BandsForGrid.
 func QuantileBoundaries(n int, alpha float64, method BandMethodE) (lower, upper []float64, err error) {
-	return QuantileBoundariesContext(context.Background(), n, alpha, method)
+	return QuantileBoundariesContext(context.Background(), n, alpha, method) //boxer:lint disable=CS020 reason="documented root: the form without cancellation; a caller with a ctx uses QuantileBoundariesContext"
 }
 
 // QuantileBoundariesContext is [QuantileBoundaries] with context cancellation.
@@ -295,7 +295,7 @@ func QuantileBoundariesContext(ctx context.Context, n int, alpha float64, method
 // band geometry. Useful when comparing band methods at the same
 // nominal coverage.
 func CriticalValue(n int, alpha float64, method BandMethodE) (c float64, err error) {
-	return CriticalValueContext(context.Background(), n, alpha, method)
+	return CriticalValueContext(context.Background(), n, alpha, method) //boxer:lint disable=CS020 reason="documented root: the form without cancellation; a caller with a ctx uses CriticalValueContext"
 }
 
 // CriticalValueContext is [CriticalValue] with context cancellation.

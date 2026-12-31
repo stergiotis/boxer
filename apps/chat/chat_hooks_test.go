@@ -146,7 +146,7 @@ func TestParallelReadsToolMode(t *testing.T) {
 					}
 				}
 				inFlight.Add(-1)
-				return readRes{Tag: in.Tag}, nil
+				return readRes(in), nil
 			})
 		return s
 	}()

@@ -383,19 +383,6 @@ func roundSig(v float64, digits int) float64 {
 	return r
 }
 
-// gini is the Gini impurity of counts over n rows.
-func gini(counts []int32, n int) float64 {
-	if n == 0 {
-		return 0
-	}
-	s := 0.0
-	for _, c := range counts {
-		p := float64(c) / float64(n)
-		s += p * p
-	}
-	return 1 - s
-}
-
 // Depth-cut helpers ----------------------------------------------------------
 
 // cut reports whether node is a leaf of the tree cut at depth.
