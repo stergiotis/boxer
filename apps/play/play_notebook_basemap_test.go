@@ -139,3 +139,66 @@ func TestNotebookMapsFetchThroughTheHostsFetcher(t *testing.T) {
 		})
 	}
 }
+
+// The plain wheel over a located graph's map scrolls the notebook around it
+// and zooms the map in play's own tab; ctrl+scroll zooms it in both.
+func TestTheWheelOverALocatedGraphIsThePagesInANotebook(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte(locatedCell))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name  string
+		build func() PanelI
+		wheel bool
+		hint  string
+	}{
+		{name: "notebook", build: func() PanelI { return notebookPanels["graphview"](c.NewWidgetIdStack()) },
+			hint: " · ctrl+scroll zooms the map"},
+		{name: "play", build: func() PanelI { return graphviewPanel{driver: NewGraphviewDriver(c.NewWidgetIdStack(), nil)} },
+			wheel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(egui2test.Install())
+			panel := tc.build()
+			d := panel.(graphviewPanel).driver
+			defer d.closeHost()
+			res, err := mdnotebook.Evaluate(nb.Cells[0].Body, nil)
+			require.NoError(t, err)
+			defer res.Release()
+			sm := c.CurrentApplicationState.StateManager
+			frame := func(wheel *c.CanvasWheelValue) {
+				if d.pm != nil {
+					// The pointer rests on the map throughout: a map it has
+					// left handles no input.
+					canvas, _ := d.pm.Handles()
+					sm.ScriptCanvasCursor(canvas, c.CanvasCursorValue{PosX: 50, PosY: 50})
+					if wheel != nil {
+						sm.ScriptCanvasWheel(canvas, *wheel)
+					}
+				}
+				require.Empty(t, renderNotebookCell(panel, res))
+				sm.ScriptReset()
+			}
+			settle := func() float64 {
+				for until := time.Now().Add(600 * time.Millisecond); time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
+					frame(nil)
+				}
+				return d.pm.View().Zoom()
+			}
+			frame(nil)
+			before := settle()
+			frame(&c.CanvasWheelValue{Zoom: 1, ScrollY: -120, HoverX: 50, HoverY: 50})
+			after := settle()
+			if tc.wheel {
+				require.Less(t, after, before, "the wheel zooms the map out")
+			} else {
+				require.InDelta(t, before, after, 1e-9, "the wheel is the page's")
+			}
+			frame(&c.CanvasWheelValue{Zoom: 0.5, HoverX: 50, HoverY: 50})
+			require.Less(t, settle(), after, "ctrl+scroll zooms the map out")
+
+			assert.Equal(t, tc.hint, d.wheelNote())
+			d.exporting = true
+			assert.Empty(t, d.wheelNote(), "a picture in a page names no gesture")
+		})
+	}
+}

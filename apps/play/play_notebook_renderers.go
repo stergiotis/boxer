@@ -195,7 +195,7 @@ func renderNotebookCell(panel PanelI, res *mdnotebook.Result) (reason string) {
 	case worldPanel:
 		p.driver.static = bare
 	case graphviewPanel:
-		p.driver.static = bare
+		p.driver.static, p.driver.exporting = bare, exporting
 	case filesPanel:
 		p.driver.static, p.driver.noFilter = bare, exporting
 	case sankeyPanel:

@@ -320,6 +320,8 @@ type GraphviewDriver struct {
 	// buttons that ask for more layout.
 	frozen bool
 	static bool
+	// exporting is a picture nobody can operate: it names no gesture.
+	exporting bool
 
 	// paneW / paneH are the last box the pane probe reported, held across
 	// frames for the Network panel's reason: the probe answers nothing on the
@@ -583,7 +585,7 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 		inst.renderControls()
 		c.Label(inst.statusLine()).Send()
 	} else {
-		renderPictureNote(inst.statusNotes())
+		renderPictureNote(inst.statusNotes() + inst.wheelNote())
 	}
 
 	if inst.nodes.Len() == 0 {
@@ -600,7 +602,7 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 		// the pane, which resizes the canvas.
 		hint := "click a node to select it; drag pans or moves a node, ctrl+scroll zooms, double-click shows all"
 		if inst.hosted() {
-			hint = "click a node to select it; drag pans the map or moves a node, wheel zooms"
+			hint = "click a node to select it; drag pans the map or moves a node, " + inst.mapWheelHint()
 		}
 		for rt := range c.RichTextLabel(hint) {
 			rt.Small().Weak()
@@ -1947,6 +1949,23 @@ func (inst *GraphviewDriver) tilesFailing() bool {
 	return inst.tiled() && inst.pm != nil && inst.pm.TilesFailing()
 }
 
+// mapWheelHint names the wheel gesture that zooms the map.
+func (inst *GraphviewDriver) mapWheelHint() string {
+	if inst.view.Opts.WheelScrollsPane {
+		return "ctrl+scroll zooms"
+	}
+	return "wheel zooms"
+}
+
+// wheelNote names the map's zoom gesture over a picture that shows no hint
+// line of its own, where the plain wheel does not find it.
+func (inst *GraphviewDriver) wheelNote() string {
+	if inst.exporting || !inst.view.Opts.WheelScrollsPane || !inst.hosted() {
+		return ""
+	}
+	return " · " + inst.mapWheelHint() + " the map"
+}
+
 // closeHost stops the map's tile workers and lets the map go; the next hosted
 // frame builds another.
 func (inst *GraphviewDriver) closeHost() {
@@ -1990,6 +2009,9 @@ func (inst *GraphviewDriver) renderHosted(w, h float32) {
 			Center:  portolan.LL(lat0, lon0),
 			Zoom:    netWebMercatorZoom,
 			NoTiles: !tiled,
+			// Where the graph leaves the plain wheel to the page around it,
+			// the map under it does too; ctrl+scroll and a pinch still zoom.
+			NoScrollWheelZoom: inst.view.Opts.WheelScrollsPane,
 		})
 		inst.land = &landoverlay.Layer{}
 		if a, err := worldmap.LoadAtlas(); err == nil {

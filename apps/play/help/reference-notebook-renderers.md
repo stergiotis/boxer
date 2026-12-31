@@ -189,8 +189,8 @@ SELECT * FROM edges
   under the header where there is a time of day. A time in another zone
   keeps its offset.
 - **The wheel scrolls the page.** Over a `chart`, `series`, `dist` or
-  `graphview` plot the mouse wheel scrolls the notebook; Ctrl+wheel or a
-  pinch zooms the plot, and a drag still pans it.
+  `graphview` plot, and over a map, the mouse wheel scrolls the notebook;
+  Ctrl+wheel or a pinch zooms the plot, and a drag still pans it.
 - **A map has a basemap where the window fetches one.** `points`, and a
   `graphview` whose vertices have `lat` and `lon`, lie over the tiles of the
   server `BOXER_MAP_TILE_URL` names, in the notebook window and in mdedit.

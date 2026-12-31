@@ -1134,6 +1134,14 @@ no fetcher, requested tiles that all failed and left out the outlines.
 Not carried: a stored notebook's tier and a record's sensitivity do not
 reach the tile request, which is also so for play's map panes.
 
+### 2026-12-31 — The plain wheel over a map scrolls the page
+
+A located `graphview` zoomed its map on the plain wheel, so a reader who
+scrolled a notebook stopped at the map as it passed under the pointer. It now
+follows the charts and `points`: the wheel is the page's, Ctrl+wheel and a
+pinch zoom, and a line above the map says so where it can be operated. In
+play's own tab, where the map owns its pane, the wheel still zooms.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its
