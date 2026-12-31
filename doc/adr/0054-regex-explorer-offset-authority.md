@@ -185,6 +185,27 @@ computes offsets, and how the model is checked, are unchanged.
   missed.
 - The syntax reference is a tab and a menu in place of a side panel.
 
+### 2026-12-31 — ClickHouse decides whether a pattern is valid
+
+A review found patterns that Go's `regexp` accepts and ClickHouse's RE2 refuses,
+`\p{Letter}` among them since Go 1.27, and the reverse, `(?P<é>a)`. The window
+took Go's word: it marked matches for a pattern ClickHouse cannot run, and never
+asked about one ClickHouse can.
+
+- **Go still computes the offsets, and ClickHouse decides validity.** The
+  pattern functions are asked about every pattern that is entered. A refusal
+  makes the pattern not valid, whatever Go matched. An answer makes it valid;
+  where Go cannot read it there are no marks and no predictions, and the window
+  says so.
+- **The enumeration model covers matches inside a character.** RE2 looks at
+  every byte, so `\B` holds between the bytes of `é` and stops `extractAll`
+  there.
+- **A long text is sent.** The text is a literal in the query, which
+  ClickHouse's default `max_query_size` cut at 256 KiB. The explorer asks for
+  64 MiB, a setting the broker now passes on.
+- **A refused set of patterns is halved** until the refused ones stand alone,
+  in place of one query per line.
+
 ## References
 
 - [`0050-clickhouse-observability-pipeline.md`](0050-clickhouse-observability-pipeline.md), [`0051-query-categorization-provenance.md`](0051-query-categorization-provenance.md), [`0052-imzero2-unified-color-type.md`](0052-imzero2-unified-color-type.md), [`0053-retire-alpha-cbor-for-jsonv2.md`](0053-retire-alpha-cbor-for-jsonv2.md) — prior ADRs; template shape followed here.
