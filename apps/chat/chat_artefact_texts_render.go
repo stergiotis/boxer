@@ -109,7 +109,8 @@ func (inst *App) renderTexts(art *artefact) {
 			if i > 0 {
 				c.Separator().Horizontal().Send()
 			}
-			if listrow.New(inst.ids.PrepareStr("row"), e.name, v.shown == e.name).
+			if listrow.New(inst.ids.PrepareStr("row"), e.name, v.shown == e.name).Open(v.shown == e.name).
+				Below(textOrigin(e) + " · lint: " + plural(v.findingCount(set, e), "finding")).
 				Right(plural(e.lines, "line") + " · " + humanBytes(int64(len(e.text)))).SendResp().HasPrimaryClicked() {
 				if v.shown == e.name {
 					v.shown = ""
@@ -117,7 +118,6 @@ func (inst *App) renderTexts(art *artefact) {
 					v.shown = e.name
 				}
 			}
-			weak(textOrigin(e) + " · lint: " + plural(v.findingCount(set, e), "finding"))
 			for range c.HoverText(tipTextRemove).KeepIter() {
 				if c.Button(inst.ids.PrepareStr("remove"), atomsTextRemove).Small().SendResp().HasPrimaryClicked() {
 					name := e.name

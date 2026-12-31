@@ -25,7 +25,6 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryrunfacts"
 	"github.com/stergiotis/boxer/public/keelson/runtime/runstream"
 )
@@ -41,8 +40,8 @@ func (inst *PlayApp) renderHistoryTab() {
 		entry := hist[i]
 		for range c.IdScope(ids.PrepareSeq(uint64(i))) {
 			open := !inst.histOpen.executed.IsZero() && entry.Executed.Equal(inst.histOpen.executed)
-			if historyRow(ids.PrepareStr("entry"), historyLabel(entry), open,
-				"Click to inspect the run — Restore is inside") {
+			if listrow.New(ids.PrepareStr("entry"), historyLabel(entry), open).Open(open).
+				Tip("Click to inspect the run — Restore is inside").SendResp().HasPrimaryClicked() {
 				inst.histOpen.toggle(historyOpen{executed: entry.Executed}, open)
 				open = !open
 			}
@@ -79,16 +78,6 @@ func (inst *historyOpen) toggle(run historyOpen, wasOpen bool) {
 		return
 	}
 	*inst = run
-}
-
-// historyRow is one list row, led by a caret that says
-// whether its detail is open, with a hover hint. Reports a click.
-func historyRow(id c.WidgetIdCreatorI, label string, open bool, hint string) (clicked bool) {
-	caret := icons.PhCaretRight
-	if open {
-		caret = icons.PhCaretDown
-	}
-	return listrow.New(id, label, open).Icon(caret).Tip(hint).SendResp().HasPrimaryClicked()
 }
 
 // renderHistoryEntryDetail is a session run opened in place.

@@ -17,6 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 )
 
 // play_runs_history.go is the ADR-0115 S2 glass surface: the History tab's
@@ -322,8 +323,8 @@ func (inst *PlayApp) renderRecordedRuns() {
 		for i := range rows {
 			for range c.IdScope(ids.PrepareSeq(uint64(i))) {
 				open := inst.histOpen.fact == rows[i].Id
-				if historyRow(ids.PrepareStr("run"), runRowLabel(rows[i]), open,
-					"Click to inspect the run as the server recorded it") {
+				if listrow.New(ids.PrepareStr("run"), runRowLabel(rows[i]), open).Open(open).
+					Tip("Click to inspect the run as the server recorded it").SendResp().HasPrimaryClicked() {
 					inst.histOpen.toggle(historyOpen{fact: rows[i].Id}, open)
 					open = !open
 				}

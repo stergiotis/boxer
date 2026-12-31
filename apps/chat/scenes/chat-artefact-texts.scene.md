@@ -36,7 +36,7 @@ tests; so is the dialog's path, against the file broker.
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"click","contains":"Attachments (1)","role":"button"}
 {"do":"wait","valueContains":"1 of 16 texts","role":"label"}
-{"do":"wait","valueContains":"a file you added: site visit.md · lint: 3 findings","role":"label"}
+{"do":"wait","contains":"a file you added: site visit.md · lint: 3 findings","role":"button","comment":"the row's second line"}
 {"do":"click","contains":"text-1.md, 11 lines","role":"button","comment":"the row opens onto the findings and the source"}
 {"do":"wait","valueContains":"ML002","role":"label"}
 {"do":"capture","text":"chat-artefact-texts-tab","settleMs":500}

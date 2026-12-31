@@ -386,7 +386,7 @@ func (inst *App) renderRevisions(art *artefact, head int) {
 			state = "current"
 		}
 		if listrow.New(inst.ids.PrepareStr("rev-"+strconv.Itoa(r.n)), "r"+strconv.Itoa(r.n)+" · "+revLabel(r), v.selected == r.n).
-			State(state).Right(time.UnixMilli(r.atMs).Format("15:04:05")).SendResp().HasPrimaryClicked() {
+			Open(v.selected == r.n).State(state).Right(time.UnixMilli(r.atMs).Format("15:04:05")).SendResp().HasPrimaryClicked() {
 			if v.selected == r.n {
 				v.selected = 0
 			} else {

@@ -10,10 +10,10 @@ scene:
   layoutExceptions:
     - invariant: clipped
       role: label
-      reason: the matching line under a hit is cut to the pane; the hover of the hit has it in full
+      reason: a page's title in the contents is longer than the pane
     - invariant: clipped
       role: button
-      reason: a page and heading longer than the pane; the hover has them in full
+      reason: a hit's heading and its matching line are cut to the pane; the hover has them in full
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
@@ -53,7 +53,7 @@ source of a page, and brings the contents back.
 {"do":"type","name":"Search","role":"text_input","text":"asterisks secret"}
 {"do":"read","valueContains":" in ","role":"label","nth":0,"pattern":"^(?P<sections>\\d+) sections? in (?P<books>\\d+) books?$"}
 {"do":"expect","of":"sections","min":1}
-{"do":"click","name":"Reading the configuration › Secrets","role":"button"}
+{"do":"click","contains":"Reading the configuration › Secrets, ","role":"button"}
 {"do":"wait","value":"Config inspector · background","role":"label"}
 {"do":"capture","text":"helphost-search","sidecars":["svg","tree"]}
 

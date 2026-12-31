@@ -410,7 +410,7 @@ func (inst *App) renderChanges(ctx app.FrameContextI) {
 	for i := len(revs) - 1; i >= first; i-- {
 		r := revs[i]
 		for range c.IdScope(inst.ids.PrepareSeq(uint64(r.N))) {
-			if listrow.New(inst.ids.PrepareStr("rev"), revisionTitle(r), cv.open == r.N).Right(clock(time.UnixMilli(r.AtMs))).
+			if listrow.New(inst.ids.PrepareStr("rev"), revisionTitle(r), cv.open == r.N).Open(cv.open == r.N).Right(clock(time.UnixMilli(r.AtMs))).
 				Tip(revisionTip(r)).SendResp().HasPrimaryClicked() {
 				if cv.open == r.N {
 					cv.open = 0

@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help/search"
@@ -29,8 +28,6 @@ const (
 	// scrollbarGutter is what the table's scroll bar takes from the column.
 	scrollbarGutter = 18
 	contentsIndent  = 14
-	// hitIndent puts the second line of a hit under the text of its first.
-	hitIndent = 10
 )
 
 const (
@@ -223,13 +220,13 @@ func (inst *HelpHost) renderHits() {
 	}
 	cur := inst.CurrentRef()
 	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-		c.UiSetItemSpacing(styletokens.GapItems(inst.density), 2)
-		for i := range inst.searchHits {
-			if i == searchDisplayCap {
-				note(fmt.Sprintf("The first %d of %d. Add a word to find fewer.", searchDisplayCap, len(inst.searchHits)))
-				break
+		for range listrow.Rows() {
+			for i := range min(len(inst.searchHits), searchDisplayCap) {
+				inst.renderHit(i, cur)
 			}
-			inst.renderHit(i, cur)
+		}
+		if len(inst.searchHits) > searchDisplayCap {
+			note(fmt.Sprintf("The first %d of %d. Add a word to find fewer.", searchDisplayCap, len(inst.searchHits)))
 		}
 	}
 }
@@ -246,14 +243,9 @@ func (inst *HelpHost) renderHit(i int, cur help.RefT) {
 	}
 	// The id is the hit's place: a ref is not unique, since two headings of a
 	// page can have one slug.
-	if listrow.New(inst.ids.PrepareStr("hit-"+strconv.Itoa(i)), title, h.Ref == cur).Tip(detail).SendResp().HasPrimaryClicked() {
+	if listrow.New(inst.ids.PrepareStr("hit-"+strconv.Itoa(i)), title, h.Ref == cur).Below(detail).SendResp().HasPrimaryClicked() {
 		inst.showDocGesture(h.Ref)
 	}
-	for range c.HorizontalTop().KeepIter() {
-		c.AddSpace(hitIndent)
-		c.LabelAtoms(c.Atoms().BeginRichText(detail).Small().Weak().End().Keep()).Truncate().Send()
-	}
-	c.AddSpace(styletokens.GapItems(inst.density))
 }
 
 var (
