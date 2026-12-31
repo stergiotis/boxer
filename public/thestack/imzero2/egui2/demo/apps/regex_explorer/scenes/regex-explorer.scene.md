@@ -25,7 +25,8 @@ beside each, and searches several patterns of which VectorScan refuses one.
 It asserts that a token lands at the caret and not at the end, that every
 modelled function agrees with ClickHouse, that a replacement reaches the
 replace functions, that a refused line is named while the others still
-report, and that going back to the Regex mode keeps the inputs.
+report, that going back to the Regex mode keeps the inputs, and that a pattern
+only this window's engine accepts is not presented as working.
 
 ```jsonl trace
 {"do":"wait","name":"Pattern","role":"text_input","settleMs":600}
@@ -61,4 +62,15 @@ report, and that going back to the Regex mode keeps the inputs.
 {"do":"wait","name":"Matches (3)"}
 {"do":"wait","value":"(\\w+)@([\\w.]+)","role":"text_input","settleMs":400,"comment":"the mode changes what is offered, not what was entered"}
 {"do":"capture","text":"regex-explorer-back"}
+{"do":"focus","name":"Pattern","role":"text_input"}
+{"do":"key","text":"A","modifiers":18,"comment":"select all, so the next pattern replaces this one"}
+{"do":"type","name":"Pattern","role":"text_input","text":"\\p{Letter}+"}
+{"do":"wait","value":"ClickHouse refuses this pattern: invalid character class range: \\p{Letter}","role":"label","settleMs":500}
+{"do":"wait","value":"No valid pattern","role":"label"}
+{"do":"capture","text":"regex-explorer-refused"}
+{"do":"focus","name":"Pattern","role":"text_input"}
+{"do":"key","text":"A","modifiers":18,"comment":"select all, so the next pattern replaces this one"}
+{"do":"type","name":"Pattern","role":"text_input","text":"(?P<é>\\w+)@"}
+{"do":"wait","value":"ClickHouse finds 3 matches","role":"label","settleMs":500}
+{"do":"capture","text":"regex-explorer-clickhouse-only"}
 ```

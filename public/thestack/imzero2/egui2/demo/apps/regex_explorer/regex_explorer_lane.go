@@ -2,8 +2,8 @@ package regex_explorer
 
 // Query lanes.
 //
-// Each ClickHouse call the explorer makes (match, extractAll,
-// replaceRegexpAll, multiMatchAllIndices) gets one [queryLane]. A lane owns
+// Each ClickHouse query the explorer makes (the pattern functions, the
+// replace functions, multiMatchAllIndices) gets one [queryLane]. A lane owns
 // everything about that call: whether a run is in flight, the last good
 // result, the inputs that result describes, and the last error.
 //
@@ -39,6 +39,7 @@ package regex_explorer
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,6 +94,20 @@ func makeQueryKey(parts ...string) (key queryKey) {
 	return
 }
 
+// keyMemo keeps the key of the inputs it was last asked about. A key quotes
+// the whole text, and every frame asks for it several times.
+type keyMemo struct {
+	parts []string
+	key   queryKey
+}
+
+func (inst *keyMemo) of(parts ...string) queryKey {
+	if inst.parts == nil || !slices.Equal(inst.parts, parts) {
+		inst.parts, inst.key = parts, makeQueryKey(parts...)
+	}
+	return inst.key
+}
+
 // laneResult pairs a query's value with the wall-clock the run took, so
 // the lane can surface elapsed time without every compute callback having
 // to measure itself.
@@ -129,6 +144,10 @@ type queryLane[T any] struct {
 	// Cleared once the run's outcome is taken, so a failure that bgjob
 	// keeps reporting until the next Start is recorded once, not per frame.
 	pendingKey queryKey
+
+	// rev counts the changes of what the lane holds, a cheap key for what is
+	// derived from it.
+	rev uint64
 }
 
 // demand states which inputs the lane should hold results for and starts
@@ -163,6 +182,7 @@ func (lane *queryLane[T]) demand(want queryKey, kind string, compute func(ctx co
 // pattern list has no ClickHouse call to make). Keeps such answers on the
 // same staleness footing as fetched ones.
 func (lane *queryLane[T]) serve(key queryKey, value T) {
+	lane.rev++
 	lane.served = value
 	lane.servedKey = key
 	lane.hasServed = true
@@ -177,6 +197,9 @@ func (lane *queryLane[T]) serve(key queryKey, value T) {
 func (lane *queryLane[T]) reset() {
 	if lane.job.Running() {
 		lane.job.Invalidate()
+	}
+	if lane.hasServed || lane.err != nil {
+		lane.rev++
 	}
 	var zero T
 	lane.served = zero
@@ -197,6 +220,7 @@ func (lane *queryLane[T]) clearErr() {
 // drain moves a finished run's outcome onto the lane. Render-thread only.
 func (lane *queryLane[T]) drain() {
 	if res, tag, ok := lane.job.TakeResult(); ok && res != nil {
+		lane.rev++
 		lane.served = res.Value
 		lane.elapsed = res.Elapsed
 		lane.servedKey = queryKey(tag)
@@ -207,6 +231,7 @@ func (lane *queryLane[T]) drain() {
 	}
 	snap := lane.job.Snapshot()
 	if snap.State == bgjob.StateFailed && snap.Err != nil && lane.pendingKey != "" {
+		lane.rev++
 		lane.err = snap.Err
 		lane.errKey = lane.pendingKey
 		lane.errAt = time.Now()

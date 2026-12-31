@@ -189,27 +189,6 @@ func TestParseAndValidatePatternList(t *testing.T) {
 	}
 }
 
-func TestCountValidMultiLines(t *testing.T) {
-	cases := []struct {
-		name string
-		in   []multiLine
-		want int
-	}{
-		{"empty", nil, 0},
-		{"all-valid", []multiLine{{Text: "a"}, {Text: "b"}, {Text: "c"}}, 3},
-		{"some-invalid", []multiLine{{Text: "a"}, {Text: "b", Invalid: true}, {Text: "c"}}, 2},
-		{"all-invalid", []multiLine{{Text: "a", Invalid: true}, {Text: "b", Invalid: true}}, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := countValidMultiLines(tc.in)
-			if got != tc.want {
-				t.Errorf("countValidMultiLines(%v) = %d; want %d", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestAnalysisMatchCount pins the match list every surface reads (status
 // bar, preview, capture groups, hand-off) — see [App.analysis].
 func TestAnalysisMatchCount(t *testing.T) {

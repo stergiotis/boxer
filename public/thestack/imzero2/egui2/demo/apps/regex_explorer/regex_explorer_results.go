@@ -26,8 +26,10 @@ const (
 	labelOpenInPlay = "Open in play"
 	tipOpenInPlay   = "Opens a playground over two tables: the matches marked here and what extractAll and extractAllGroups return in ClickHouse."
 	tipCopySQL      = "Copies the expression, over a column named haystack"
-	msgNotValid     = "The pattern is not valid yet. What is wrong with it is named under the pattern."
-	msgNoBus        = "This needs the app runtime, and this host has none."
+	msgNotValid     = "The pattern is not valid yet. What is wrong with it is named beside the flags."
+	// msgClickHouseOnly is for [patternClickHouseOnly].
+	msgClickHouseOnly = "ClickHouse accepts this pattern, but this window cannot read it, so its matches are not marked or listed."
+	msgNoBus          = "This needs the app runtime, and this host has none."
 )
 
 // introExamples are the examples offered in the window before anything is
@@ -39,12 +41,17 @@ const introExamples = 4
 // its groups are.
 func (inst *App) renderMatchesTab(w float32) {
 	a := inst.analysis()
+	standing := inst.standing()
+	state := standing.state
 	switch {
-	case a.state == patternInvalid:
-		wrapped(msgNotValid)
+	case state == patternInvalid:
+		wrapped(standing.notValidText())
 		return
-	case a.state == patternEmpty:
+	case state == patternEmpty:
 		inst.renderIntro()
+		return
+	case state == patternClickHouseOnly:
+		wrapped(msgClickHouseOnly + " The ClickHouse functions tab of the Advanced mode has what each function returns.")
 		return
 	case len(a.matches) == 0 && a.haystack == "":
 		wrapped("The pattern is valid. Put some text above to see what it matches.")
@@ -160,12 +167,12 @@ func wrapped(text string) { c.Label(text).Wrap().Send() }
 
 // notReady draws why ClickHouse has not been asked, and says whether it did.
 func (inst *App) notReady() (drew bool) {
-	switch inst.analysis().state {
+	switch s := inst.standing(); s.state {
 	case patternEmpty:
 		wrapped("Write a pattern above to see what each ClickHouse function returns for the text.")
 		drew = true
 	case patternInvalid:
-		wrapped(msgNotValid)
+		wrapped(s.notValidText())
 		drew = true
 	}
 	return
@@ -189,6 +196,48 @@ type fnRow struct {
 	value     string
 	predicted string
 	modelled  bool
+	// agrees is whether the two are the same, compared once: a value can be
+	// as long as the text.
+	agrees bool
+}
+
+// fnTable is the functions table for one state of the inputs and lanes.
+type fnTable struct {
+	key  fnTableKey
+	rows []fnRow
+	// expected is the model's outcome. For a pattern Go cannot read it says
+	// only whether the pattern has a group, which ClickHouse told.
+	expected fnOutcome
+}
+
+type fnTableKey struct {
+	gen, fnRev, repRev uint64
+	replacement        string
+}
+
+// functions is the functions table for the inputs as they are now, printed
+// again only when an input or an answer changed.
+func (inst *App) functions() *fnTable {
+	a := inst.analysis()
+	key := fnTableKey{inst.analysisGen, inst.fnLane.rev, inst.replaceLane.rev, inst.replacement}
+	if m := &inst.rowsMemo; m.rows == nil || m.key != key {
+		expected := expectedOutcome(a, inst.fnLane.view(inst.singleKey()))
+		*m = fnTable{key: key, expected: expected, rows: inst.fnRows(a, expected)}
+	}
+	return &inst.rowsMemo
+}
+
+// expectedOutcome is what the model predicts, as far as there is a model.
+func expectedOutcome(a *patternAnalysis, v laneView[fnOutcome]) fnOutcome {
+	if a.state != patternValid {
+		return fnOutcome{YieldsGroups: v.Fresh && v.Value.YieldsGroups}
+	}
+	return predictFunctions(a)
+}
+
+// models reports whether the app predicts fn for the analysed input.
+func (a *patternAnalysis) models(fn chFnE) bool {
+	return a.state == patternValid && fn < fnReplaceRegexpOne && (fn != fnExtractAllGroups || a.groupsModelled())
 }
 
 // fnRows are the rows of the functions table for the current inputs.
@@ -201,19 +250,26 @@ func (inst *App) fnRows(a *patternAnalysis, predicted fnOutcome) (rows []fnRow) 
 		if fn == fnExtractAllGroups && !predicted.YieldsGroups {
 			continue
 		}
-		r := fnRow{fn: fn, modelled: fn != fnExtractAllGroups || a.groupsModelled(), predicted: fnValue(fn, predicted)}
+		r := fnRow{fn: fn, modelled: a.models(fn)}
+		if r.modelled {
+			r.predicted = fnValue(fn, predicted)
+		}
 		switch {
 		case fnView.Err != nil:
 			r.state, r.value = fnFailed, clickHouseMessage(fnView.Err)
 		case fnView.Fresh:
 			r.state, r.value = fnAnswered, fnValue(fn, fnView.Value)
+			r.agrees = r.modelled && r.value == r.predicted
 		}
 		rows = append(rows, r)
 	}
 	for _, fn := range replaceFns {
 		r := fnRow{fn: fn}
 		switch {
-		case isEngineRejection(repView.Err):
+		case fnView.Err == nil && !fnView.Fresh:
+			// Whether a refusal is about the replacement shows once the same
+			// text and pattern went through without it.
+		case fnView.Fresh && isEngineRejection(repView.Err):
 			r.state, r.value = fnRefused, clickHouseMessage(repView.Err)
 		case repView.Err != nil:
 			r.state, r.value = fnFailed, clickHouseMessage(repView.Err)
@@ -240,8 +296,8 @@ func (inst *App) renderFunctionsTab(w float32) {
 		return
 	}
 	a := inst.analysis()
-	predicted := predictFunctions(a)
-	rows := inst.fnRows(a, predicted)
+	table := inst.functions()
+	rows, predicted := table.rows, table.expected
 	inst.renderReplacement(rows, w)
 
 	at := 0
@@ -268,7 +324,7 @@ func (inst *App) renderFunctionsTab(w float32) {
 		if pw, _, shown := inst.paneSize("fn-table"); shown {
 			tableW = pw
 		}
-		if row := inst.renderTable(&inst.fnTable, "functions", len(rows), fnColumns(rows), tableW, at); row >= 0 {
+		if row := inst.renderTable(&inst.fnTable, "functions", len(rows), fnColumns(rows, a), tableW, at); row >= 0 {
 			inst.selectedFn = rows[row].fn
 		}
 	}
@@ -299,14 +355,14 @@ func (inst *App) renderReplacement(rows []fnRow, w float32) {
 			inst.selectedFn = fnReplaceRegexpAll
 		}
 		if last := rows[len(rows)-1]; last.state == fnRefused {
-			noteLabel(errorFg, icons.IconWarning+" "+exceptionCode.ReplaceAllString(last.value, ""), "ClickHouse refuses this replacement. "+last.value)
+			noteLabel(errorFg, icons.IconWarning+" "+withoutCode(last.value), "ClickHouse refuses this replacement. "+last.value)
 		} else {
 			c.LabelAtoms(c.Atoms().BeginRichText(`\1, \2 … insert a group, \0 the whole match`).Weak().End().Keep()).Truncate().Send()
 		}
 	}
 }
 
-func fnColumns(rows []fnRow) []recordtable.Column {
+func fnColumns(rows []fnRow, a *patternAnalysis) []recordtable.Column {
 	return []recordtable.Column{
 		{Arrow: -1, Header: "Function", Width: 164, Cell: func(row int64) recordtable.Cell {
 			return recordtable.Cell{Text: rows[row].fn.name(), LeftAlign: true}
@@ -325,22 +381,30 @@ func fnColumns(rows []fnRow) []recordtable.Column {
 			return recordtable.Cell{Text: "asking…", Weak: true, LeftAlign: true}
 		}},
 		{Arrow: -1, Header: "Prediction", Hover: "The matches are marked by this app's own model of ClickHouse. This says whether the model's result is ClickHouse's.", Width: 100, From: 480, Cell: func(row int64) recordtable.Cell {
-			r := rows[row]
-			switch {
-			case !r.modelled:
-				return recordtable.Cell{Text: "none", Weak: true, LeftAlign: true, Hover: whyNotPredicted(r.fn)}
-			case r.state != fnAnswered:
-				return recordtable.Cell{Text: "–", Weak: true, LeftAlign: true, Hover: "ClickHouse has not answered"}
-			case r.value == r.predicted:
-				return recordtable.Cell{Text: icons.IconCheck + " same", LeftAlign: true, Tone: agreeFg, Toned: true}
-			}
-			return recordtable.Cell{Text: icons.IconWarning + " differs", Hover: "Predicted: " + r.predicted, LeftAlign: true, Tone: warnFg, Toned: true}
+			return predictionCell(rows[row], a)
 		}},
 	}
 }
 
-func whyNotPredicted(fn chFnE) string {
-	if fn == fnExtractAllGroups {
+// predictionCell says whether the model's value is ClickHouse's.
+func predictionCell(r fnRow, a *patternAnalysis) recordtable.Cell {
+	switch {
+	case !r.modelled:
+		return recordtable.Cell{Text: "none", Weak: true, LeftAlign: true, Hover: whyNotPredicted(r.fn, a)}
+	case r.state != fnAnswered:
+		return recordtable.Cell{Text: "–", Weak: true, LeftAlign: true, Hover: "ClickHouse has not answered"}
+	case r.agrees:
+		return recordtable.Cell{Text: icons.IconCheck + " same", LeftAlign: true, Tone: agreeFg, Toned: true}
+	}
+	predicted, _ := truncateRunes(r.predicted, maxCellRunes)
+	return recordtable.Cell{Text: icons.IconWarning + " differs", Hover: "Predicted: " + predicted, LeftAlign: true, Tone: warnFg, Toned: true}
+}
+
+func whyNotPredicted(fn chFnE, a *patternAnalysis) string {
+	switch {
+	case a.state != patternValid:
+		return "This window cannot read the pattern itself. ClickHouse can."
+	case fn == fnExtractAllGroups:
 		return "The pattern matches the empty string, and ClickHouse steps over empty matches in its own way."
 	}
 	return "Replacements are not predicted: replaceRegexpAll also replaces an empty match right after a match."
@@ -373,10 +437,11 @@ func fnNote(fn chFnE, a *patternAnalysis, predicted fnOutcome) string {
 // whyNoCopy and whyNoHandoff are why a command does not apply, "" when it
 // does.
 func (inst *App) whyNoCopy() string {
+	state := inst.standing().state
 	switch {
-	case inst.busSnapshot() == nil:
+	case !isAttached(inst.busSnapshot()):
 		return msgNoBus
-	case inst.analysis().state != patternValid:
+	case state != patternValid && state != patternClickHouseOnly:
 		return "There is no valid pattern to copy."
 	}
 	return ""
@@ -387,9 +452,11 @@ func (inst *App) whyNoHandoff() string {
 	switch {
 	case busy:
 		return "The last request is under way."
-	case inst.busSnapshot() == nil:
+	case !isAttached(inst.busSnapshot()):
 		return msgNoBus
-	case inst.analysis().state != patternValid:
+	case inst.standing().state == patternClickHouseOnly:
+		return "This window has no matches of its own to compare."
+	case inst.standing().state != patternValid:
 		return "There is no valid pattern to open."
 	case inst.haystack == "":
 		return "There is no text to compare the results on."
@@ -425,9 +492,10 @@ func (inst *App) renderFnDetail(r fnRow, a *patternAnalysis, predicted fnOutcome
 		case fnRefused:
 			coloredWrapped(warnFg, icons.IconWarning+" ClickHouse refuses the replacement. "+r.value)
 		}
-		if r.modelled && r.state == fnAnswered && r.value != r.predicted {
+		if r.modelled && r.state == fnAnswered && !r.agrees {
 			coloredWrapped(warnFg, icons.IconWarning+" The prediction was another:")
-			monoText(r.predicted)
+			text, _ := truncateRunes(r.predicted, maxDetailRunes)
+			monoText(text)
 		}
 		if note := fnNote(r.fn, a, predicted); note != "" {
 			c.AddSpace(styletokens.PaddingInner(styletokens.DensityStandard))
@@ -463,7 +531,7 @@ func (inst *App) renderOutcome(expr, whyPlay string) {
 // line: one pattern per line, searched as a set by multiMatchAllIndices.
 func (inst *App) renderMultiTab(w float32) {
 	wrapped("One pattern per line, with the flags above, for multiMatchAllIndices. Its engine, VectorScan, accepts less.")
-	lines := inst.parseAndValidatePatternList(inst.patternList)
+	lines := inst.parsedList().lines
 	edit := func() {
 		pw, ph, _ := inst.paneSize("multi-edit")
 		inst.patternListEdit.set(inst.ids.PrepareStr("patternList").Derive())
@@ -558,7 +626,7 @@ func (inst *App) multiColumns(lines []multiLine, fresh, failed bool) []recordtab
 	}
 	return []recordtable.Column{
 		{Arrow: -1, Header: "Line", Width: 44, Align: recordtable.AlignRight, Cell: func(row int64) recordtable.Cell {
-			return recordtable.Cell{Text: strconv.FormatInt(row+1, 10), RightAlign: true}
+			return recordtable.Cell{Text: strconv.Itoa(lines[row].Line), RightAlign: true}
 		}},
 		{Arrow: -1, Header: "Result", Width: 114, Cell: func(row int64) recordtable.Cell {
 			l := lines[row]

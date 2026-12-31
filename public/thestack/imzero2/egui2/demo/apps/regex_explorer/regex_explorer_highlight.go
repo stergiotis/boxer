@@ -197,11 +197,74 @@ type patternStateE uint8
 const (
 	// patternEmpty — no pattern entered; nothing to dispatch, nothing to explain.
 	patternEmpty patternStateE = iota
-	// patternInvalid — entered but rejected by Go's regexp under the current flags.
+	// patternInvalid — entered but rejected, by Go's regexp or by ClickHouse,
+	// under the current flags.
 	patternInvalid
 	// patternValid — compiles; queries may dispatch.
 	patternValid
+	// patternClickHouseOnly — rejected by Go's regexp and accepted by
+	// ClickHouse, which reads a little more, `(?P<é>a)` or `\C`: ClickHouse's
+	// results are there, and no matches of the window's own.
+	patternClickHouseOnly
 )
+
+// patternStanding is what is known of the pattern on screen from both
+// engines. Go's answer is there at once; ClickHouse's follows and is the one
+// that counts, since it is ClickHouse the pattern is for. So a pattern only
+// Go accepts, `\p{Letter}` say, is not valid.
+type patternStanding struct {
+	state patternStateE
+	// reason is why the pattern is not valid, for a line beside it, and full
+	// the whole message. For patternClickHouseOnly full is Go's error.
+	reason, full string
+	// settled is whether ClickHouse has accepted or refused the pattern, and
+	// byClickHouse whether reason is its and not Go's.
+	settled, byClickHouse bool
+
+	gen, rev uint64
+}
+
+// standingOf combines Go's analysis with what the pattern functions' lane
+// holds for the same inputs.
+func standingOf(a *patternAnalysis, v laneView[fnOutcome]) (s patternStanding) {
+	s.state = a.state
+	refused := isPatternRejection(v.Err)
+	s.settled = v.Fresh || refused
+	switch a.state {
+	case patternValid:
+		if refused {
+			s.state, s.byClickHouse = patternInvalid, true
+			s.reason, s.full = refusalText(v.Err)
+			s.reason = "ClickHouse refuses this pattern: " + s.reason
+		}
+	case patternInvalid:
+		s.reason, s.full = patternErrorText(a.err), compileErrorText(a.err)
+		if v.Fresh {
+			s.state, s.reason = patternClickHouseOnly, ""
+		}
+	}
+	return
+}
+
+// notValidText is what a tab says in place of results: ClickHouse's reason in
+// full, which can be longer than the room beside the flags, or where to look
+// for this window's own.
+func (s patternStanding) notValidText() string {
+	if s.byClickHouse {
+		return s.reason
+	}
+	return msgNotValid
+}
+
+// standing is [standingOf] the inputs on screen. Render-thread only.
+func (inst *App) standing() patternStanding {
+	a := inst.analysis()
+	if m := &inst.standingMemo; m.gen != inst.analysisGen || m.rev != inst.fnLane.rev {
+		*m = standingOf(a, inst.fnLane.view(inst.singleKey()))
+		m.gen, m.rev = inst.analysisGen, inst.fnLane.rev
+	}
+	return inst.standingMemo
+}
 
 // multiLine is one non-empty line of the multi-pattern input together
 // with its per-line state.
@@ -212,9 +275,8 @@ const (
 // different language from RE2 — so Go-validity is a useful pre-filter, not
 // an authority. Two consequences the UI has to live with:
 //
-//   - a line Go accepts but VectorScan rejects fails the whole query, and
-//     every line loses its hit state behind one error, because
-//     multiMatchAllIndices is a single call over the whole set;
+//   - a line Go accepts but VectorScan rejects fails the whole query,
+//     because multiMatchAllIndices is a single call over the whole set;
 //   - a line Go rejects is skipped, even if VectorScan would have taken it.
 //
 // The SD1 tripwire checks that VectorScan accepts every pattern in its
@@ -222,7 +284,9 @@ const (
 // agree on any given line. When VectorScan refuses one, the query finds
 // which and says so on that line (Rejected), rather than failing the set.
 type multiLine struct {
-	Text    string
+	Text string
+	// Line is the line's number in the input, from 1, blank lines counted.
+	Line    int
 	Invalid bool
 	Hit     bool
 	// Rejected is ClickHouse's message when VectorScan refused this line
@@ -235,11 +299,14 @@ type multiLine struct {
 // rejects it under the current flag set. Hit is always false; the
 // dispatcher fills it in after ClickHouse's response.
 func (inst *App) parseAndValidatePatternList(raw string) (lines []multiLine) {
+	no := 0
 	for s := range strings.SplitSeq(raw, "\n") {
+		no++
 		if strings.TrimSpace(s) == "" {
 			continue
 		}
-		line := multiLine{Text: s}
+		line := multiLine{Text: strings.TrimSuffix(s, "\r"), Line: no}
+		s = line.Text
 		if _, err := inst.getCompiledRegexp(inst.effectivePattern(s)); err != nil {
 			line.Invalid = true
 		}
@@ -248,15 +315,32 @@ func (inst *App) parseAndValidatePatternList(raw string) (lines []multiLine) {
 	return
 }
 
-// countValidMultiLines returns the number of lines in the slice that
-// compile cleanly. Used by the header summary.
-func countValidMultiLines(lines []multiLine) (n int) {
-	for _, l := range lines {
+// patternLines is the parsed pattern list: its lines, and of those the ones
+// to ask VectorScan about, as they are sent, with the line each came from.
+type patternLines struct {
+	list, flags string
+
+	lines   []multiLine
+	sent    []string
+	origIdx []int
+}
+
+// parsedList is the pattern list as it is now, parsed again only when it or
+// a flag changed. The slices are shared and must not be written to.
+func (inst *App) parsedList() *patternLines {
+	m := &inst.listMemo
+	flags := inst.flagPrefix()
+	if m.list == inst.patternList && m.flags == flags {
+		return m
+	}
+	*m = patternLines{list: inst.patternList, flags: flags, lines: inst.parseAndValidatePatternList(inst.patternList)}
+	for i, l := range m.lines {
 		if !l.Invalid {
-			n++
+			m.sent = append(m.sent, inst.effectivePattern(l.Text))
+			m.origIdx = append(m.origIdx, i)
 		}
 	}
-	return
+	return m
 }
 
 // matchMarks is the text editor's highlight: the colour job, which only
@@ -303,9 +387,13 @@ func matchSections(matches [][]int, textLen int) (styled []codeview.StyledSectio
 	return
 }
 
-// markMatches attaches the current matches to the text editor's build.
+// markMatches attaches the current matches to the text editor's build. A
+// pattern ClickHouse refuses has none.
 func (inst *App) markMatches(edit c.TextEditFluid) c.TextEditFluid {
 	a := inst.analysis()
+	if inst.standing().state != patternValid {
+		return edit
+	}
 	m := &inst.marks
 	if m.gen != inst.analysisGen {
 		m.gen, m.ok = inst.analysisGen, false

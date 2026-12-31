@@ -85,6 +85,9 @@ const (
 	// raiseFrames is how long a tab brought forward may take to report that
 	// it is on screen.
 	raiseFrames = 8
+	// awaitRepaintSecs is how soon the window looks again while an answer is
+	// under way, in a host that draws only on demand.
+	awaitRepaintSecs = 0.05
 )
 
 // paneProbeSalt keeps the pane probes apart from the widgets' ids.
@@ -198,6 +201,9 @@ func (inst *App) RenderWindow() {
 	// query is in flight is picked up by the next frame that finds the lane
 	// free (see [queryLane]).
 	inst.reconcileQueries()
+	if inst.awaiting() {
+		c.RequestRepaintAfter(awaitRepaintSecs)
+	}
 }
 
 // renderPattern is the pattern with the mode beside it, and under it the
@@ -228,8 +234,11 @@ func (inst *App) renderPattern() {
 		c.Checkbox(inst.ids.PrepareStr("ci"), inst.caseInsensitive, "Ignore case (?i)").SendRespVal(&inst.caseInsensitive)
 		c.Checkbox(inst.ids.PrepareStr("ml"), inst.multiline, "^ and $ match at lines (?m)").SendRespVal(&inst.multiline)
 		c.Checkbox(inst.ids.PrepareStr("dot"), inst.dotAll, "Dot matches newline (?s)").SendRespVal(&inst.dotAll)
-		if err := inst.analysis().err; err != nil {
-			noteLabel(errorFg, icons.IconWarning+" "+patternErrorText(err), "Not a valid pattern. "+compileErrorText(err))
+		switch s := inst.standing(); s.state {
+		case patternInvalid:
+			noteLabel(errorFg, icons.IconWarning+" "+s.reason, "Not a valid pattern. "+s.full)
+		case patternClickHouseOnly:
+			noteLabel(warnFg, icons.IconWarning+" ClickHouse accepts this pattern; its matches cannot be marked", "This window reads patterns with another engine, which says: "+s.full)
 		}
 	}
 }
@@ -269,7 +278,7 @@ func (inst *App) renderDock() {
 
 // tabTitle is a result tab's title; the matches' says how many there are.
 func (inst *App) tabTitle(t resultTabE) string {
-	if a := inst.analysis(); t == tabMatches && a.state == patternValid && a.haystack != "" {
+	if a := inst.analysis(); t == tabMatches && inst.standing().state == patternValid && a.haystack != "" {
 		return t.title() + " (" + strconv.Itoa(len(a.matches)) + ")"
 	}
 	return t.title()
@@ -321,16 +330,17 @@ func scrolledEditor(w, h float32, edit c.TextEditFluid, text *string) (resp c.Re
 func (inst *App) renderStatusRow() {
 	for range c.Horizontal().KeepIter() {
 		a := inst.analysis()
-		switch a.state {
-		case patternEmpty:
+		state := inst.standing().state
+		switch {
+		case state == patternEmpty:
 			c.Label("No pattern").Send()
-		case patternInvalid:
+		case state == patternInvalid:
 			c.Label("No valid pattern").Send()
+		case a.haystack == "":
+			c.Label("No text").Send()
+		case state == patternClickHouseOnly:
+			c.Label("ClickHouse finds " + counted(int(inst.fnLane.view(inst.singleKey()).Value.Count), "match", "matches")).Send()
 		default:
-			if a.haystack == "" {
-				c.Label("No text").Send()
-				break
-			}
 			c.Label(counted(len(a.matches), "match", "matches")).Send()
 			c.Separator().Vertical().Send()
 			inst.renderVerdict(a)
@@ -342,27 +352,47 @@ func (inst *App) renderStatusRow() {
 	}
 }
 
-// renderVerdict compares ClickHouse's own count with the matches marked. The
+// verdictE is how ClickHouse's own count stands to the matches marked.
+type verdictE uint8
+
+const (
+	verdictAsking verdictE = iota
+	verdictUnchecked
+	verdictDiffers
+	verdictAgrees
+)
+
+// verdictOf compares ClickHouse's own count with the matches marked. The
 // marks come from Go's regexp, which reads the pattern as ClickHouse's
-// functions do; this line is where the person sees that it held.
+// functions do; this is where the person sees that it held. A failure stays
+// while it is tried again.
+func verdictOf(a *patternAnalysis, view laneView[fnOutcome]) (v verdictE, text, tip string) {
+	switch {
+	case view.Err != nil:
+		return verdictUnchecked, "not checked with ClickHouse", clickHouseMessage(view.Err)
+	case !view.Fresh:
+		return verdictAsking, "asking ClickHouse…", ""
+	case view.Value.Count != uint64(len(a.matches)):
+		return verdictDiffers, "ClickHouse counts " + strconv.FormatUint(view.Value.Count, 10),
+			"countMatches in ClickHouse returns another number than the matches marked here. Trust ClickHouse's; the Advanced mode shows every function's result."
+	}
+	return verdictAgrees, "ClickHouse finds the same", ""
+}
+
 func (inst *App) renderVerdict(a *patternAnalysis) {
 	view := inst.fnLane.view(inst.singleKey())
-	switch {
-	case view.Running:
+	v, text, tip := verdictOf(a, view)
+	switch v {
+	case verdictAsking:
 		c.Spinner().Size(14).Send()
-		weakLabel("asking ClickHouse…")
-	case view.Err != nil:
-		noteLabel(warnFg, icons.IconWarning+" not checked with ClickHouse", clickHouseMessage(view.Err))
-	case !view.Fresh:
-		weakLabel("asking ClickHouse…")
-	case view.Value.Count != uint64(len(a.matches)):
-		noteLabel(warnFg, icons.IconWarning+" ClickHouse counts "+strconv.FormatUint(view.Value.Count, 10),
-			"countMatches in ClickHouse returns another number than the matches marked here. Trust ClickHouse's; the Advanced mode shows every function's result.")
-	default:
-		coloredLabel(agreeFg, icons.IconCheck+" ClickHouse finds the same")
+		weakLabel(text)
+	case verdictAgrees:
+		coloredLabel(agreeFg, icons.IconCheck+" "+text)
 		if inst.mode == modeAdvanced && view.Elapsed > 0 {
 			weakLabel("answered in " + fmtElapsed(view.Elapsed))
 		}
+	default:
+		noteLabel(warnFg, icons.IconWarning+" "+text, tip)
 	}
 }
 

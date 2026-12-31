@@ -32,14 +32,15 @@ Three things often surprise:
 
 The **Replacement** field is used by `replaceRegexpOne` and `replaceRegexpAll`.
 `\1` to `\9` insert a group, `\0` the whole match, and an empty field removes
-the match. A replacement that ClickHouse refuses says why under the field.
+the match. A replacement that ClickHouse refuses says why beside the field.
 
 ## Searching several patterns at once
 
 **Several patterns** takes one pattern per line and searches them together with
 `multiMatchAllIndices`. That function runs on another engine, VectorScan, which
 accepts less than the other functions do. Each line says whether it matches, is
-refused by VectorScan, or is not valid.
+refused by VectorScan, or is not valid. The line numbers are those of the field,
+blank lines counted.
 
 ## Comparing in the playground
 

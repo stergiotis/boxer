@@ -14,6 +14,7 @@ package regex_explorer
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -221,8 +222,15 @@ type fnOutcome struct {
 // runPatternFnsBlocking evaluates every pattern function in one query.
 // numGroups is the pattern's capture-group count, determined by the caller
 // on the render thread; it decides whether extractAllGroups is asked at
-// all.
+// all. A negative count is one Go could not tell, and ClickHouse is asked.
 func runPatternFnsBlocking(ctx context.Context, inst *App, haystack string, pattern string, numGroups int) (out fnOutcome, err error) {
+	if numGroups < 0 {
+		out, err = runPatternFnsBlocking(ctx, inst, haystack, pattern, 1)
+		if isEngineRejection(err) && strings.Contains(err.Error(), "There are no groups in regexp") {
+			out, err = runPatternFnsBlocking(ctx, inst, haystack, pattern, 0)
+		}
+		return
+	}
 	fns := patternFns
 	if numGroups == 0 {
 		fns = fns[:len(fns)-1] // drop extractAllGroups — see fnExtractAllGroups
@@ -310,49 +318,30 @@ func runMultiMatchBlocking(ctx context.Context, inst *App, haystack string, patt
 // came from.
 //
 // multiMatchAllIndices is one call over the whole set, so a single pattern
-// VectorScan refuses fails every line. When that happens this asks again
-// one pattern at a time to find the refused ones, marks them with
-// ClickHouse's message, and re-runs the rest — so the user sees which
-// line to fix and still gets hits for the others. A failure no single
-// pattern reproduces is returned as it came.
+// VectorScan refuses fails every line. When that happens the set is halved
+// until the refused patterns stand alone, and those lines are marked with
+// ClickHouse's message; whether a pattern hits does not depend on the others
+// in its set, so the parts' hits add up. Any other failure says nothing
+// about a line and is returned as it came.
 func runMultiLinesBlocking(ctx context.Context, inst *App, haystack string, lines []multiLine, sent []string, origIdx []int) (out []multiLine, err error) {
 	hits, err := runMultiMatchBlocking(ctx, inst, haystack, sent)
-	if err == nil || !isEngineRejection(err) {
-		if err == nil {
-			out = applyMultiHits(lines, origIdx, hits)
-		}
+	switch {
+	case err == nil:
+		out = applyMultiHits(lines, origIdx, hits)
+	case !isVectorScanRejection(err):
 		return
-	}
-	setErr := err
-	out = slices.Clone(lines)
-	var keep []string
-	var keepIdx []int
-	for i, p := range sent {
-		_, probeErr := runMultiMatchBlocking(ctx, inst, haystack, []string{p})
-		switch {
-		case probeErr == nil:
-			keep = append(keep, p)
-			keepIdx = append(keepIdx, origIdx[i])
-		case isEngineRejection(probeErr):
-			out[origIdx[i]].Rejected = rejectionText(clickHouseMessage(probeErr))
-		default:
-			err = probeErr
+	case len(sent) == 1:
+		out = slices.Clone(lines)
+		out[origIdx[0]].Rejected = rejectionText(clickHouseMessage(err))
+		err = nil
+	default:
+		half := len(sent) / 2
+		out, err = runMultiLinesBlocking(ctx, inst, haystack, lines, sent[:half], origIdx[:half])
+		if err != nil {
 			return
 		}
+		out, err = runMultiLinesBlocking(ctx, inst, haystack, out, sent[half:], origIdx[half:])
 	}
-	if len(keep) == len(sent) {
-		err = setErr
-		return
-	}
-	err = nil
-	if len(keep) == 0 {
-		return
-	}
-	hits, err = runMultiMatchBlocking(ctx, inst, haystack, keep)
-	if err != nil {
-		return
-	}
-	out = applyMultiHits(out, keepIdx, hits)
 	return
 }
 
@@ -361,12 +350,12 @@ func runMultiLinesBlocking(ctx context.Context, inst *App, haystack string, line
 // ---------------------------------------------------------------------------
 
 // reconcileQueries points every lane at the inputs currently in the
-// editors. Call once per frame from renderBody after the widgets have
+// editors. Call once per frame from RenderWindow after the widgets have
 // written this frame's values.
 //
 // There is no "did anything change" flag: the lanes compare keys
-// themselves, so a frame where nothing changed costs three key builds and
-// three string comparisons, and a frame where something changed cannot
+// themselves, so a frame where nothing changed costs three comparisons of
+// strings that are the same, and a frame where something changed cannot
 // lose the change (see [queryLane]). An empty haystack is an input like
 // any other — match(”, '^$') is 1.
 func (inst *App) reconcileQueries() {
@@ -374,12 +363,14 @@ func (inst *App) reconcileQueries() {
 	inst.reconcileMulti()
 }
 
-// reconcileSingle drives the two lanes off the single-pattern input. Both
-// go idle when the pattern is empty or does not compile — a cleared or
-// broken pattern must drop the previous answer, not keep showing it.
+// reconcileSingle drives the two lanes off the single-pattern input. The
+// functions are asked for whatever is entered, also for what Go's regexp
+// rejects: ClickHouse decides whether the pattern is one (see
+// [patternStanding]). The replacement waits for a pattern that is not
+// refused, so that a refusal there is about the replacement.
 func (inst *App) reconcileSingle() {
 	a := inst.analysis()
-	if a.state != patternValid {
+	if a.state == patternEmpty {
 		inst.fnLane.reset()
 		inst.replaceLane.reset()
 		return
@@ -389,10 +380,17 @@ func (inst *App) reconcileSingle() {
 	haystack := a.haystack
 	// Read here, on the render thread, because it needs the compiled
 	// pattern — and because it decides whether extractAllGroups is legal.
-	numGroups := a.re.NumSubexp()
+	numGroups := -1
+	if a.state == patternValid {
+		numGroups = a.re.NumSubexp()
+	}
 	inst.fnLane.demand(inst.singleKey(), "regex_explorer.functions", func(ctx context.Context) (out fnOutcome, err error) {
 		return runPatternFnsBlocking(ctx, inst, haystack, pattern, numGroups)
 	})
+	if inst.standing().state == patternInvalid {
+		inst.replaceLane.reset()
+		return
+	}
 
 	// The replacement feeds only this lane, so an edit to it must not
 	// re-run the pattern functions — hence its own key.
@@ -408,22 +406,13 @@ func (inst *App) reconcileSingle() {
 // parseAndValidatePatternList reads the flag toggles; the worker gets the
 // parsed lines by value.
 func (inst *App) reconcileMulti() {
-	lines := inst.parseAndValidatePatternList(inst.patternList)
+	list := inst.parsedList()
+	lines, sent, origIdx := list.lines, list.sent, list.origIdx
 	if len(lines) == 0 {
 		inst.multiLane.reset()
 		return
 	}
 	key := inst.multiKey()
-
-	var sent []string
-	var origIdx []int
-	for i, l := range lines {
-		if l.Invalid {
-			continue
-		}
-		sent = append(sent, inst.effectivePattern(l.Text))
-		origIdx = append(origIdx, i)
-	}
 	if len(sent) == 0 {
 		// multiMatchAllIndices rejects an empty pattern array with
 		// ILLEGAL_TYPE_OF_ARGUMENT, and there is nothing to ask anyway:
@@ -437,6 +426,15 @@ func (inst *App) reconcileMulti() {
 	inst.multiLane.demand(key, "regex_explorer.multiMatchAllIndices", func(ctx context.Context) (out []multiLine, err error) {
 		return runMultiLinesBlocking(ctx, inst, haystack, lines, sent, origIdx)
 	})
+}
+
+// awaiting reports whether an answer is under way that will be drawn when it
+// lands, without the person doing anything.
+func (inst *App) awaiting() bool {
+	inst.mu.RLock()
+	busy := inst.evalBusy
+	inst.mu.RUnlock()
+	return busy || inst.fnLane.job.Running() || inst.replaceLane.job.Running() || inst.multiLane.job.Running()
 }
 
 // cancelQueries abandons every lane's in-flight run and drops what the

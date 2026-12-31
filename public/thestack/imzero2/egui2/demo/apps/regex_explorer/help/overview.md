@@ -26,6 +26,15 @@ person.
 
 A pattern that is not valid yet says what is wrong next to the flags.
 
+ClickHouse decides what a valid pattern is. This window reads the pattern first,
+so that the marks follow your typing, and ClickHouse a moment later:
+
+- If ClickHouse refuses what this window accepted, such as `\p{Letter}`, the
+  marks go and the reason stands next to the flags.
+- If ClickHouse accepts what this window cannot read, such as a group with an
+  accented name, the window says so. The matches cannot be marked then, but the
+  functions of the Advanced mode have ClickHouse's results.
+
 ## The rules are ClickHouse's
 
 The pattern is read the way ClickHouse's `match`, `extract` and `replaceRegexp`

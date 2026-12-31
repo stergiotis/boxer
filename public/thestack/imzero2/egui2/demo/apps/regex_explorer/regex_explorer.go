@@ -162,6 +162,13 @@ type App struct {
 	// from the analysis.
 	analysisGen uint64
 
+	// What is derived from the inputs and the lanes, kept until one of them
+	// changes. Render-thread-confined.
+	singleKeyMemo, replaceKeyMemo, multiKeyMemo keyMemo
+	standingMemo                                patternStanding
+	rowsMemo                                    fnTable
+	listMemo                                    patternLines
+
 	// Retained syntax-highlight jobs for the two pattern editors
 	// (ADR-0015), one per box — the regexedit widget doc explains why they
 	// must not be shared — rebuilt only when their buffer changes. The
@@ -226,7 +233,7 @@ func newApp() (inst *App) {
 // manifest grants the subject.
 func (inst *App) copyToClipboard(text string) {
 	bus := inst.busSnapshot()
-	if bus == nil {
+	if !isAttached(bus) {
 		return
 	}
 	go func() {
@@ -318,7 +325,7 @@ func (inst *AppInstance) Mount(ctx runtimeapp.MountContextI) (err error) {
 }
 
 // Unmount abandons anything still in flight: without it a closed window
-// leaves up to four queries running against pooled clickhouse-local workers
+// leaves up to three queries running against pooled clickhouse-local workers
 // with nothing left to consume their results. The ad-hoc datasets this
 // window published (ADR-0017) are not retracted here — the runtime retracts
 // them when the host closes the window's bus client (ADR-0240 §SD5).
@@ -395,8 +402,10 @@ func fmtElapsed(d time.Duration) (s string) {
 // fnValue renders one pattern function's value the way ClickHouse prints
 // it: numbers bare, strings and array elements as quoted literals — so an
 // empty string reads as ” rather than as nothing. Equal values render
-// equal, which is what the Functions tab compares.
+// equal, which is what the Functions tab compares. `\C` can cut a character
+// apart; what is left of it is printed as the replacement character.
 func fnValue(fn chFnE, o fnOutcome) (text string) {
+	defer func() { text = strings.ToValidUTF8(text, "\uFFFD") }()
 	switch fn {
 	case fnMatch:
 		text = "0"
@@ -423,6 +432,7 @@ func fnValue(fn chFnE, o fnOutcome) (text string) {
 
 // fnReplaceValue renders a replace function's value as a quoted literal.
 func fnReplaceValue(fn chFnE, o replaceOutcome) (text string) {
+	defer func() { text = strings.ToValidUTF8(text, "\uFFFD") }()
 	if fn == fnReplaceRegexpOne {
 		text = marshalling.EscapeString(o.One)
 		return
@@ -443,14 +453,17 @@ func fmtStrings(ss []string) (text string) {
 
 // truncateRunes cuts s to at most n runes, marking a cut with "…".
 func truncateRunes(s string, n int) (out string, cut bool) {
-	if utf8.RuneCountInString(s) <= n {
-		out = s
-		return
-	}
 	i := 0
 	for range n {
+		if i >= len(s) {
+			break
+		}
 		_, size := utf8.DecodeRuneInString(s[i:])
 		i += size
+	}
+	if i >= len(s) {
+		out = s
+		return
 	}
 	out = s[:i] + "…"
 	cut = true
@@ -490,19 +503,19 @@ func (inst *App) startEvalHandoff() {
 // single pattern and the haystack, so a result surface can ask its lane
 // whether what it holds describes what is on screen.
 func (inst *App) singleKey() (key queryKey) {
-	key = makeQueryKey(inst.effectivePattern(inst.pattern), inst.haystack)
+	key = inst.singleKeyMemo.of(inst.effectivePattern(inst.pattern), inst.haystack)
 	return
 }
 
 // replaceKey extends [App.singleKey] with the replacement text.
 func (inst *App) replaceKey() (key queryKey) {
-	key = makeQueryKey(inst.effectivePattern(inst.pattern), inst.haystack, inst.replacement)
+	key = inst.replaceKeyMemo.of(inst.effectivePattern(inst.pattern), inst.haystack, inst.replacement)
 	return
 }
 
 // multiKey is the query fingerprint for the VectorScan lane.
 func (inst *App) multiKey() (key queryKey) {
-	key = makeQueryKey(inst.patternList, inst.haystack, inst.flagPrefix())
+	key = inst.multiKeyMemo.of(inst.patternList, inst.haystack, inst.flagPrefix())
 	return
 }
 
