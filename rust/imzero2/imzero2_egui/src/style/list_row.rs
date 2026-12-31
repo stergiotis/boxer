@@ -5,7 +5,8 @@
 //! its tooltip over the rows under it, and on the dark theme hovers in the
 //! fill of the pane it stands in. [`ListRow`] is as wide as the pane, draws
 //! everything it draws inside its rectangle, is the same height in every
-//! state, and puts its tooltip beside the list.
+//! state, and puts its tooltip beside the list. A row can have a second line,
+//! which is part of the row, and a caret where it opens something under it.
 //!
 //! What gives way when the row is too narrow is decided here, because only the
 //! client knows the widths. A weak state goes first, then the label is cut;
@@ -36,6 +37,10 @@ pub const TONE_WARNING: u8 = 3;
 pub const TONE_ERROR: u8 = 4;
 pub const TONE_INFO: u8 = 5;
 
+/// The Phosphor carets of a row that opens in place: closed and open. They are
+/// equally wide, so the label stands still.
+const CARETS: [&str; 2] = ["\u{e13a}", "\u{e136}"];
+
 /// Where the tooltip goes: right of the row, else left of it. Under it or
 /// over it, where it covers other rows, only when neither side has room.
 const BESIDE: [RectAlign; 5] = [
@@ -53,6 +58,9 @@ pub struct ListRow {
     marked: bool,
     /// The padding above and below the text.
     pad_y: f32,
+    /// Whether what the row opens under itself is open; `None` for a row that
+    /// opens nothing there.
+    pub open: Option<bool>,
     /// A glyph before the label.
     pub icon: String,
     /// A few words after the label, small and weak.
@@ -61,6 +69,8 @@ pub struct ListRow {
     pub state_tone: u8,
     /// Small text at the row's right edge.
     pub right: String,
+    /// A second line under the label, small and weak.
+    pub below: String,
     /// Steps of indentation. The highlight keeps the full width.
     pub indent: u32,
     /// The tooltip. The row's own texts are put before it when one is cut.
@@ -80,10 +90,12 @@ impl ListRow {
             label,
             marked,
             pad_y,
+            open: None,
             icon: String::new(),
             state: String::new(),
             state_tone: TONE_NEUTRAL,
             right: String::new(),
+            below: String::new(),
             indent: 0,
             tip: String::new(),
             name: None,
@@ -99,10 +111,12 @@ impl Widget for ListRow {
 
 /// The laid-out texts of a row.
 struct Texts {
+    caret: Option<Arc<Galley>>,
     icon: Option<Arc<Galley>>,
     label: Arc<Galley>,
     state: Option<Arc<Galley>>,
     right: Option<Arc<Galley>>,
+    below: Option<Arc<Galley>>,
     /// Some text is not drawn whole.
     cut: bool,
 }
@@ -123,7 +137,13 @@ impl ListRow {
         };
         // Whole points, or the gaps between the rows of a list are drawn a
         // pixel wider here than there.
-        let height = ui.text_style_height(&TextStyle::Button).ceil() + 2.0 * self.pad_y;
+        let first = ui.text_style_height(&TextStyle::Button).ceil();
+        let second = if self.below.is_empty() {
+            0.0
+        } else {
+            ui.text_style_height(&TextStyle::Small).ceil()
+        };
+        let height = first + second + 2.0 * self.pad_y;
         let (_, rect) = ui.allocate_space(vec2(width, height));
         let response = ui.interact(rect, self.id, Sense::click());
 
@@ -141,7 +161,8 @@ impl ListRow {
             }
             texts.paint(
                 &ui.painter_at(rect),
-                rect.shrink2(vec2(pad_x, 0.0)),
+                rect.shrink2(vec2(pad_x, self.pad_y)),
+                [first, second],
                 indent,
                 gap,
             );
@@ -162,7 +183,12 @@ impl ListRow {
             .widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name.clone()));
         // Selected rather than toggled, egui's reading of a button's
         // `selected`: pressing a marked row again need not unmark it.
-        ui.ctx().accesskit_node_builder(response.id, |b| b.set_selected(self.marked));
+        ui.ctx().accesskit_node_builder(response.id, |b| {
+            b.set_selected(self.marked);
+            if let Some(open) = self.open {
+                b.set_expanded(open);
+            }
+        });
 
         if let Some(tip) = self.tooltip(cut) {
             beside(&response, rect.intersect(ui.clip_rect()), tip);
@@ -189,6 +215,8 @@ impl ListRow {
         };
         let state_ink = ink.tone(self.state_tone);
 
+        let caret =
+            self.open.and_then(|o| some(CARETS[usize::from(o)], TextStyle::Button, label_ink));
         let icon = some(&self.icon, TextStyle::Button, label_ink);
         // An empty label still gives the row its place in the layout.
         let label = if self.label.is_empty() {
@@ -200,10 +228,13 @@ impl ListRow {
         let mut state = some(&self.state, TextStyle::Small, state_ink);
         let mut right = some(&self.right, TextStyle::Small, ink.weak);
 
-        let room = room - taken(&icon);
+        let room = room - taken(&caret) - taken(&icon);
         let label_width = label_galley.size().x;
+        // The second line has the row's width after the icon to itself.
+        let below =
+            (!self.below.is_empty()).then(|| lay(&self.below, TextStyle::Small, ink.weak, room));
         // A second line of a text is never drawn.
-        let texts = [&Some(label_galley.clone()), &state, &right];
+        let texts = [&Some(label_galley.clone()), &state, &right, &below];
         let mut cut = texts.into_iter().flatten().any(|g| g.elided);
         if let Some(g) = &right {
             let own = g.size().x;
@@ -239,15 +270,17 @@ impl ListRow {
             cut = true;
         }
         Texts {
+            caret,
             icon,
             label: label_galley,
             state,
             right,
+            below,
             cut,
         }
     }
 
-    /// The row's texts that are not empty, one after the other.
+    /// The first line's texts that are not empty, one after the other.
     fn whole(&self, between: &str) -> String {
         let texts = [&self.label, &self.state, &self.right];
         let texts: Vec<&str> =
@@ -259,19 +292,23 @@ impl ListRow {
     /// texts, without the icons in them.
     fn spoken(&self) -> String {
         let icon = |c: char| ('\u{e000}'..='\u{f8ff}').contains(&c);
-        let words = self.whole(", ").replace(icon, "");
+        let mut words = self.whole(", ");
+        if !self.below.is_empty() {
+            words = format!("{words}, {}", self.below);
+        }
+        let words = words.replace(icon, "");
         words.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// The tooltip's text: the caller's, after the row's own texts when one of
     /// them is cut.
     fn tooltip(&self, cut: bool) -> Option<String> {
-        let whole = if cut {
-            self.whole(" · ")
+        let (whole, below) = if cut {
+            (self.whole(" · "), self.below.as_str())
         } else {
-            String::new()
+            (String::new(), "")
         };
-        let parts = [whole.as_str(), self.tip.as_str()];
+        let parts = [whole.as_str(), below, self.tip.as_str()];
         let tip = parts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
         (!tip.is_empty()).then_some(tip)
     }
@@ -280,23 +317,36 @@ impl ListRow {
 impl Texts {
     fn width(&self, gap: f32) -> f32 {
         let after = |g: &Option<Arc<Galley>>| g.as_ref().map_or(0.0, |g| g.size().x + gap);
-        self.label.size().x + after(&self.icon) + after(&self.state) + after(&self.right)
+        let first = self.label.size().x + after(&self.state) + after(&self.right);
+        let second = self.below.as_ref().map_or(0.0, |g| g.size().x);
+        after(&self.caret) + after(&self.icon) + first.max(second)
     }
 
-    fn paint(self, painter: &Painter, inner: Rect, indent: f32, gap: f32) {
+    /// Paints the texts into `inner`, whose two lines are `lines` high.
+    fn paint(self, painter: &Painter, inner: Rect, lines: [f32; 2], indent: f32, gap: f32) {
         // Every galley's sections carry their own colour.
-        let put = |g: Arc<Galley>, x: f32| {
-            let at = pos2(x, inner.center().y - g.size().y / 2.0).round_ui();
+        let put = |g: Arc<Galley>, x: f32, middle: f32| {
+            let at = pos2(x, middle - g.size().y / 2.0).round_ui();
             painter.galley(at, g, Color32::PLACEHOLDER);
         };
+        let first = inner.top() + lines[0] / 2.0;
+        let second = inner.top() + lines[0] + lines[1] / 2.0;
         if let Some(g) = self.right {
             let x = inner.right() - g.size().x;
-            put(g, x);
+            put(g, x, first);
         }
         let mut x = inner.left() + indent;
-        for g in [self.icon, Some(self.label), self.state].into_iter().flatten() {
+        for g in [self.caret, self.icon].into_iter().flatten() {
             let next = x + g.size().x + gap;
-            put(g, x);
+            put(g, x, first);
+            x = next;
+        }
+        if let Some(g) = self.below {
+            put(g, x, second);
+        }
+        for g in [Some(self.label), self.state].into_iter().flatten() {
+            let next = x + g.size().x + gap;
+            put(g, x, first);
             x = next;
         }
     }
@@ -838,6 +888,70 @@ mod tests {
                 ("the last".to_owned(), Some(false)),
             ]
         );
+    }
+
+    fn two_lines(i: usize) -> ListRow {
+        let mut row = full_row(i);
+        row.open = Some(i == 1);
+        row.below = "A line that says more of it, in a book".to_owned();
+        row
+    }
+
+    /// The second line is inside the row, under the label and over nothing,
+    /// and the caret moves the texts in without moving them when it turns.
+    #[test]
+    fn the_second_line_belongs_to_the_row() {
+        for density in DENSITIES {
+            let one = drawn(Theme::Dark, density, [20.0, 400.0], None, false, full_row);
+            for on in [None, Some(0), Some(1)] {
+                let d = drawn(Theme::Dark, density, [20.0, 400.0], on, false, two_lines);
+                let height = d.rows[0].rect.height();
+                assert!(height > one.rows[0].rect.height() + 5.0, "{density:?}");
+                let texts = texts_of(&d);
+                for (i, r) in d.rows.iter().enumerate() {
+                    assert_eq!(r.rect.height(), height, "{density:?}");
+                    let find = |what: &str| {
+                        let t = texts
+                            .iter()
+                            .find(|t| t.0.starts_with(what) && r.rect.contains(t.1.center()));
+                        t.unwrap_or_else(|| panic!("{what} in row {i}")).1
+                    };
+                    let (label, below) = (find("Hexagon"), find("A line"));
+                    assert!(r.rect.contains_rect(label) && r.rect.contains_rect(below));
+                    assert!(r.interact_rect.contains(below.center()), "takes the click");
+                    assert!(label.bottom() <= below.top() + 2.0, "{label:?} {below:?}");
+                    assert!((label.left() - below.left()).abs() < 2.0);
+                    let caret = find(CARETS[usize::from(i == 1)]);
+                    assert!(caret.right() <= find("x").left() + 1.0);
+                }
+            }
+        }
+        let ctx = styled(Theme::Dark, Density::Standard);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ink = Ink::of(Theme::Dark);
+            let wide = |open| {
+                let mut row = two_lines(0);
+                row.open = Some(open);
+                row.texts(ui, 400.0, 4.0, &ink).caret.expect("a caret").size().x
+            };
+            assert_eq!(wide(true), wide(false));
+            // Cut by itself, it is in the tooltip under the first line.
+            let mut row = two_lines(0);
+            row.state.clear();
+            row.right.clear();
+            let t = row.texts(ui, 120.0, 4.0, &ink);
+            assert!(t.cut && !t.label.elided && t.below.is_some_and(|g| g.elided));
+            assert_eq!(
+                row.tooltip(true).as_deref(),
+                Some("Hexagon 0\nA line that says more of it, in a book\nWhat the row stands for.")
+            );
+            assert_eq!(
+                row.spoken(),
+                "Hexagon 0, A line that says more of it, in a book"
+            );
+        })
+        .textures_delta
+        .clear();
     }
 
     /// The state goes before a letter of the label does, and what is cut is

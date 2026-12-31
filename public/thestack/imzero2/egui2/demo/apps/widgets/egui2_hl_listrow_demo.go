@@ -16,11 +16,13 @@ func init() {
 		Name:     "listrow",
 		Category: "Layout & widgets",
 		Title:    icons.PhListBullets + " listrow",
-		Stage:    [2]float32{900, 520},
+		Stage:    [2]float32{900, 660},
 		Kind:     registry.DemoKindMixed,
+		Flags:    registry.DemoFlagNeedsLargeArea,
 		Description: "widgets/listrow: the rows of a navigation list in a side pane. A click opens or closes what the row " +
-			"stands for, so several rows can be marked. The same two groups are drawn in a pane wide enough for every " +
-			"text and in one that is not: there the state is cut first, then the label, and the tooltip has the whole.",
+			"stands for, so several rows can be marked. The same groups are drawn in a pane wide enough for every " +
+			"text and in one that is not: there the state is cut first, then the label, and the tooltip has the whole. " +
+			"The runs have a second line and open in the list, which the caret says.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			return &listrowDemoState{open: map[string]bool{"timeline": true, "s-results": true}}
 		},
@@ -37,9 +39,10 @@ type listrowDemoState struct {
 }
 
 type listrowDemoItem struct {
-	key, label, icon, state, right, tip string
-	tone                                styletokens.Tone
-	indent                              int
+	key, label, icon, state, right, below, tip string
+	tone                                       styletokens.Tone
+	indent                                     int
+	inPlace                                    bool
 }
 
 var listrowDemoViews = []listrowDemoItem{
@@ -56,6 +59,11 @@ var listrowDemoOutline = []listrowDemoItem{
 	{key: "s-results", label: "Results"},
 }
 
+var listrowDemoRuns = []listrowDemoItem{
+	{key: "r-gusts", label: "Gusts by station", right: "10:42", below: "SELECT station, max(gust) FROM observations GROUP BY station", inPlace: true},
+	{key: "r-tides", label: "Tides", state: "failed", tone: styletokens.ToneError, right: "10:40", below: "SELECT * FROM tides", inPlace: true},
+}
+
 func demoListrow(ids *c.WidgetIdStack, st *listrowDemoState) {
 	for range c.HorizontalTop().KeepIter() {
 		for _, width := range []float32{340, 170} {
@@ -67,6 +75,8 @@ func demoListrow(ids *c.WidgetIdStack, st *listrowDemoState) {
 					demoListrowGroup(ids, st, listrowDemoViews)
 					sectionhead.New("Sections").Send()
 					demoListrowGroup(ids, st, listrowDemoOutline)
+					sectionhead.New("Runs").Send()
+					demoListrowGroup(ids, st, listrowDemoRuns)
 				}
 			}
 			c.AddSpace(260) // designlint:ignore=L3 (room for a tooltip beside the first list)
@@ -79,10 +89,18 @@ func demoListrowGroup(ids *c.WidgetIdStack, st *listrowDemoState, items []listro
 	for range listrow.Rows() {
 		for _, it := range items {
 			r := listrow.New(ids.PrepareStr(it.key), it.label, st.open[it.key]).
-				Icon(it.icon).State(it.state).StateTone(it.tone).Right(it.right).Indent(it.indent).Tip(it.tip)
+				Icon(it.icon).State(it.state).StateTone(it.tone).Right(it.right).Indent(it.indent).Below(it.below).Tip(it.tip)
+			if it.inPlace {
+				r = r.Open(st.open[it.key])
+			}
 			if r.SendResp().HasPrimaryClicked() {
 				st.open[it.key] = !st.open[it.key]
 				st.clicks++
+			}
+			if it.inPlace && st.open[it.key] {
+				for range c.Indent(ids.PrepareStr(it.key + "-detail")).KeepIter() {
+					c.Label("What the run read and returned.").Wrap().Send()
+				}
 			}
 		}
 	}

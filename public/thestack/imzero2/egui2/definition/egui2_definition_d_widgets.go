@@ -544,6 +544,10 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				CodeClientRust(rustClientCode("{{Instance}}.state = text;\n{{Instance}}.state_tone = tone;\n")).EndMethod().
 				BeginMethod("right").Arg("text", ctabb.S).
 				CodeClientRust(rustClientCode("{{Instance}}.right = text;\n")).EndMethod().
+				BeginMethod("below").Arg("text", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.below = text;\n")).EndMethod().
+				BeginMethod("open").Arg("open", ctabb.B).
+				CodeClientRust(rustClientCode("{{Instance}}.open = Some(open);\n")).EndMethod().
 				BeginMethod("indent").Arg("level", ctabb.U32).
 				CodeClientRust(rustClientCode("{{Instance}}.indent = level;\n")).EndMethod().
 				BeginMethod("tip").Arg("text", ctabb.S).

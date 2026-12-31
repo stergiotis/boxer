@@ -2328,6 +2328,22 @@ func (inst ListRowFluid) Right(text string) ListRowFluid {
 	return inst
 }
 
+func (inst ListRowFluid) Below(text string) ListRowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdBelow))
+	r.WriteString(text)
+
+	return inst
+}
+
+func (inst ListRowFluid) Open(open bool) ListRowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdOpen))
+	r.WriteBool(open)
+
+	return inst
+}
+
 func (inst ListRowFluid) Indent(level uint32) ListRowFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(ListRowMethodIdIndent))

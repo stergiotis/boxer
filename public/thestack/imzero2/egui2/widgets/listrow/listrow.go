@@ -19,10 +19,17 @@
 // scrolls through, are a recordtable. The caption above a group of rows is a
 // sectionhead.
 //
-// The row is as wide as the pane, and the whole of it is highlighted and
-// takes the click. It has the same height at rest, hovered and marked, and
-// paints nothing outside itself; a button for the thing goes on a line of its
-// own under the row, or in the detail the row opens. When the pane is too
+// A row whose detail opens in the list, under the row, says so with a caret:
+//
+//	open := shown == r.Id
+//	if listrow.New(ids.PrepareStr(r.Id), r.Title, open).Open(open).SendResp().HasPrimaryClicked() {
+//	    …
+//	}
+//
+// The row is as wide as the pane, and the whole of it, a second line too, is
+// highlighted and takes the click. It has the same height at rest, hovered and
+// marked, and paints nothing outside itself; a button for the thing goes on a
+// line of its own under the row, or in the detail the row opens. When the pane is too
 // narrow the state is cut first and then the label, except that a state with a
 // tone stays longer than the text at the right. What is cut is in the tooltip,
 // which opens beside the row where the window has room for it there. Only the
@@ -49,6 +56,9 @@ type Fluid struct {
 	state     string
 	stateTone styletokens.Tone
 	right     string
+	below     string
+	caret     bool
+	open      bool
 	indent    int
 	tip       string
 	name      string
@@ -77,6 +87,17 @@ func (inst Fluid) StateTone(tone styletokens.Tone) Fluid { inst.stateTone = tone
 // room the label leaves, and half the row in any case.
 func (inst Fluid) Right(text string) Fluid { inst.right = text; return inst }
 
+// Below puts a second line under the label, small and weak: where the thing
+// is, the words a search found. It is one line, cut at the row's right edge.
+// The rows of a list all have one or none has, so that they are equally high.
+func (inst Fluid) Below(text string) Fluid { inst.below = text; return inst }
+
+// Open says that a click opens the row's detail under it, and whether it is
+// open. The row then starts with a caret. It is apart from the mark, which
+// such a row usually has while it is open. A row that shows something
+// elsewhere, in a pane or a window, has no caret.
+func (inst Fluid) Open(open bool) Fluid { inst.caret, inst.open = true, open; return inst }
+
 // Indent moves the row's texts in by level steps, for a list that shows a
 // hierarchy without folding it. The highlight and the click area keep the
 // full width.
@@ -87,8 +108,8 @@ func (inst Fluid) Indent(level int) Fluid { inst.indent = level; return inst }
 func (inst Fluid) Tip(text string) Fluid { inst.tip = text; return inst }
 
 // AccessibleName replaces the name of the row in the accessibility tree,
-// which is the label, the state and the right text with commas between and
-// without the icons in them.
+// which is the label, the state, the right text and the second line, with
+// commas between and without the icons in them.
 func (inst Fluid) AccessibleName(name string) Fluid { inst.name = name; return inst }
 
 // SendResp draws the row in the current ui and returns the response of the
@@ -103,6 +124,12 @@ func (inst Fluid) SendResp() c.ResponseFlagsE {
 	}
 	if inst.right != "" {
 		b = b.Right(inst.right)
+	}
+	if inst.below != "" {
+		b = b.Below(inst.below)
+	}
+	if inst.caret {
+		b = b.Open(inst.open)
 	}
 	if inst.indent > 0 {
 		b = b.Indent(uint32(inst.indent))

@@ -211,7 +211,7 @@ const (
 
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; generated clients carry the same value.
-const IdlFingerprint uint64 = 0x526b05041845d1bb
+const IdlFingerprint uint64 = 0xd54932ff1a2f512c
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -529,9 +529,11 @@ const (
 	ListRowMethodIdIcon           ListRowMethodIdE = 1
 	ListRowMethodIdState          ListRowMethodIdE = 2
 	ListRowMethodIdRight          ListRowMethodIdE = 3
-	ListRowMethodIdIndent         ListRowMethodIdE = 4
-	ListRowMethodIdTip            ListRowMethodIdE = 5
-	ListRowMethodIdAccessibleName ListRowMethodIdE = 6
+	ListRowMethodIdBelow          ListRowMethodIdE = 4
+	ListRowMethodIdOpen           ListRowMethodIdE = 5
+	ListRowMethodIdIndent         ListRowMethodIdE = 6
+	ListRowMethodIdTip            ListRowMethodIdE = 7
+	ListRowMethodIdAccessibleName ListRowMethodIdE = 8
 )
 
 const (

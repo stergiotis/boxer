@@ -11,6 +11,10 @@ scene:
       role: button
       contains: Distribution of the residuals
       reason: the row is there to show a label being cut; the whole of it is in the tooltip
+    - invariant: clipped
+      role: button
+      contains: SELECT station
+      reason: the second line is there to be cut at the row's edge; the whole of it is in the tooltip
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
@@ -18,7 +22,8 @@ scene:
 # listrow — the rows of a navigation list
 
 The gallery's listrow demo: two groups of rows, once in a pane wide enough for
-their texts and once in a narrow one. *Timeline* and *Results* are marked. The
+their texts and once in a narrow one. The rows under *Runs* have a second line, which
+is part of the row, and a caret, since they open in the list. *Timeline* and *Results* are marked. The
 captures hold the pointer on the row above a marked one, on the marked one and
 on the one below it, then on a long label the narrow pane cuts. In each no row
 moves, a highlight stays inside its row, and the tooltip opens beside the
@@ -49,4 +54,11 @@ the pictures.
 {"do":"key","text":"Enter"}
 {"do":"wait","value":"clicks: 2","role":"label"}
 {"do":"capture","text":"listrow-keys","sidecars":["svg","tree"]}
+
+{"do":"note","text":"--- a click opens the run under its row; the narrow pane cuts the second line ---"}
+{"do":"scroll_into_view","value":"clicks: 2","role":"label","settleMs":600}
+{"do":"click","contains":"Gusts by station","role":"button","nth":0,"pointer":true}
+{"do":"wait","value":"What the run read and returned.","role":"label","nth":0,"settleMs":600}
+{"do":"hover","contains":"Gusts by station","role":"button","nth":1}
+{"do":"capture","text":"listrow-open","sidecars":["svg","tree"],"settleMs":900}
 ```

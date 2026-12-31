@@ -378,6 +378,12 @@ A choice of one among many had only the raw `c.ComboBox`, and each caller drew t
 
 Three combo boxes stay as they are: two are lists of commands, and the notebook's chart form has one that takes several columns.
 
+### 2026-12-31 — A list row has a second line and a caret
+
+The entry of 2026-12-26 left the second line out until a list needed it inside the click area. The help center's search hits did, and drew it as a label under the row that took no click; the chat's list of texts did the same. `Below` puts it in the row, where it is cut and named with the row's other texts. The rows of a list all have one or none has, since a list with rows of two heights is harder to scan.
+
+`Open` draws a caret on a row whose detail opens under it in the list. The playground's history had composed one from an icon, and the revisions of the chat and of the notebook opened in the same way without a sign of it. It is apart from the mark: a row that shows its thing in another pane is marked and has no caret.
+
 ## References
 
 - [ADR-0379](./0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md) — the chat window's earlier pass; SD7 replaces the last paragraph of its §SD5.
