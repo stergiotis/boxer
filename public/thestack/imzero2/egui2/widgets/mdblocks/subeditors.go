@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The sub-editors (ADR-0334 §SD3): four kinds of block are not edited as
@@ -452,13 +453,9 @@ var calloutTypes = []string{"note", "abstract", "info", "todo", "tip", "success"
 
 func (e *Editor) renderCalloutSub(blk block) {
 	for range c.Horizontal().KeepIter() {
-		for range c.ComboBox(e.ids.PrepareStr("type"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(e.sub.calType).Keep()).Width(130).KeepIter() {
-			for i, typ := range calloutTypes {
-				if c.Button(e.ids.PrepareSeq(uint64(i)), c.Atoms().Text(typ).Keep()).Frame(false).Selected(typ == e.sub.calType).SendResp().HasPrimaryClicked() {
-					e.sub.calType = typ
-				}
-			}
-		}
+		selector.Dropdown(e.ids, "type", &e.sub.calType).AccessibleName("Callout type").Width(130).Placeholder(e.sub.calType).
+			Options(calloutTypes, func(typ string) string { return typ }).
+			Send()
 		if c.Button(e.ids.PrepareStr("fold-fixed"), atomsFoldFixed).Small().Selected(e.sub.calFold == "").SendResp().HasPrimaryClicked() {
 			e.sub.calFold = ""
 		}

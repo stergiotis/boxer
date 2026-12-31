@@ -21,6 +21,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/science/imaging/decode"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 const (
@@ -244,8 +245,8 @@ func (inst *App) hasEntryChoice() bool {
 }
 
 // renderEntryChoice draws the entry picker of a file with more than one: a
-// combo box of the entries around the one asked for, the unreadable ones
-// as labels whose hover says why, and which of how many is shown.
+// dropdown of the entries around the one asked for, the unreadable ones
+// greyed with a hover that says why, and which of how many is shown.
 func (inst *App) renderEntryChoice() {
 	if !inst.hasEntryChoice() {
 		return
@@ -256,23 +257,17 @@ func (inst *App) renderEntryChoice() {
 		c.Label("Entry").Selectable(false).Send()
 		from := max(0, min(asked-maxComboEntries/2, len(f.entries)-maxComboEntries))
 		to := min(len(f.entries), from+maxComboEntries)
-		for range c.HoverText(tipEntry).KeepIter() {
-			for range c.ComboBox(inst.ids.PrepareStr("pick"), c.WidgetText().Text("").Keep(),
-				c.WidgetText().Text(entryText(f.entries[asked])).Keep()).KeepIter() {
-				for range c.IdScope(inst.ids.PrepareStr("items")) {
-					for k := from; k < to; k++ {
-						e := f.entries[k]
-						if !e.Readable {
-							metric(entryText(e)+" — not read", "Its reader does not read this entry: "+e.Reason)
-							continue
-						}
-						if c.Button(inst.ids.PrepareSeq(uint64(k)), c.Atoms().Text(entryText(e)).Keep()).
-							Selected(k == asked).SendResp().HasPrimaryClicked() && k != asked {
-							inst.entryGesture(e.Id)
-						}
-					}
-				}
+		next := asked
+		pick := selector.Dropdown(inst.ids, "pick", &next).AccessibleName("Entry").Tip(tipEntry)
+		for k := from; k < to; k++ {
+			if e := f.entries[k]; e.Readable {
+				pick = pick.Option(k, entryText(e))
+			} else {
+				pick = pick.OptionWhy(k, entryText(e)+" — not read", "Its reader does not read this entry: "+e.Reason)
 			}
+		}
+		if pick.SendResp() {
+			inst.entryGesture(f.entries[next].Id)
 		}
 		c.Label(strconv.Itoa(asked+1) + " of " + strconv.Itoa(len(f.entries)) + " in " + f.format.Title).Send()
 	}

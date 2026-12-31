@@ -11,6 +11,7 @@ import (
 	runtimeapp "github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // levelTone mirrors the logviewer's per-level palette so the emit
@@ -293,22 +294,9 @@ func (inst *App) render() {
 			SendRespVal(&inst.streamEnabled)
 		c.AddSpace(styletokens.PaddingOuter(inst.density))
 		c.Label("Level:").Send()
-		streamLevelLabel := inst.streamLevel.String()
-		for range c.ComboBox(inst.ids.PrepareStr("stream-lvl"),
-			c.WidgetText().Text("level").Keep(),
-			c.WidgetText().Text(streamLevelLabel).Keep()).KeepIter() {
-			for _, lvl := range levelOptions {
-				selected := lvl == inst.streamLevel
-				if c.Button(inst.ids.PrepareStr("sl-"+lvl.String()),
-					c.Atoms().Text(lvl.String()).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					inst.streamLevel = lvl
-				}
-			}
-		}
+		selector.Dropdown(inst.ids, "stream-lvl", &inst.streamLevel).Caption("level").AccessibleName("Stream level").
+			Options(levelOptions, zerolog.Level.String).
+			Send()
 		c.AddSpace(styletokens.PaddingOuter(inst.density))
 		c.Label("Every N frames:").Send()
 		c.DragValueU64(inst.ids.PrepareStr("stream-every"), inst.streamEveryN).
@@ -325,22 +313,9 @@ func (inst *App) render() {
 			SendRespVal(&inst.customMessage)
 		c.AddSpace(styletokens.PaddingOuter(inst.density))
 		c.Label("Level:").Send()
-		customLevelLabel := inst.customLevel.String()
-		for range c.ComboBox(inst.ids.PrepareStr("custom-lvl"),
-			c.WidgetText().Text("level").Keep(),
-			c.WidgetText().Text(customLevelLabel).Keep()).KeepIter() {
-			for _, lvl := range levelOptions {
-				selected := lvl == inst.customLevel
-				if c.Button(inst.ids.PrepareStr("cl-"+lvl.String()),
-					c.Atoms().Text(lvl.String()).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					inst.customLevel = lvl
-				}
-			}
-		}
+		selector.Dropdown(inst.ids, "custom-lvl", &inst.customLevel).Caption("level").AccessibleName("Custom level").
+			Options(levelOptions, zerolog.Level.String).
+			Send()
 		c.AddSpace(styletokens.PaddingOuter(inst.density))
 		if c.Button(inst.ids.PrepareStr("custom-emit"), c.Atoms().Text("Emit").Keep()).
 			SendResp().HasPrimaryClicked() {

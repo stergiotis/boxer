@@ -4,6 +4,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/worldmap"
 )
 
@@ -91,22 +92,9 @@ func demoWorldmap(ids *c.WidgetIdStack, st *worldmapDemoState) {
 		// changes with it — Equal Earth is the flatter of the two.
 		c.Label("Projection:").Send()
 		c.AddSpace(padInner())
-		cur := st.widget.Opts.Projection
-		for range c.ComboBox(ids.PrepareStr("wm-projection"),
-			c.WidgetText().Text("projection").Keep(),
-			c.WidgetText().Text(cur.String()).Keep()).KeepIter() {
-			for i, p := range worldmap.Projections {
-				selected := p == cur
-				if c.Button(ids.PrepareSeq(uint64(0x3C0000+i)),
-					c.Atoms().Text(p.String()).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					st.widget.Opts.Projection = p
-				}
-			}
-		}
+		selector.Dropdown(ids, "wm-projection", &st.widget.Opts.Projection).Caption("projection").AccessibleName("Projection").
+			Options(worldmap.Projections, worldmap.Projection.String).
+			Send()
 	}
 	c.Separator().Horizontal().Send()
 

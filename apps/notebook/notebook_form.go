@@ -334,12 +334,14 @@ func (inst *cellStack) formField(form *mdnotebook.CellForm, label string, member
 	return
 }
 
-// formPick is a menu of columns or queries under a label.
+// formPick is a menu of columns or queries under a label. It is not a
+// selector.Dropdown: the values take several columns, and picking the current
+// one again gives the keyboard back to the statement.
 func (inst *cellStack) formPick(key string, label string, shown string, items func()) {
 	for range c.Horizontal().KeepIter() {
 		small(label)
 		for range c.IdScope(inst.ids.PrepareStr("pick-" + key)) {
-			for range c.ComboBox(inst.ids.PrepareStr("combo"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(shown).Keep()).KeepIter() {
+			for range c.ComboBox(inst.ids.PrepareStr("combo"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(shown).Keep()).AccessibleName("Chart " + label).KeepIter() {
 				items()
 			}
 		}
@@ -348,7 +350,7 @@ func (inst *cellStack) formPick(key string, label string, shown string, items fu
 }
 
 func (inst *cellStack) formItem(key string, label string, selected bool, change func(form *mdnotebook.CellForm) (statement string, err error)) {
-	if c.Button(inst.ids.PrepareStr("item-"+key), c.Atoms().Text(label).Keep()).Frame(false).Selected(selected).SendResp().HasPrimaryClicked() {
+	if c.SelectableLabel(inst.ids.PrepareStr("item-"+key), selected, label).SendResp().HasPrimaryClicked() {
 		inst.do = func() {
 			inst.rewrite(change, true)
 			// The menu is gone with the pick, and the keyboard with it.

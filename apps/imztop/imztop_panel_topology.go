@@ -12,6 +12,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colorscale"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap/layout"
 )
@@ -169,21 +170,9 @@ func (inst *App) renderTopologyPanel(snap *PublishedSnapshot) {
 	// Tint-dimension switch (% ↔ frequency).
 	for range c.Horizontal().KeepIter() {
 		c.Label("Colour").Send()
-		for range c.ComboBox(
-			inst.ids.PrepareStr("topo-dim-cb"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(topoDimLabel(inst.topoDim)).Keep(),
-		).KeepIter() {
-			for i, d := range topoDims {
-				sel := d == inst.topoDim
-				if c.Button(inst.ids.PrepareSeq(uint64(0x300+i)), c.Atoms().Text(topoDimLabel(d)).Keep()).
-					Selected(sel).
-					FrameWhenInactive(!sel).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					gestureOr(inst, opSetTopologyDim, SetTopologyDimArgs{Dim: topoDimNames[d]}, func() { inst.topoDim = d })
-				}
-			}
+		dim := inst.topoDim
+		if selector.Dropdown(inst.ids, "topo-dim-cb", &dim).AccessibleName("Colour").Options(topoDims, topoDimLabel).SendResp() {
+			gestureOr(inst, opSetTopologyDim, SetTopologyDimArgs{Dim: topoDimNames[dim]}, func() { inst.topoDim = dim })
 		}
 		c.Label("Boxes nest package, cache, core and thread. Click a box to look inside it.").Send()
 	}

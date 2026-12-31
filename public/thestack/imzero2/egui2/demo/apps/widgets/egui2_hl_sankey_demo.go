@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sankey"
 	sankeyview "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sankey/view"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The flow-widget demo (ADR-0159): a Sankey and an alluvial diagram drawn as
@@ -155,41 +156,22 @@ func demoSankey(ids *c.WidgetIdStack, st *sankeyDemoState) {
 	for range c.HorizontalWrapped().KeepIter() {
 		c.Label("Diagram:").Send()
 		c.AddSpace(padInner())
-		for range c.ComboBox(ids.PrepareStr("sk-diagram-cb"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(st.diagrams[st.diagramIdx].name).Keep()).KeepIter() {
-			for i := range st.diagrams {
-				selected := i == st.diagramIdx
-				if c.Button(ids.PrepareSeq(uint64(0x5A0000+i)),
-					c.Atoms().Text(st.diagrams[i].name).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					st.diagramIdx = i
-					st.selected = sankeyview.Hit{} // ids do not carry across diagrams
-				}
-			}
+		diagram := selector.Dropdown(ids, "sk-diagram-cb", &st.diagramIdx).AccessibleName("Diagram")
+		for i := range st.diagrams {
+			diagram = diagram.Option(i, st.diagrams[i].name)
+		}
+		if diagram.SendResp() {
+			st.selected = sankeyview.Hit{} // ids do not carry across diagrams
 		}
 		c.AddSpace(gapSections())
 
 		c.Label("Fill:").Send()
 		c.AddSpace(padInner())
-		for range c.ComboBox(ids.PrepareStr("sk-fill-cb"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(sankeyFillModes[st.fillIdx].label).Keep()).KeepIter() {
-			for i := range sankeyFillModes {
-				selected := i == st.fillIdx
-				if c.Button(ids.PrepareSeq(uint64(0x5A1000+i)),
-					c.Atoms().Text(sankeyFillModes[i].label).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					st.fillIdx = i
-				}
-			}
+		fill := selector.Dropdown(ids, "sk-fill-cb", &st.fillIdx).AccessibleName("Fill")
+		for i := range sankeyFillModes {
+			fill = fill.Option(i, sankeyFillModes[i].label)
 		}
+		fill.Send()
 		c.AddSpace(gapSections())
 
 		// A single polygon carries one colour, so the gradient is only

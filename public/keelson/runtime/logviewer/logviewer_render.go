@@ -153,17 +153,10 @@ func (inst *LogViewerApp) renderFilters(twoRows bool) {
 
 func (inst *LogViewerApp) renderLevel() {
 	c.Label("Level").Selectable(false).Send()
-	for range c.HoverText(tipLevel).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("level"), c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(floorLabel(inst.filterLevel)).Keep()).KeepIter() {
-			for _, lvl := range levelOptions {
-				if c.Button(inst.ids.PrepareStr("level-"+lvl.String()), c.Atoms().Text(floorLabel(lvl)).Keep()).
-					Selected(lvl == inst.filterLevel).FrameWhenInactive(false).
-					SendResp().HasPrimaryClicked() && lvl != inst.filterLevel {
-					inst.setLevelGesture(lvl)
-				}
-			}
-		}
+	lvl := inst.filterLevel
+	if selector.Dropdown(inst.ids, "level", &lvl).AccessibleName("Level").Tip(tipLevel).
+		Options(levelOptions, floorLabel).SendResp() {
+		inst.setLevelGesture(lvl)
 	}
 }
 

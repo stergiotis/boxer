@@ -23,6 +23,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/graphview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/leewaywidgets"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // play_projection.go is the Projection tab (ADR-0230 §SD4): the result's
@@ -1134,20 +1135,10 @@ func (inst *Projector) statusLine(res *projectionResult) string {
 // like the neighbour count, so it applies on the next Compute.
 func (inst *Projector) renderFeatureSetCombo() {
 	ids := inst.ids
-	for range c.ComboBox(ids.PrepareStr("projectionFeatureSet"),
-		c.WidgetText().Text("features").Keep(),
-		c.WidgetText().Text(inst.params.FeatureSet.String()).Keep()).
-		KeepIter() {
-		for i, fs := range projectionFeatureSets {
-			if c.Button(ids.PrepareSeq(uint64(0x3200+i)),
-				c.Atoms().Text(fs.Doc()).Keep()).
-				Frame(false).
-				Selected(inst.params.FeatureSet == fs).
-				SendResp().HasPrimaryClicked() {
-				inst.params.FeatureSet = fs
-			}
-		}
-	}
+	selector.Dropdown(ids, "projectionFeatureSet", &inst.params.FeatureSet).Caption("features").AccessibleName("Features").
+		ClosedText(inst.params.FeatureSet.String()).
+		Options(projectionFeatureSets[:], projectionFeatureSetE.Doc).
+		Send()
 }
 
 // renderColorByCombo emits the "Colour by …" picker into the current
@@ -1156,33 +1147,12 @@ func (inst *Projector) renderFeatureSetCombo() {
 // PlayApp across recomputes so the user's chosen colouring sticks.
 func (inst *PlayApp) renderColorByCombo() {
 	ids := inst.ids
-	names := card.FeatureNames()
-	curLabel := "Monochrome"
-	if inst.colorByFeature >= 0 && int(inst.colorByFeature) < len(names) {
-		curLabel = names[inst.colorByFeature]
+	pick := selector.Dropdown(ids, "colorBy", &inst.colorByFeature).Caption("colour by").AccessibleName("Colour by").
+		Placeholder("Monochrome").Option(-1, "Monochrome")
+	for i, name := range card.FeatureNames() {
+		pick = pick.Option(int8(i), name)
 	}
-	for range c.ComboBox(ids.PrepareStr("colorBy"),
-		c.WidgetText().Text("colour by").Keep(),
-		c.WidgetText().Text(curLabel).Keep()).
-		KeepIter() {
-		if c.Button(ids.PrepareSeq(0x3000),
-			c.Atoms().Text("Monochrome").Keep()).
-			Frame(false).
-			Selected(inst.colorByFeature == -1).
-			SendResp().HasPrimaryClicked() {
-			inst.colorByFeature = -1
-		}
-		for i, name := range names {
-			selected := int(inst.colorByFeature) == i
-			if c.Button(ids.PrepareSeq(uint64(0x3001+i)),
-				c.Atoms().Text(name).Keep()).
-				Frame(false).
-				Selected(selected).
-				SendResp().HasPrimaryClicked() {
-				inst.colorByFeature = int8(i)
-			}
-		}
-	}
+	pick.Send()
 }
 
 // formatRunningLabel renders the spinner-adjacent label while a run is in

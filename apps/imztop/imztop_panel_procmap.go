@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap/layout"
 )
@@ -146,21 +147,9 @@ func (inst *App) renderProcMapPanel(snap *PublishedSnapshot) {
 	// dim-switch idiom, so the two treemap panels read the same.
 	for range c.Horizontal().KeepIter() {
 		c.Label("Box size").Send()
-		for range c.ComboBox(
-			inst.ids.PrepareStr("procmap-metric-cb"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(procMetricLabel(inst.procMetric)).Keep(),
-		).KeepIter() {
-			for i, m := range procMetrics {
-				sel := m == inst.procMetric
-				if c.Button(inst.ids.PrepareSeq(uint64(0x320+i)), c.Atoms().Text(procMetricLabel(m)).Keep()).
-					Selected(sel).
-					FrameWhenInactive(!sel).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					gestureOr(inst, opSetProcMapMetric, SetProcMapMetricArgs{Metric: procMetricNames[m]}, func() { inst.procMetric = m })
-				}
-			}
+		metric := inst.procMetric
+		if selector.Dropdown(inst.ids, "procmap-metric-cb", &metric).AccessibleName("Box size").Options(procMetrics, procMetricLabel).SendResp() {
+			gestureOr(inst, opSetProcMapMetric, SetProcMapMetricArgs{Metric: procMetricNames[metric]}, func() { inst.procMetric = metric })
 		}
 		c.Label(fmt.Sprintf("%s under their parents; %s. Click a box to look inside it.", procCountText(len(procs), len(snap.Procs)), busierLooks())).Send()
 	}

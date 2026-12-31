@@ -33,6 +33,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsbrowser"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 const (
@@ -252,27 +253,19 @@ func (inst *App) pickMount(rows []mountRow) (row mountRow) {
 		}
 	}
 	row = rows[sel]
-	for range c.HoverText(tipFilesMount).KeepIter() {
-		// Fitted to the panel and truncated, with no label beside it (the
-		// tooltip says what it picks): a mount is named by its policy, a chat
-		// export by its conversation's title, and content wider than the
-		// panel grows it under the preview.
-		for range c.ComboBox(inst.ids.PrepareStr("files-mount"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(row.label()).Keep()).
-			Width(max(inst.filesInnerWidth()-filesMountSlackPx-filesRefreshPx, filesMountMinPx)).Truncate().
-			KeepIter() {
-			for i := range rows {
-				clicked := c.Button(inst.ids.PrepareStr("fm-"+fmt.Sprintf("%016x", rows[i].id.Value())),
-					c.Atoms().Text(rows[i].label()).Keep()).
-					Frame(false).
-					Selected(i == sel).
-					SendResp().HasPrimaryClicked()
-				if clicked {
-					f.mountKey = fmt.Sprintf("%016x", rows[i].id.Value())
-				}
-			}
-		}
+	// Fitted to the panel and truncated, with no label beside it (the tooltip
+	// says what it picks): a mount is named by its policy, a chat export by its
+	// conversation's title, and content wider than the panel grows it under the
+	// preview.
+	key := func(r mountRow) string { return fmt.Sprintf("%016x", r.id.Value()) }
+	mount := key(row)
+	pick := selector.Dropdown(inst.ids, "files-mount", &mount).AccessibleName("Folder").Tip(tipFilesMount).
+		Width(max(inst.filesInnerWidth()-filesMountSlackPx-filesRefreshPx, filesMountMinPx)).Truncate()
+	for _, r := range rows {
+		pick = pick.Option(key(r), r.label())
+	}
+	if pick.SendResp() {
+		f.mountKey = mount
 	}
 	return
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // Protocol is what the screens' endpoints speak: the carrier's WebSocket.
@@ -164,20 +165,18 @@ func (inst *App) renderHost(live bool) (entered bool) {
 	case live || len(inst.hosts) < 2:
 		c.Label(hostText(inst.target.endpoint)).Selectable(false).Send()
 	default:
-		for range c.ComboBox(inst.ids.PrepareStr("host"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(hostText(inst.target.endpoint)).Keep()).Width(hostWidth).KeepIter() {
-			seen := map[string]bool{}
-			for _, h := range inst.hosts {
-				if seen[h.Name] {
-					continue // listed for its error, which the service's table shows
-				}
-				seen[h.Name] = true
-				chosen := h.Name == inst.target.endpoint
-				if c.Button(inst.ids.PrepareStr("host-"+h.Name), c.Atoms().Text(hostText(h.Name)).Keep()).
-					Selected(chosen).FrameWhenInactive(!chosen).Frame(true).SendResp().HasPrimaryClicked() {
-					inst.target.endpoint = h.Name
-				}
+		pick := selector.Dropdown(inst.ids, "host", &inst.target.endpoint).AccessibleName("Host").Width(hostWidth).
+			Placeholder(hostText(inst.target.endpoint))
+		seen := map[string]bool{}
+		for _, h := range inst.hosts {
+			if seen[h.Name] {
+				continue // listed for its error, which the service's table shows
 			}
+			seen[h.Name] = true
+			pick = pick.Option(h.Name, hostText(h.Name))
 		}
+		pick.Send()
+
 	}
 	if !inst.target.local() {
 		return false

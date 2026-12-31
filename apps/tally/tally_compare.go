@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The Compare tab holds the first pane's snapshot against another one. The
@@ -159,15 +160,17 @@ func (inst *App) renderOther() {
 		if b.mount != 0 {
 			current = inst.mountLabel(b.mount)
 		}
-		for range c.ComboBox(inst.ids.PrepareStr("other-mount"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("other-mounts")) {
-				for _, m := range inst.mountRows {
-					if len(m.snapshots) == 0 || (m.id == a.mount && len(m.snapshots) < 2) {
-						continue
-					}
-					if c.Button(inst.ids.PrepareStr(hexID(m.id)), c.Atoms().Text(m.label()).Keep()).Selected(m.id == b.mount).SendResp().HasPrimaryClicked() && m.id != b.mount {
-						inst.chooseOther(m)
-					}
+		other := b.mount
+		pick := selector.Dropdown(inst.ids, "other-mount", &other).AccessibleName("Compare with").Placeholder(current)
+		for _, m := range inst.mountRows {
+			if len(m.snapshots) > 0 && (m.id != a.mount || len(m.snapshots) > 1) {
+				pick = pick.Option(m.id, m.label())
+			}
+		}
+		if pick.SendResp() {
+			for _, m := range inst.mountRows {
+				if m.id == other {
+					inst.chooseOther(m)
 				}
 			}
 		}
@@ -180,32 +183,38 @@ func (inst *App) renderOther() {
 
 func (inst *App) renderOtherSnapshot(a, b *pane, shownA time.Time) {
 	shownB, _ := inst.paneSnapshot(b)
-	for range c.ComboBox(inst.ids.PrepareStr("other-snap"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(snapLabel(shownB)+" UTC").Keep()).KeepIter() {
-		for range c.IdScope(inst.ids.PrepareStr("other-snaps")) {
-			if _, ok := inst.neighbourSnapshot(a); ok && !inst.paneBOpen {
-				if c.Button(inst.ids.PrepareStr("previous"), c.Atoms().Text(previousSnapshot).Keep()).Selected(!inst.otherChosen).
-					HoverText("Always the snapshot before the one the files are shown of").SendResp().HasPrimaryClicked() {
-					inst.otherChosen = false
-				}
+	// A snapshot by its instant; 0 is always the one before the first pane's.
+	at := shownB.UnixNano()
+	snaps := make(map[int64]time.Time)
+	pick := selector.Dropdown(inst.ids, "other-snap", &at).AccessibleName("Compared snapshot").ClosedText(snapLabel(shownB) + " UTC")
+	if _, ok := inst.neighbourSnapshot(a); ok && !inst.paneBOpen {
+		if !inst.otherChosen {
+			at = 0
+		}
+		pick = pick.OptionTip(0, previousSnapshot, "Always the snapshot before the one the files are shown of")
+	}
+	for _, m := range inst.mountRows {
+		if m.id != b.mount {
+			continue
+		}
+		for _, s := range m.snapshots {
+			if m.id == a.mount && s.Snap.Equal(shownA) {
+				continue // the first pane's own
 			}
-			for _, m := range inst.mountRows {
-				if m.id != b.mount {
-					continue
-				}
-				for _, s := range m.snapshots {
-					if m.id == a.mount && s.Snap.Equal(shownA) {
-						continue // the first pane's own
-					}
-					if c.Button(inst.ids.PrepareHighEntropy(uint64(s.Snap.UnixNano())), c.Atoms().Text(snapLabel(s.Snap)).Keep()).
-						Selected(s.Snap.Equal(shownB)).SendResp().HasPrimaryClicked() {
-						inst.otherChosen = true
-						inst.pinSnapshot(b, s.Snap)
-						b.selected = ""
-					}
-				}
-			}
+			snaps[s.Snap.UnixNano()] = s.Snap
+			pick = pick.Option(s.Snap.UnixNano(), snapLabel(s.Snap))
 		}
 	}
+	if !pick.SendResp() {
+		return
+	}
+	if at == 0 {
+		inst.otherChosen = false
+		return
+	}
+	inst.otherChosen = true
+	inst.pinSnapshot(b, snaps[at])
+	b.selected = ""
 }
 
 // chooseOther compares with another mount: its newest snapshot, or of the

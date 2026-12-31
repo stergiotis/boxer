@@ -9,6 +9,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // play_pane_guide.go draws what a pane shows when it cannot draw the result
@@ -208,15 +209,9 @@ func (inst *PlayApp) renderGuidePicker(ch *formatChoice, g *paneGuide) {
 		shown = "count by " + picked
 	}
 	for range c.IdScope(ids.PrepareStr("pick-" + ch.Column)) {
-		for range c.ComboBox(ids.PrepareStr("combo"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(shown).Keep()).KeepIter() {
-			for j, name := range ch.Candidates {
-				if c.Button(ids.PrepareSeq(uint64(j)), c.Atoms().Text(name).Keep()).
-					Frame(false).Selected(name == picked).SendResp().HasPrimaryClicked() {
-					g.picks[ch.Column] = name
-				}
-			}
+		if selector.Dropdown(ids, "combo", &picked).AccessibleName("Column for "+ch.Column).ClosedText(shown).
+			Options(ch.Candidates, func(name string) string { return name }).SendResp() {
+			g.picks[ch.Column] = picked
 		}
 	}
 }

@@ -37,19 +37,11 @@ func (inst *App) choose(key, current string, opts []choice) (picked string, ok b
 	return
 }
 
-// pick draws an exclusive choice among many as a combo box.
-func (inst *App) pick(key, current, tip string, options []string) (picked string, ok bool) {
-	for range c.HoverText(tip).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr(key), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr(key + "-items")) {
-				for _, o := range options {
-					if c.Button(inst.ids.PrepareStr(o), c.Atoms().Text(o).Keep()).Selected(o == current).SendResp().HasPrimaryClicked() && o != current {
-						picked, ok = o, true
-					}
-				}
-			}
-		}
-	}
+// pick draws an exclusive choice among many as a dropdown.
+func (inst *App) pick(key, name, current, tip string, options []string) (picked string, ok bool) {
+	picked = current
+	ok = selector.Dropdown(inst.ids, key, &picked).AccessibleName(name).Tip(tip).Placeholder(current).
+		Options(options, func(o string) string { return o }).SendResp()
 	return
 }
 
@@ -260,7 +252,7 @@ func (inst *App) renderDisplayPane() {
 			if current == "" {
 				current = imageview.PaletteGray
 			}
-			if name, ok := inst.pick("palette", current, tipPalette, imageview.PaletteNames()); ok {
+			if name, ok := inst.pick("palette", "Palette", current, tipPalette, imageview.PaletteNames()); ok {
 				inst.recipeGesture(func(a *SetRecipeArgs) { a.Palette = name })
 			}
 		}

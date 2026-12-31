@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierclient"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 const (
@@ -283,15 +284,9 @@ func (inst *App) renderControl() {
 		}
 	}
 	c.Label("Clipboard").Selectable(false).Send()
-	current := inst.clipboardSetting()
-	for range c.HoverText(tipClipboard).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("clipboard"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current.String()).Keep()).KeepIter() {
-			for _, v := range allClipboards {
-				if c.Button(inst.ids.PrepareSeq(uint64(v)), c.Atoms().Text(v.String()).Keep()).Selected(v == current).
-					SendResp().HasPrimaryClicked() && v != current {
-					inst.setClipboard(v)
-				}
-			}
-		}
+	next := inst.clipboardSetting()
+	if selector.Dropdown(inst.ids, "clipboard", &next).AccessibleName("Clipboard").Tip(tipClipboard).
+		Options(allClipboards, func(v clipboardE) string { return v.String() }).SendResp() {
+		inst.setClipboard(next)
 	}
 }

@@ -10,6 +10,8 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // button draws one control of the row. Every label carries a word beside its
@@ -92,17 +94,10 @@ func (inst *Scrubber) renderTransportRow(steps []Step) (moved bool) {
 					if !some {
 						c.UiDisable()
 					}
-					for range c.ComboBox(inst.ids.PrepareStr("rate"),
-						c.WidgetText().Text("").Keep(),
-						c.WidgetText().Text(formatRate(rate)).Keep()).KeepIter() {
-						for range c.IdScope(inst.ids.PrepareStr("rates")) {
-							for i, r := range rates {
-								if c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().Text(formatRate(r)).Keep()).
-									Frame(false).Selected(r == rate).SendResp().HasPrimaryClicked() {
-									t.Rate = r
-								}
-							}
-						}
+					if selector.Dropdown(inst.ids, "rate", &rate).AccessibleName("Playback speed").Placeholder(formatRate(rate)).
+						Why(cmdwidget.WhyUnless(some, "Playback needs at least two steps.")).
+						Options(rates, formatRate).SendResp() {
+						t.Rate = rate
 					}
 				}
 			}

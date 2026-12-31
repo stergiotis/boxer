@@ -40,6 +40,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 const (
@@ -312,20 +313,13 @@ func (inst *App) renderSwitcher(ctx app.FrameContextI) {
 	}
 	for range c.Horizontal().KeepIter() {
 		c.Label("Notebook").Send()
-		for range c.EnabledUi(why == "").KeepIter() {
-			for range c.ComboBox(inst.ids.PrepareStr("inFile"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(rows[cur].Title).Keep()).KeepIter() {
-				for range c.IdScope(inst.ids.PrepareStr("inFileRows")) {
-					for i, r := range rows {
-						b := c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().Text(r.Title).Keep()).Selected(i == cur)
-						if r.Detail != "" {
-							b = b.HoverText(r.Detail)
-						}
-						if b.SendResp().HasPrimaryClicked() && i != cur && why == "" {
-							inst.openInFileGesture(ctx, f.paths[i])
-						}
-					}
-				}
-			}
+		next := cur
+		pick := selector.Dropdown(inst.ids, "inFile", &next).AccessibleName("Notebook").Why(why)
+		for i, r := range rows {
+			pick = pick.OptionTip(i, r.Title, r.Detail)
+		}
+		if pick.SendResp() {
+			inst.openInFileGesture(ctx, f.paths[next])
 		}
 		line := itoa(uint64(cur+1)) + " of " + itoa(uint64(len(f.paths))) + " in " + f.name
 		if why != "" {

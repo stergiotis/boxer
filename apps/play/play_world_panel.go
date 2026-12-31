@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/worldmap"
 )
 
@@ -310,7 +311,7 @@ func (inst *WorldDriver) effectiveValueCol(numeric []int) int {
 }
 
 // renderValueCombo is the value-column picker (the colorByFeature precedent):
-// explicit stable ids per option, "auto" resets to first-numeric.
+// "auto" resets to first-numeric.
 func (inst *WorldDriver) renderValueCombo(schema *arrow.Schema, numeric []int) {
 	cur := "auto"
 	switch inst.valueCol {
@@ -321,37 +322,29 @@ func (inst *WorldDriver) renderValueCombo(schema *arrow.Schema, numeric []int) {
 	default:
 		cur = schema.Field(inst.valueCol).Name
 	}
-	for range c.ComboBox(inst.ids.PrepareStr("world-value"),
-		c.WidgetText().Text("value").Keep(),
-		c.WidgetText().Text(cur).Keep()).
-		KeepIter() {
-		if c.Button(inst.ids.PrepareSeq(0x5000),
-			c.Atoms().Text("Auto (first numeric)").Keep()).
-			Frame(false).
-			Selected(inst.valueCol == worldValueAuto).
-			SendResp().HasPrimaryClicked() {
-			inst.requestOptions(SetWorldOptionsArgs{Value: new(worldValueAutoName)})
-		}
-		// Opt out of grading — membership-only fill. The right default for a
-		// SELECT *, where "auto" would otherwise shade by the first numeric
-		// column (often a uint64 id) for a meaningless map.
-		if c.Button(inst.ids.PrepareSeq(0x4fff),
-			c.Atoms().Text("None (presence)").Keep()).
-			Frame(false).
-			Selected(inst.valueCol == worldValuePresence).
-			SendResp().HasPrimaryClicked() {
-			inst.requestOptions(SetWorldOptionsArgs{Value: new(worldValuePresenceName)})
-		}
-		for i, ci := range numeric {
-			if c.Button(inst.ids.PrepareSeq(uint64(0x5001+i)),
-				c.Atoms().Text(schema.Field(ci).Name).Keep()).
-				Frame(false).
-				Selected(inst.valueCol == ci).
-				SendResp().HasPrimaryClicked() {
-				inst.requestOptions(SetWorldOptionsArgs{Value: new(schema.Field(ci).Name)})
-			}
-		}
+	// worldValuePresence opts out of grading — membership-only fill. The right
+	// default for a SELECT *, where "auto" would otherwise shade by the first
+	// numeric column (often a uint64 id) for a meaningless map.
+	next := inst.valueCol
+	pick := selector.Dropdown(inst.ids, "world-value", &next).Caption("value").AccessibleName("Value").ClosedText(cur).
+		Option(worldValueAuto, "Auto (first numeric)").
+		Option(worldValuePresence, "None (presence)")
+	for _, ci := range numeric {
+		pick = pick.Option(ci, schema.Field(ci).Name)
 	}
+	if !pick.SendResp() {
+		return
+	}
+	name := ""
+	switch next {
+	case worldValueAuto:
+		name = worldValueAutoName
+	case worldValuePresence:
+		name = worldValuePresenceName
+	default:
+		name = schema.Field(next).Name
+	}
+	inst.requestOptions(SetWorldOptionsArgs{Value: new(name)})
 }
 
 // renderProjectionCombo is the projection picker. The state lives in the
@@ -360,19 +353,9 @@ func (inst *WorldDriver) renderValueCombo(schema *arrow.Schema, numeric []int) {
 // does not inflate the high-latitude countries against the tropical ones.
 func (inst *WorldDriver) renderProjectionCombo() {
 	cur := inst.widget.Opts.Projection
-	for range c.ComboBox(inst.ids.PrepareStr("world-projection"),
-		c.WidgetText().Text("projection").Keep(),
-		c.WidgetText().Text(cur.String()).Keep()).
-		KeepIter() {
-		for i, p := range worldmap.Projections {
-			if c.Button(inst.ids.PrepareSeq(uint64(0x6000+i)),
-				c.Atoms().Text(p.String()).Keep()).
-				Frame(false).
-				Selected(p == cur).
-				SendResp().HasPrimaryClicked() {
-				inst.requestOptions(SetWorldOptionsArgs{Projection: new(p.String())})
-			}
-		}
+	if selector.Dropdown(inst.ids, "world-projection", &cur).Caption("projection").AccessibleName("Projection").
+		Options(worldmap.Projections, worldmap.Projection.String).SendResp() {
+		inst.requestOptions(SetWorldOptionsArgs{Projection: new(cur.String())})
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/stergiotis/boxer/public/science/imaging/tiles"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/imageview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 const (
@@ -826,25 +827,22 @@ func (inst *App) renderLayerControls(stk *stackView, args CompositeArgs, i int, 
 		inst.bandCombo(stk, "band", l.Band, func(b int) { set(func(l *LayerArgs) { l.Band = b }, false) })
 	} else {
 		labels := inst.pic.PlaneLabels()
-		for range c.HoverText(tipLayerBand).KeepIter() {
-			for range c.ComboBox(inst.ids.PrepareStr("plane"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(labels[l.Plane]).Keep()).Width(bandComboWidth).KeepIter() {
-				for p, name := range labels {
-					if c.Button(inst.ids.PrepareSeq(uint64(p)), c.Atoms().Text(name).Keep()).Selected(p == l.Plane).SendResp().HasPrimaryClicked() && p != l.Plane {
-						set(func(l *LayerArgs) { l.Plane = p }, false)
-					}
-				}
-			}
+		plane := l.Plane
+		pick := selector.Dropdown(inst.ids, "plane", &plane).AccessibleName("Plane").Tip(tipLayerBand).Width(bandComboWidth)
+		for p, name := range labels {
+			pick = pick.Option(p, name)
+		}
+		if pick.SendResp() {
+			set(func(l *LayerArgs) { l.Plane = plane }, false)
 		}
 	}
-	for range c.HoverText(tipLayerColor).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("colour"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(l.Colour).Keep()).Width(bandComboWidth).KeepIter() {
-			for k, col := range display.AllLayerColors {
-				name := col.String()
-				if c.Button(inst.ids.PrepareSeq(uint64(k)), c.Atoms().Text(name).Keep()).Selected(name == l.Colour).SendResp().HasPrimaryClicked() && name != l.Colour {
-					set(func(l *LayerArgs) { l.Colour = name }, false)
-				}
-			}
-		}
+	colour := l.Colour
+	pick := selector.Dropdown(inst.ids, "colour", &colour).AccessibleName("Colour").Tip(tipLayerColor).Width(bandComboWidth).Placeholder(l.Colour)
+	for _, col := range display.AllLayerColors {
+		pick = pick.Option(col.String(), col.String())
+	}
+	if pick.SendResp() {
+		set(func(l *LayerArgs) { l.Colour = colour }, false)
 	}
 	if inst.layerShownBox[i] == l.Hidden {
 		shown := inst.layerShownBox[i]

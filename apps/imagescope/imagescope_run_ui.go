@@ -17,6 +17,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // Hover help of the operations panel.
@@ -157,7 +158,7 @@ func (inst *App) renderImageChoice() {
 	for _, e := range inst.images {
 		ids = append(ids, e.id)
 	}
-	if id, ok := inst.pick("image", inst.shownId, tipImages, ids); ok {
+	if id, ok := inst.pick("image", "Image", inst.shownId, tipImages, ids); ok {
 		show(id)
 	}
 }
@@ -229,7 +230,7 @@ func (inst *App) renderOperationsPane() {
 		for o := range imgops.All() {
 			names = append(names, o.Declaration().Id)
 		}
-		if id, picked := inst.pick("operator", d.Id, d.Summary, names); picked {
+		if id, picked := inst.pick("operator", "Operator", d.Id, d.Summary, names); picked {
 			inst.chooseOperator(id)
 			op, _ = imgops.Lookup(id)
 			d = op.Declaration()
@@ -384,22 +385,12 @@ func (inst *App) inputIsStack(in *RunInputArgs) bool {
 
 // imageCombo picks an input's image from the list.
 func (inst *App) imageCombo(in *RunInputArgs) {
-	current := in.Image
-	if current == "" {
-		current = "Shown"
+	pick := selector.Dropdown(inst.ids, "image", &in.Image).AccessibleName("Input image").Width(bandComboWidth).
+		Placeholder(in.Image).Option("", "Shown")
+	for _, e := range inst.images {
+		pick = pick.Option(e.id, e.id)
 	}
-	for range c.ComboBox(inst.ids.PrepareStr("image"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).Width(bandComboWidth).KeepIter() {
-		for range c.IdScope(inst.ids.PrepareStr("image-items")) {
-			if c.Button(inst.ids.PrepareStr("shown"), c.Atoms().Text("Shown").Keep()).Selected(in.Image == "").SendResp().HasPrimaryClicked() {
-				in.Image = ""
-			}
-			for _, e := range inst.images {
-				if c.Button(inst.ids.PrepareStr(e.id), c.Atoms().Text(e.id).Keep()).Selected(in.Image == e.id).SendResp().HasPrimaryClicked() {
-					in.Image = e.id
-				}
-			}
-		}
-	}
+	pick.Send()
 }
 
 // bandPicker picks an input's band of the stack opened.
@@ -412,16 +403,12 @@ func (inst *App) bandPicker(in *RunInputArgs) {
 	if current == "" {
 		current = "Band shown"
 	}
-	for range c.ComboBox(inst.ids.PrepareStr("band"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).Width(bandComboWidth).KeepIter() {
-		for range c.IdScope(inst.ids.PrepareStr("band-items")) {
-			for b := range min(stk.axes[stk.band].Size, maxComboEntries) {
-				l := stk.label(stk.band, b)
-				if c.Button(inst.ids.PrepareSeq(uint64(b)), c.Atoms().Text(l).Keep()).Selected(in.Band == l).SendResp().HasPrimaryClicked() {
-					in.Band = l
-				}
-			}
-		}
+	pick := selector.Dropdown(inst.ids, "band", &in.Band).AccessibleName("Input band").Width(bandComboWidth).Placeholder(current)
+	for b := range min(stk.axes[stk.band].Size, maxComboEntries) {
+		l := stk.label(stk.band, b)
+		pick = pick.Option(l, l)
 	}
+	pick.Send()
 }
 
 // planeChoices is the planes an input of an image that is no stack's can
@@ -446,24 +433,11 @@ func (inst *App) planePicker(in *RunInputArgs) {
 	if !ok {
 		return
 	}
-	current := in.Band
-	if current == "" {
-		current = "Every plane"
-	}
-	for range c.HoverText(tipInputPlane).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("plane"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).Width(bandComboWidth).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("plane-items")) {
-				if c.Button(inst.ids.PrepareStr("every"), c.Atoms().Text("Every plane").Keep()).Selected(in.Band == "").SendResp().HasPrimaryClicked() {
-					in.Band = ""
-				}
-				for p, l := range labels {
-					if c.Button(inst.ids.PrepareSeq(uint64(p)), c.Atoms().Text(l).Keep()).Selected(in.Band == l).SendResp().HasPrimaryClicked() {
-						in.Band = l
-					}
-				}
-			}
-		}
-	}
+	selector.Dropdown(inst.ids, "plane", &in.Band).AccessibleName("Input plane").Tip(tipInputPlane).Width(bandComboWidth).
+		Placeholder(in.Band).
+		Option("", "Every plane").
+		Options(labels, func(l string) string { return l }).
+		Send()
 }
 
 // positionPickers pick an input's position on each selector axis; an axis
@@ -484,15 +458,13 @@ func (inst *App) positionPickers(in *RunInputArgs) {
 		if cur >= 0 {
 			text = stk.label(i, cur)
 		}
-		for range c.ComboBox(inst.ids.PrepareStr("pos-"+a.Name), c.WidgetText().Text("").Keep(), c.WidgetText().Text(text).Keep()).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("pos-items-" + a.Name)) {
-				for p := range min(a.Size, maxComboEntries) {
-					if c.Button(inst.ids.PrepareSeq(uint64(p)), c.Atoms().Text(stk.label(i, p)).Keep()).Selected(cur == p).SendResp().HasPrimaryClicked() {
-						in.Positions = slices.DeleteFunc(in.Positions, func(q AnchorPosition) bool { return q.Axis == a.Name })
-						in.Positions = append(in.Positions, AnchorPosition{Axis: a.Name, Position: p})
-					}
-				}
-			}
+		pick := selector.Dropdown(inst.ids, "pos-"+a.Name, &cur).AccessibleName("Position on " + a.Name).Placeholder(text)
+		for p := range min(a.Size, maxComboEntries) {
+			pick = pick.Option(p, stk.label(i, p))
+		}
+		if pick.SendResp() {
+			in.Positions = slices.DeleteFunc(in.Positions, func(q AnchorPosition) bool { return q.Axis == a.Name })
+			in.Positions = append(in.Positions, AnchorPosition{Axis: a.Name, Position: cur})
 		}
 	}
 }
@@ -527,7 +499,7 @@ func (inst *App) renderParamField(d imgops.Declaration, q imgops.Param) {
 			if len(opts) <= maxImageSegments {
 				picked, ok = inst.choose(q.Name, text, opts)
 			} else {
-				picked, ok = inst.pick(q.Name, text, tip, names)
+				picked, ok = inst.pick(q.Name, sentenceCase(q.Name), text, tip, names)
 			}
 			if ok {
 				inst.panel.setParam(q.Name, picked)

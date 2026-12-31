@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pager"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // Options configures a View; the View re-reads [View.Opts] every frame, so a
@@ -616,23 +617,9 @@ func renderTupleElem(ids *c.WidgetIdStack, m *Model, e *TupleElemRow) (remove bo
 // renderTupleMembControls draws the membership element's channel picker (the
 // verbatim pair) and its Go-type toggle (string / []byte).
 func renderTupleMembControls(ids *c.WidgetIdStack, m *Model, e *TupleElemRow) {
-	for range c.ComboBox(ids.PrepareStr("echan"),
-		c.WidgetText().Text("channel").Keep(),
-		c.WidgetText().Text(channelLabel(e.Channel)).Keep()).KeepIter() {
-		for range c.IdScope(ids.PrepareStr("echan-opts")) {
-			for i, ch := range tupleMembChannelChoices {
-				selected := ch == e.Channel
-				if c.Button(ids.PrepareSeq(uint64(i)),
-					c.Atoms().Text(channelLabel(ch)).Keep()).
-					Selected(selected).
-					SendResp().HasPrimaryClicked() {
-					if e.Channel != ch {
-						e.Channel = ch
-						m.dirty = true
-					}
-				}
-			}
-		}
+	if selector.Dropdown(ids, "echan", &e.Channel).Caption("channel").AccessibleName("Channel").
+		Placeholder(channelLabel(e.Channel)).Options(tupleMembChannelChoices, channelLabel).SendResp() {
+		m.dirty = true
 	}
 	if toggle(ids, "ebytes", "[]byte", &e.MembBytes, true) {
 		m.dirty = true
@@ -827,23 +814,9 @@ func toggle(ids *c.WidgetIdStack, key, label string, val *bool, enabled bool) (c
 }
 
 func renderChannelCombo(ids *c.WidgetIdStack, m *Model, r *FieldRow) {
-	for range c.ComboBox(ids.PrepareStr("chan"),
-		c.WidgetText().Text("channel").Keep(),
-		c.WidgetText().Text(channelLabel(r.Channel)).Keep()).KeepIter() {
-		for range c.IdScope(ids.PrepareStr("chan-opts")) {
-			for i, ch := range channelChoices {
-				selected := ch == r.Channel
-				if c.Button(ids.PrepareSeq(uint64(i)),
-					c.Atoms().Text(channelLabel(ch)).Keep()).
-					Selected(selected).
-					SendResp().HasPrimaryClicked() {
-					if r.Channel != ch {
-						r.Channel = ch
-						m.dirty = true
-					}
-				}
-			}
-		}
+	if selector.Dropdown(ids, "chan", &r.Channel).Caption("channel").AccessibleName("Channel").
+		Placeholder(channelLabel(r.Channel)).Options(channelChoices, channelLabel).SendResp() {
+		m.dirty = true
 	}
 }
 
@@ -883,25 +856,20 @@ func plainColumnLabel(section string) string {
 // fixed set; selecting one sets the section and seeds the role's conventional
 // value type (so e.g. picking "timestamp" makes the value type temporal).
 func renderPlainColumnCombo(ids *c.WidgetIdStack, m *Model, r *FieldRow) {
-	for range c.ComboBox(ids.PrepareStr("plaincol"),
-		c.WidgetText().Text("plain column").Keep(),
-		c.WidgetText().Text(plainColumnLabel(r.Section)).Keep()).KeepIter() {
-		for range c.IdScope(ids.PrepareStr("plaincol-opts")) {
-			for i, pc := range plainColumns {
-				selected := pc.section == r.Section
-				if c.Button(ids.PrepareSeq(uint64(i)),
-					c.Atoms().Text(pc.label).Keep()).
-					Selected(selected).
-					SendResp().HasPrimaryClicked() {
-					if r.Section != pc.section {
-						r.Section = pc.section
-						r.SetGoType(pc.goType)
-						m.dirty = true
-					}
-				}
-			}
+	pick := selector.Dropdown(ids, "plaincol", &r.Section).Caption("plain column").AccessibleName("Plain column").
+		Placeholder(plainColumnLabel(r.Section))
+	for _, pc := range plainColumns {
+		pick = pick.Option(pc.section, pc.label)
+	}
+	if !pick.SendResp() {
+		return
+	}
+	for _, pc := range plainColumns {
+		if pc.section == r.Section {
+			r.SetGoType(pc.goType)
 		}
 	}
+	m.dirty = true
 }
 
 // firstLine returns the first line of s (the headline of a multi-line

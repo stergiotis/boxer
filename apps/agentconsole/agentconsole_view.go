@@ -23,6 +23,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The window runs in the order of the work: above, the window and the grant
@@ -259,18 +260,12 @@ func displayOf(id app.AppIdT) string {
 }
 
 func (inst *App) renderAppChoice() {
-	for range c.HoverText(tipApp).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("app"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(displayOf(app.AppIdT(inst.openApp))).Keep()).Width(170).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("app-items")) {
-				for _, m := range inst.apps {
-					if c.Button(inst.ids.PrepareStr(string(m.Id)), c.Atoms().Text(m.Display).Keep()).Selected(string(m.Id) == inst.openApp).HoverText(m.Summary).
-						SendResp().HasPrimaryClicked() {
-						inst.openApp = string(m.Id)
-					}
-				}
-			}
-		}
+	pick := selector.Dropdown(inst.ids, "app", &inst.openApp).AccessibleName("App").Tip(tipApp).Width(170).
+		Placeholder(displayOf(app.AppIdT(inst.openApp)))
+	for _, m := range inst.apps {
+		pick = pick.OptionTip(string(m.Id), m.Display, m.Summary)
 	}
+	pick.Send()
 }
 
 // renderIntro says what the window is for and what comes next, until there

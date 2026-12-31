@@ -6,6 +6,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // Aggregate Σ-rx / Σ-tx series colors come from the IDS qualitative
@@ -42,21 +43,13 @@ func (inst *App) renderNetPanel(snap *PublishedSnapshot) {
 	}
 	for range c.Horizontal().KeepIter() {
 		c.Label("Interface").Send()
-		for range c.ComboBox(
-			inst.ids.PrepareStr("net-iface-cb"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(current.Name).Keep(),
-		).KeepIter() {
-			for i, ifc := range netSnap.Interfaces {
-				selected := i == inst.netSelectedIfaceIdx
-				if c.Button(inst.ids.PrepareSeq(uint64(0x200+i)), c.Atoms().Text(ifc.Name).Keep()).
-					Selected(selected).
-					FrameWhenInactive(!selected).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					gestureOr(inst, opSelectInterface, SelectInterfaceArgs{Name: ifc.Name}, func() { inst.netSelectedIfaceIdx = i })
-				}
-			}
+		idx := inst.netSelectedIfaceIdx
+		pick := selector.Dropdown(inst.ids, "net-iface-cb", &idx).AccessibleName("Interface")
+		for i, ifc := range netSnap.Interfaces {
+			pick = pick.OptionKeyed(i, ifc.Name, ifc.Name)
+		}
+		if pick.SendResp() {
+			gestureOr(inst, opSelectInterface, SelectInterfaceArgs{Name: netSnap.Interfaces[idx].Name}, func() { inst.netSelectedIfaceIdx = idx })
 		}
 		c.Label(fmt.Sprintf("%s · %s/s received · %s/s sent", state,
 			humanBytes(current.RxBytesPerSec), humanBytes(current.TxBytesPerSec))).Send()

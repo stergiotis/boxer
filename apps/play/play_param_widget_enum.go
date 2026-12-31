@@ -8,6 +8,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The enumerated knob: `-- play: enum <slot> <value>[=<label>][,…]` (ADR-0124
@@ -438,19 +439,11 @@ func (w *enumWidget) renderOne(ids *c.WidgetIdStack, s paramSlot, draft *string,
 		}
 		selected, known := enumLabelFor(opts, *draft)
 		for range c.IdScope(ids.PrepareStr("paramEnumScope-" + s.Name)) {
-			for range c.ComboBox(ids.PrepareStr("paramEnum-"+s.Name),
-				c.WidgetText().Text("").Keep(),
-				c.WidgetText().Text(selected).Keep()).
-				KeepIter() {
-				for i, opt := range opts {
-					if c.Button(ids.PrepareSeq(uint64(i)), c.Atoms().Text(opt.Label).Keep()).
-						Frame(false).
-						Selected(opt.Value == *draft).
-						SendResp().HasPrimaryClicked() {
-						*draft = opt.Value
-					}
-				}
+			pick := selector.Dropdown(ids, "paramEnum-"+s.Name, draft).AccessibleName(s.Name).Placeholder(selected)
+			for _, opt := range opts {
+				pick = pick.Option(opt.Value, opt.Label)
 			}
+			pick.Send()
 		}
 		switch {
 		case !known && pending:

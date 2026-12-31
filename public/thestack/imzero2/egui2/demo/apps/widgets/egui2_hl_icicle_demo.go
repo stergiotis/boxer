@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/icicle"
 	icicleview "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/icicle/view"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The icicle / flamegraph demo (ADR-0160): a stack hierarchy drawn as implot
@@ -255,20 +256,13 @@ func demoIcicle(ids *c.WidgetIdStack, st *icicleDemoState) {
 	combo := func(key string, idBase uint64, caption string, count int, labelAt func(int) string, selected int, pick func(int)) {
 		c.Label(caption).Send()
 		c.AddSpace(padInner())
-		for range c.ComboBox(ids.PrepareStr(key),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(labelAt(selected)).Keep()).KeepIter() {
-			for i := range count {
-				isSel := i == selected
-				if c.Button(ids.PrepareSeq(idBase+uint64(i)),
-					c.Atoms().Text(labelAt(i)).Keep()).
-					Selected(isSel).
-					FrameWhenInactive(!isSel).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					pick(i)
-				}
-			}
+		idx := selected
+		box := selector.Dropdown(ids, key, &idx).AccessibleName(strings.TrimSuffix(caption, ":"))
+		for i := range count {
+			box = box.Option(i, labelAt(i))
+		}
+		if box.SendResp() {
+			pick(idx)
 		}
 	}
 

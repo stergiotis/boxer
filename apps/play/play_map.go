@@ -17,6 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan/landoverlay"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sqleditor"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/worldmap"
 )
@@ -917,21 +918,13 @@ func (inst *MapDriver) renderColorEditor() {
 // renderColorByCombo). Changing the mode forces a refetch so the new colours
 // apply immediately, whether or not "live" is on.
 func (inst *MapDriver) renderModeCombo() {
-	cur := builtinRenders[inst.renderIdx].name
-	for range c.ComboBox(inst.ids.PrepareStr("map-render"),
-		c.WidgetText().Text("render").Keep(),
-		c.WidgetText().Text(cur).Keep()).
-		KeepIter() {
-		for i, r := range builtinRenders {
-			if c.Button(inst.ids.PrepareSeq(uint64(0x4000+i)),
-				c.Atoms().Text(r.name).Keep()).
-				Frame(false).
-				Selected(i == inst.renderIdx).
-				SendResp().HasPrimaryClicked() {
-				name := r.name
-				inst.requestOptions(SetMapOptionsArgs{Render: &name}, nil)
-			}
-		}
+	idx := inst.renderIdx
+	pick := selector.Dropdown(inst.ids, "map-render", &idx).Caption("render").AccessibleName("Render")
+	for i, r := range builtinRenders {
+		pick = pick.Option(i, r.name)
+	}
+	if pick.SendResp() {
+		inst.requestOptions(SetMapOptionsArgs{Render: new(builtinRenders[idx].name)}, nil)
 	}
 }
 

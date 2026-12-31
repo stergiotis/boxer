@@ -10,6 +10,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The transport's UI state is process-wide, because the session it drives is
@@ -158,22 +159,17 @@ func (inst *App) renderReplayTransport(st ReplayStatus) {
 	c.Separator().Vertical().Send()
 
 	c.Label("Speed").Send()
-	for range c.ComboBox(
-		inst.ids.PrepareStr("replay-speed-cb"),
-		c.WidgetText().Text("").Keep(),
-		c.WidgetText().Text(replaySpeedLabel(replaySpeeds[replaySpeedIdx])).Keep(),
-	).KeepIter() {
-		for i, x := range replaySpeeds {
-			sel := i == replaySpeedIdx
-			if c.Button(inst.ids.PrepareSeq(uint64(0x900+i)), c.Atoms().Text(replaySpeedLabel(x)).Keep()).
-				Selected(sel).FrameWhenInactive(!sel).Frame(true).
-				SendResp().HasPrimaryClicked() {
-				gestureOrShared(inst, opSetReplaySpeed, SetReplaySpeedArgs{Speed: x}, func() {
-					replaySpeedIdx = i
-					session.SetSpeed(x)
-				})
-			}
-		}
+	speedIdx := replaySpeedIdx
+	speed := selector.Dropdown(inst.ids, "replay-speed-cb", &speedIdx).AccessibleName("Speed")
+	for i, x := range replaySpeeds {
+		speed = speed.Option(i, replaySpeedLabel(x))
+	}
+	if speed.SendResp() {
+		x := replaySpeeds[speedIdx]
+		gestureOrShared(inst, opSetReplaySpeed, SetReplaySpeedArgs{Speed: x}, func() {
+			replaySpeedIdx = speedIdx
+			session.SetSpeed(x)
+		})
 	}
 	c.Separator().Vertical().Send()
 

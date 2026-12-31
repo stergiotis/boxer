@@ -18,6 +18,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The analytic views of ADR-0350 §SD11 (proposed) that M4 builds: the
@@ -615,16 +616,11 @@ func (inst *App) pickCombo(key string, label string, names []string, cur int) (p
 	picked = cur
 	for range c.IdScope(inst.ids.PrepareStr(key)) {
 		c.Label(label).Send()
-		for range c.ComboBox(inst.ids.PrepareStr("combo"), c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(names[cur]).Keep()).KeepIter() {
-			for i, n := range names {
-				sel := i == cur
-				if c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().Text(n).Keep()).Selected(sel).FrameWhenInactive(!sel).Frame(true).
-					SendResp().HasPrimaryClicked() {
-					picked = i
-				}
-			}
+		pick := selector.Dropdown(inst.ids, "combo", &picked).AccessibleName(label)
+		for i, n := range names {
+			pick = pick.Option(i, n)
 		}
+		pick.Send()
 	}
 	return
 }

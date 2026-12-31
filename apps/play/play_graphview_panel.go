@@ -1106,21 +1106,11 @@ func (inst *GraphviewDriver) renderControls() {
 			}
 		}
 		c.Label("size by").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
-		for range c.ComboBox(ids.PrepareStr("gv-size-by"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(cur).Keep()).
-			KeepIter() {
-			// "auto" is the *auto* position §SD1 gives the control: it hands
-			// the channel back to whatever the query said.
-			for i, name := range append([]string{"auto"}, graphviewSizeOptions()...) {
-				if c.Button(ids.PrepareSeq(uint64(0x6000+i)),
-					c.Atoms().Text(name).Keep()).
-					Frame(false).
-					Selected(cur == name).
-					SendResp().HasPrimaryClicked() {
-					inst.requestOptions(SetGraphviewOptionsArgs{SizeBy: new(name)})
-				}
-			}
+		// "auto" is the *auto* position §SD1 gives the control: it hands the
+		// channel back to whatever the query said.
+		if selector.Dropdown(ids, "gv-size-by", &cur).AccessibleName("Size by").Placeholder(cur).
+			Options(append([]string{"auto"}, graphviewSizeOptions()...), func(name string) string { return name }).SendResp() {
+			inst.requestOptions(SetGraphviewOptionsArgs{SizeBy: new(cur)})
 		}
 		// Auras are offered only when the vertices named a `group` — the
 		// column they are drawn from (§SD4).

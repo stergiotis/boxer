@@ -26,6 +26,7 @@ import (
 	"github.com/stergiotis/boxer/public/science/imaging/display"
 	"github.com/stergiotis/boxer/public/science/imaging/tiles"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 const (
@@ -722,18 +723,13 @@ func (inst *App) bandCombo(stk *stackView, key string, current int, choose func(
 	a := stk.axes[stk.band]
 	from := max(0, min(current-maxComboEntries/2, a.Size-maxComboEntries))
 	to := min(a.Size, from+maxComboEntries)
-	for range c.HoverText(tipBandPick).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr(key), c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(stk.label(stk.band, current)).Keep()).Width(bandComboWidth).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr(key + "-items")) {
-				for b := from; b < to; b++ {
-					if c.Button(inst.ids.PrepareSeq(uint64(b)), c.Atoms().Text(stk.label(stk.band, b)).Keep()).
-						Selected(b == current).SendResp().HasPrimaryClicked() && b != current {
-						choose(b)
-					}
-				}
-			}
-		}
+	next := current
+	pick := selector.Dropdown(inst.ids, key, &next).AccessibleName("Band").Tip(tipBandPick).Width(bandComboWidth)
+	for b := from; b < to; b++ {
+		pick = pick.Option(b, stk.label(stk.band, b))
+	}
+	if pick.SendResp() {
+		choose(next)
 	}
 }
 

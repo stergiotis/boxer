@@ -54,6 +54,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker/presets"
@@ -498,18 +499,9 @@ func (inst *App) renderControls() {
 	c.AddSpace(styletokens.PaddingHair(inst.density))
 	for range c.HorizontalWrapped().KeepIter() {
 		c.Label("Case").Send()
-		for range c.ComboBox(inst.ids.PrepareStr("case-kind"), c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(inst.draftKind.String()).Keep()).KeepIter() {
-			for _, k := range AllCaseKinds {
-				sel := k == inst.draftKind
-				if c.Button(inst.ids.PrepareStr("case-"+k.String()), c.Atoms().Text(k.String()).Keep()).
-					Selected(sel).FrameWhenInactive(!sel).Frame(true).SendResp().HasPrimaryClicked() {
-					inst.draftKind = k
-					if k == CaseAll {
-						inst.draftValue, inst.draftStale = "", true
-					}
-				}
-			}
+		if selector.Dropdown(inst.ids, "case-kind", &inst.draftKind).AccessibleName("Case").
+			Options(AllCaseKinds, CaseKindE.String).SendResp() && inst.draftKind == CaseAll {
+			inst.draftValue, inst.draftStale = "", true
 		}
 		inst.valueH = widgethandle.Make(inst.ids.PrepareStr("case-value").Derive())
 		c.TextEdit(inst.ids.PrepareStr("case-value"), inst.draftValue, false).

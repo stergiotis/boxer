@@ -19,6 +19,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/distsummary"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap/layout"
 )
@@ -424,13 +425,11 @@ func (inst *App) metricCombo(key, caption string, metrics []sccMetric, idx int) 
 	out = idx
 	for range c.HoverText(metrics[idx].Hover).KeepIter() {
 		c.Label(caption).Selectable(false).Send()
-		for range c.ComboBox(inst.ids.PrepareStr(key), c.WidgetText().Text("").Keep(), c.WidgetText().Text(metrics[idx].Name).Keep()).Width(190).KeepIter() {
-			for i, m := range metrics {
-				if c.Button(inst.ids.PrepareStr(key+m.Name), c.Atoms().Text(m.Name).Keep()).Selected(i == idx).HoverText(m.Hover).SendResp().HasPrimaryClicked() {
-					out = i
-				}
-			}
+		pick := selector.Dropdown(inst.ids, key, &out).AccessibleName(caption).Width(190)
+		for i, m := range metrics {
+			pick = pick.OptionTip(i, m.Name, m.Hover)
 		}
+		pick.Send()
 	}
 	return
 }

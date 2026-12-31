@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // Options configures a pager. Every field's zero value is the default, and
@@ -231,22 +232,10 @@ func (inst *Pager) render() (ev Events) {
 			if numPages > 1 {
 				c.Separator().Vertical().Send()
 			}
-			pageSizeLabel := fmt.Sprintf("%d / page", inst.pageSize)
-			for range c.ComboBox(ids.PrepareStr("pSize"),
-				c.WidgetText().Text(inst.unit()+"/page").Keep(),
-				c.WidgetText().Text(pageSizeLabel).Keep()).
-				KeepIter() {
-				for i, opt := range inst.pageSizeOptions() {
-					selected := opt == inst.pageSize
-					if c.Button(ids.PrepareSeq(uint64(i)),
-						c.Atoms().Text(strconv.FormatInt(opt, 10)).Keep()).
-						Frame(false).
-						Selected(selected).
-						SendResp().HasPrimaryClicked() {
-						inst.pageSize = opt
-					}
-				}
-			}
+			selector.Dropdown(ids, "pSize", &inst.pageSize).Caption(inst.unit()+"/page").AccessibleName(inst.unit()+" per page").
+				ClosedText(fmt.Sprintf("%d / page", inst.pageSize)).
+				Options(inst.pageSizeOptions(), func(n int64) string { return strconv.FormatInt(n, 10) }).
+				Send()
 		}
 
 		if numPages > 1 || !inst.Opts.HideSizeCombo {

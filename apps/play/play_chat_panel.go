@@ -17,6 +17,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/chatview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
@@ -446,40 +447,21 @@ func (inst *ChatDriver) renderOptions(m *chatview.Model, dens styletokens.Densit
 		}
 	}
 	for range c.Horizontal().KeepIter() {
-		viewerLabel := chatNobody
-		if v := inst.viewerIndex(); v >= 0 && m != nil {
-			viewerLabel = m.Participants[v].Name
-		}
 		caption("Viewer")
-		for range c.ComboBox(ids.PrepareStr("chat-viewer"),
-			c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(viewerLabel).Keep()).KeepIter() {
-			if c.Button(ids.PrepareSeq(0x4100), c.Atoms().Text(chatNobody).Keep()).
-				Frame(false).Selected(inst.viewer == "").SendResp().HasPrimaryClicked() {
-				inst.viewer = ""
-			}
-			if m != nil {
-				for i, p := range m.Participants {
-					key := inst.participantKeys[i]
-					if c.Button(ids.PrepareSeq(uint64(0x4101+i)), c.Atoms().Text(p.Name).Keep()).
-						Frame(false).Selected(inst.viewer == key).SendResp().HasPrimaryClicked() {
-						inst.viewer = key
-					}
-				}
+		viewer := selector.Dropdown(ids, "chat-viewer", &inst.viewer).AccessibleName("Viewer").
+			Placeholder(chatNobody).Option("", chatNobody)
+		if m != nil {
+			for i, p := range m.Participants {
+				viewer = viewer.Option(inst.participantKeys[i], p.Name)
 			}
 		}
+		viewer.Send()
 		if len(inst.conversations) > 1 {
 			caption("Conversation")
-			for range c.ComboBox(ids.PrepareStr("chat-conversation"),
-				c.WidgetText().Text("").Keep(),
-				c.WidgetText().Text(inst.conversation).Keep()).KeepIter() {
-				for i, name := range inst.conversations {
-					if c.Button(ids.PrepareSeq(uint64(0x4400+i)), c.Atoms().Text(name).Keep()).
-						Frame(false).Selected(inst.conversation == name).SendResp().HasPrimaryClicked() {
-						inst.conversation = name
-					}
-				}
-			}
+			selector.Dropdown(ids, "chat-conversation", &inst.conversation).AccessibleName("Conversation").
+				Placeholder(inst.conversation).
+				Options(inst.conversations, func(name string) string { return name }).
+				Send()
 		}
 		caption(inst.statusLine())
 	}
