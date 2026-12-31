@@ -55,7 +55,7 @@ func (inst *cbordiagDemoState) copy() func(text string) {
 	bus := inst.bus
 	return func(text string) {
 		go func() {
-			if _, err := bus.Request(inst.ctx, clipboardbroker.SubjectWrite, []byte(text)); err != nil {
+			if _, err := clipboardbroker.Write(inst.ctx, bus, clipboardbroker.Payload{Text: text, Source: "widgets.cbordiag"}); err != nil {
 				copyDenied.Do(func() {
 					log.Warn().Err(err).Msg("gallery: the clipboard broker refused the cbordiag demo's copy")
 				})

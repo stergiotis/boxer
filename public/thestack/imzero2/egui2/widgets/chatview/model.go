@@ -1,10 +1,10 @@
 package chatview
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/stergiotis/boxer/public/hashing/splitmix64"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 )
@@ -119,47 +119,58 @@ func (inst *Model) Validate() error {
 	n := len(inst.TimeMS)
 	if len(inst.Sender) != n || len(inst.Body) != n || len(inst.ReplyTo) != n ||
 		len(inst.Flags) != n || len(inst.Status) != n {
-		return fmt.Errorf("chatview: per-message slices disagree on length (TimeMS %d, Sender %d, Body %d, ReplyTo %d, Flags %d, Status %d)",
-			n, len(inst.Sender), len(inst.Body), len(inst.ReplyTo), len(inst.Flags), len(inst.Status))
+		return eb.Build().
+			Int("timeMS", n).Int("sender", len(inst.Sender)).Int("body", len(inst.Body)).
+			Int("replyTo", len(inst.ReplyTo)).Int("flags", len(inst.Flags)).Int("status", len(inst.Status)).
+			Errorf("chatview: per-message slices disagree on length")
 	}
 	if inst.EditedMS != nil && len(inst.EditedMS) != n {
-		return fmt.Errorf("chatview: EditedMS has %d entries for %d messages", len(inst.EditedMS), n)
+		return eb.Build().Int("editedMS", len(inst.EditedMS)).Int("messages", n).
+			Errorf("chatview: EditedMS length does not match messages")
 	}
 	if inst.Key != nil && len(inst.Key) != n {
-		return fmt.Errorf("chatview: Key has %d entries for %d messages", len(inst.Key), n)
+		return eb.Build().Int("key", len(inst.Key)).Int("messages", n).
+			Errorf("chatview: Key length does not match messages")
 	}
 	np := int32(len(inst.Participants))
 	for i := range n {
 		if s := inst.Sender[i]; s < -1 || s >= np {
-			return fmt.Errorf("chatview: message %d names participant %d of %d", i, s, np)
+			return eb.Build().Int("message", i).Int32("participant", s).Int32("participants", np).
+				Errorf("chatview: message participant index out of range")
 		}
 		if r := inst.ReplyTo[i]; r < -1 || int(r) >= n {
-			return fmt.Errorf("chatview: message %d replies to ordinal %d of %d", i, r, n)
+			return eb.Build().Int("message", i).Int32("replyTo", r).Int("messages", n).
+				Errorf("chatview: message reply target out of range")
 		}
 		if i > 0 && inst.TimeMS[i] < inst.TimeMS[i-1] {
-			return fmt.Errorf("chatview: message %d is earlier than message %d", i, i-1)
+			return eb.Build().Int("message", i).Int("prev", i-1).
+				Errorf("chatview: message timestamp is earlier than previous message")
 		}
 	}
 	if len(inst.ReactionOff) == 0 {
 		if len(inst.ReactionKey) != 0 {
-			return fmt.Errorf("chatview: %d reaction keys without offsets", len(inst.ReactionKey))
+			return eb.Build().Int("reactionKeys", len(inst.ReactionKey)).
+				Errorf("chatview: reaction keys present without offsets")
 		}
 		return nil
 	}
 	if len(inst.ReactionOff) != n+1 {
-		return fmt.Errorf("chatview: ReactionOff has %d entries for %d messages", len(inst.ReactionOff), n)
+		return eb.Build().Int("reactionOff", len(inst.ReactionOff)).Int("messages", n).
+			Errorf("chatview: ReactionOff length does not match messages+1")
 	}
 	nr := len(inst.ReactionKey)
 	if len(inst.ReactionCount) != nr || len(inst.ReactionWho) != nr {
-		return fmt.Errorf("chatview: reaction slices disagree on length (Key %d, Count %d, Who %d)",
-			nr, len(inst.ReactionCount), len(inst.ReactionWho))
+		return eb.Build().Int("key", nr).Int("count", len(inst.ReactionCount)).Int("who", len(inst.ReactionWho)).
+			Errorf("chatview: reaction slices disagree on length")
 	}
 	if inst.ReactionOff[0] != 0 || int(inst.ReactionOff[n]) != nr {
-		return fmt.Errorf("chatview: ReactionOff spans [%d, %d) for %d reactions", inst.ReactionOff[0], inst.ReactionOff[n], nr)
+		return eb.Build().Int32("first", inst.ReactionOff[0]).Int32("last", inst.ReactionOff[n]).Int("reactions", nr).
+			Errorf("chatview: ReactionOff span does not match reactions length")
 	}
 	for i := range n {
 		if inst.ReactionOff[i] > inst.ReactionOff[i+1] {
-			return fmt.Errorf("chatview: ReactionOff is not monotone at message %d", i)
+			return eb.Build().Int("message", i).
+				Errorf("chatview: ReactionOff is not monotone")
 		}
 	}
 	return nil

@@ -237,7 +237,7 @@ func (inst *App) copyToClipboard(text string) {
 		return
 	}
 	go func() {
-		_, err := bus.Request(inst.ioCtx, clipboardbroker.SubjectWrite, []byte(text))
+		_, err := clipboardbroker.Write(inst.ioCtx, bus, clipboardbroker.Payload{Text: text, Source: "regex_explorer.expr"})
 		inst.mu.Lock()
 		inst.copied, inst.copyErr = text, ""
 		if err != nil {

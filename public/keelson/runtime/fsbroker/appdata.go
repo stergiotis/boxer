@@ -17,7 +17,6 @@ package fsbroker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -28,6 +27,7 @@ import (
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
@@ -166,7 +166,7 @@ func (inst *Service) appDataDir(appId app.AppIdT) (dir string, err error) {
 	segs := strings.Split(string(appId), "/")
 	for _, s := range segs {
 		if s == "" || strings.HasPrefix(s, ".") || strings.HasPrefix(s, "@") || strings.ContainsAny(s, "\\\x00") {
-			err = fmt.Errorf("app id %q does not name a data area", appId)
+			err = eb.Build().Str("appId", string(appId)).Errorf("app id does not name a data area")
 			return
 		}
 	}
@@ -220,7 +220,7 @@ func (inst *Service) appData(sender app.AppIdT, op string, payload []byte) (r Ap
 		return
 	}
 	if !ValidAppDataName(req.Name) {
-		err = fmt.Errorf("%q is not a data area file name", req.Name)
+		err = eb.Build().Str("name", req.Name).Errorf("not a data area file name")
 		return
 	}
 	path := filepath.Join(dir, req.Name)
@@ -250,7 +250,7 @@ func (inst *Service) appData(sender app.AppIdT, op string, payload []byte) (r Ap
 		}
 	case AppDataOpWrite:
 		if int64(len(req.Data)) > maxWrite {
-			err = fmt.Errorf("write exceeds max write size (%d bytes)", maxWrite)
+			err = eb.Build().Int64("maxWriteBytes", maxWrite).Errorf("write exceeds max write size")
 			return
 		}
 		if err = checkAppDataQuota(dir, req.Name, int64(len(req.Data)), false, maxDir); err != nil {
@@ -266,7 +266,7 @@ func (inst *Service) appData(sender app.AppIdT, op string, payload []byte) (r Ap
 			return
 		}
 		if curSize+int64(len(req.Data)) > maxWrite {
-			err = fmt.Errorf("file exceeds max write size (%d bytes)", maxWrite)
+			err = eb.Build().Int64("maxWriteBytes", maxWrite).Errorf("file exceeds max write size")
 			return
 		}
 		if err = checkAppDataQuota(dir, req.Name, int64(len(req.Data)), true, maxDir); err != nil {
@@ -286,7 +286,7 @@ func (inst *Service) appData(sender app.AppIdT, op string, payload []byte) (r Ap
 	case AppDataOpStat:
 		// A stat of a missing file is an answer, not a failure.
 	default:
-		err = fmt.Errorf("unsupported appdata op: %s", op)
+		err = eb.Build().Str("op", op).Errorf("unsupported appdata op")
 	}
 	if err != nil {
 		return
@@ -326,7 +326,7 @@ func checkAppDataQuota(dir string, targetName string, addBytes int64, isAppend b
 		}
 	}
 	if grow > 0 && total+grow > maxDir {
-		return fmt.Errorf("app data area exceeds quota (%d bytes)", maxDir)
+		return eb.Build().Int64("maxDirBytes", maxDir).Errorf("app data area exceeds quota")
 	}
 	return nil
 }
@@ -343,7 +343,7 @@ func readCapped(path string, max int64) (data []byte, err error) {
 	defer func() { _ = f.Close() }()
 	data, err = io.ReadAll(io.LimitReader(f, max+1))
 	if err == nil && int64(len(data)) > max {
-		data, err = nil, fmt.Errorf("file exceeds max read size (%d bytes)", max)
+		data, err = nil, eb.Build().Int64("maxReadBytes", max).Errorf("file exceeds max read size")
 	}
 	return
 }
@@ -462,9 +462,9 @@ func (inst *AppDataClient) request(ctx context.Context, op string, req AppDataRe
 	}
 	switch {
 	case r.NotExist && !r.Ok:
-		err = fmt.Errorf("fsbroker: appdata %s %q: %w", op, req.Name, fs.ErrNotExist)
+		err = eb.Build().Str("op", op).Str("name", req.Name).Errorf("fsbroker: appdata: %w", fs.ErrNotExist)
 	case !r.Ok:
-		err = fmt.Errorf("fsbroker: appdata %s %q: %s", op, req.Name, r.Reason)
+		err = eb.Build().Str("op", op).Str("name", req.Name).Errorf("fsbroker: appdata: %w", errors.New(r.Reason))
 	}
 	return
 }

@@ -2,7 +2,8 @@ package compiletime
 
 import (
 	"errors"
-	"fmt"
+
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // ErrAccumulator collects errors across code generation steps, tagging each
@@ -21,7 +22,7 @@ func (inst *ErrAccumulator) Merge(err error) {
 		return
 	}
 	if inst.Prefix != "" {
-		err = fmt.Errorf("%s: %w", inst.Prefix, err)
+		err = eb.Build().Str("prefix", inst.Prefix).Errorf("%s: %w", inst.Prefix, err) //boxer:lint disable=CS013 reason="ErrAccumulator's Error() contract prefixes rendered codegen diagnostics with inst.Prefix"
 	}
 	inst.errs = append(inst.errs, err)
 }

@@ -461,7 +461,7 @@ func renderRendered(ctx context.Context, ids *c.WidgetIdStack, doc *markdown.Doc
 		for _, act := range res.Actions {
 			text := act.Text
 			go func() {
-				_, _ = bus.Request(ctx, clipboardbroker.SubjectWrite, []byte(text))
+				_, _ = clipboardbroker.Write(ctx, bus, clipboardbroker.Payload{Text: text, Source: "helphost.code"})
 			}()
 		}
 		for _, l := range res.Links {
