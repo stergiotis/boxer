@@ -287,13 +287,14 @@ func TestAttrSummary(t *testing.T) {
 
 // tsDictCol builds a one-row Dictionary(Timestamp[ms]) holding one value —
 // the shape a low-cardinality leeway datetime column arrives as.
-func tsDictCol(mem memory.Allocator, v int64) arrow.Array {
+func tsDictCol(t *testing.T, mem memory.Allocator, v int64) arrow.Array {
+	t.Helper()
 	dt := &arrow.DictionaryType{
 		IndexType: arrow.PrimitiveTypes.Int32,
 		ValueType: &arrow.TimestampType{Unit: arrow.Millisecond, TimeZone: "UTC"},
 	}
 	b := array.NewDictionaryBuilder(mem, dt).(*array.TimestampDictionaryBuilder)
-	b.Append(arrow.Timestamp(v))
+	require.NoError(t, b.Append(arrow.Timestamp(v)))
 	return b.NewArray()
 }
 
@@ -393,7 +394,7 @@ func TestDetectTemporalRangeFailSafe(t *testing.T) {
 func TestDetectTemporalDictionaryAndFixedList(t *testing.T) {
 	mem := memory.NewGoAllocator()
 
-	recD, schemaD := oneRowRec("seen", tsDictCol(mem, 1_700_000_000_000))
+	recD, schemaD := oneRowRec("seen", tsDictCol(t, mem, 1_700_000_000_000))
 	gotD, _ := detectTemporalAttrs(recD, schemaD, 0, nil)
 	require.Len(t, gotD, 1, "dictionary(Timestamp) is temporal by resolved value type")
 	require.Equal(t, []int64{1_700_000_000_000}, gotD[0].points)

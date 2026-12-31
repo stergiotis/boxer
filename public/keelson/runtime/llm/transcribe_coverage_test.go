@@ -126,7 +126,7 @@ func TestATranscriptionIsCancelledTimedAndBounded(t *testing.T) {
 	<-b.started
 	assert.WithinDuration(t, soon, b.deadline, time.Second, "the caller's deadline")
 	dcancel()
-	<-errc
+	require.ErrorIs(t, <-errc, context.Canceled)
 
 	short := &blockingTranscriber{}
 	scfg := Config{Transcribe: TranscribeConfig{Endpoint: "http://127.0.0.1:8000/v1", Model: "whisper", Client: short, Timeout: 50 * time.Millisecond}}

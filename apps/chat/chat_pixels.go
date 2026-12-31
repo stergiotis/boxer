@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
@@ -318,7 +319,9 @@ func (inst *coordinator) viewImage(ctx context.Context, o toolOrigin, args toolA
 	fail := func(reason string) (string, string) {
 		o.call.refuse(reason)
 		d.Decision, d.DecidedBy, d.Reason = agent.DisclosureRefused, agent.DecidedByChat, reason
-		inst.disclose(ctx, o, d)
+		if err := inst.disclose(ctx, o, d); err != nil {
+			log.Warn().Err(err).Str("conversation", inst.conversation).Str("image", d.Image).Msg("chat: pixel refusal disclosure was not recorded")
+		}
 		return "error: " + reason, name + ": " + reason
 	}
 	if p.level == agent.PixelsNone {
@@ -373,14 +376,18 @@ func (inst *coordinator) viewImage(ctx context.Context, o toolOrigin, args toolA
 		case verdict == pixelDeclined:
 			o.call.refuse("declined")
 			d.Decision, d.DecidedBy = agent.DisclosureDeclined, agent.DecidedByPerson
-			inst.disclose(ctx, o, d)
+			if err := inst.disclose(ctx, o, d); err != nil {
+				log.Warn().Err(err).Str("conversation", inst.conversation).Str("image", d.Image).Msg("chat: pixel decline disclosure was not recorded")
+			}
 			return marshal(viewResult{Name: e.name, Status: "declined", Then: "the person declined to show you this screenshot; do not ask for it again unless they say so"}),
 				name + " · declined · " + e.name
 		case verdict == pixelStopped:
 			// The person stopped the turn: declined, and the trail says how.
 			d.Decision, d.DecidedBy, d.Reason = agent.DisclosureDeclined, agent.DecidedByPerson, "the turn was stopped"
 			// The turn's context is gone; the report must still reach the host.
-			inst.disclose(context.WithoutCancel(ctx), o, d)
+			if err := inst.disclose(context.WithoutCancel(ctx), o, d); err != nil {
+				log.Warn().Err(err).Str("conversation", inst.conversation).Str("image", d.Image).Msg("chat: pixel stop disclosure was not recorded")
+			}
 			return marshal(viewResult{Name: e.name, Status: "declined", Then: "the turn was stopped before the person decided"}),
 				name + " · stopped · " + e.name
 		case verdict == pixelRefused:

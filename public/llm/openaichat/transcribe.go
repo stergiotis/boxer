@@ -248,16 +248,16 @@ func EncodeTranscription(req TranscriptionRequest, stream bool) (contentType str
 	// until it occurs in none of it (RFC 2046 §5.1.1).
 	h := blake3.New(32, nil)
 	for _, f := range fields {
-		h.Write([]byte(f.name))
-		h.Write([]byte{0})
-		h.Write([]byte(f.value))
-		h.Write([]byte{0})
+		_, _ = h.Write([]byte(f.name))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(f.value))
+		_, _ = h.Write([]byte{0})
 	}
-	h.Write([]byte(fileName))
-	h.Write([]byte{0})
-	h.Write([]byte(mediaType))
-	h.Write([]byte{0})
-	h.Write(req.Audio)
+	_, _ = h.Write([]byte(fileName))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(mediaType))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(req.Audio)
 	boundary := pickBoundary(h.Sum(nil), func(b string) bool {
 		return bytes.Contains(req.Audio, []byte(b)) || fieldsContain(fields, b)
 	})

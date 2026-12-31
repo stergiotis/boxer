@@ -30,7 +30,7 @@ ec_out=$(go tool github.com/kisielk/errcheck -tags "$tags" \
         'fmt.Fprintf' 'fmt.Fprintln' 'fmt.Fprint' \
         '(*strings.Builder).WriteString' '(*strings.Builder).WriteByte' '(*strings.Builder).WriteRune' \
         '(*bytes.Buffer).WriteString' '(*bytes.Buffer).WriteByte' '(*bytes.Buffer).Write') \
-    ./... 2>&1 | grep -v '\.out\.go:' | grep -v '\.gen\.go:' || true)
+    ./... 2>&1 | grep -v '\.out\.go:' | grep -v '\.gen\.go:' | grep -vE '^go: (downloading|finding) ' || true)
 # "path:line:col:<TAB>call" -> "path: call": the baseline keys a finding by
 # file and the unchecked call, so unrelated edits do not move it.
 findings=$(mktemp)

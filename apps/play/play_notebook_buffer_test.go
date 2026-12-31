@@ -52,7 +52,7 @@ func TestLoadReadsANotebookAsItsBuffer(t *testing.T) {
 
 	src, err := fixture.FS().Open(fixture.Name)
 	require.NoError(t, err)
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	var body strings.Builder
 	buf := make([]byte, 4096)
 	for {

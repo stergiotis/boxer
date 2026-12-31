@@ -661,7 +661,7 @@ func TestHandoverWithoutABusFailsCleanly(t *testing.T) {
 	inst.runPending()
 	require.NoError(t, inst.err)
 
-	inst.requestHandover()
+	require.Error(t, inst.requestHandover())
 	busy, note := inst.handoverState()
 	assert.False(t, busy, "the busy flag must clear even on the failure path")
 	assert.Empty(t, note)

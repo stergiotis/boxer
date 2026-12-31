@@ -90,7 +90,7 @@ func TestMapRasterLive(t *testing.T) {
 		if ferr != nil {
 			t.Fatalf("create png: %v", ferr)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		if encErr := png.Encode(f, img); encErr != nil {
 			t.Fatalf("encode png: %v", encErr)
 		}

@@ -129,7 +129,7 @@ func (inst *App) pollSnapshotImages() (busy bool) {
 		clear(s.wanted)
 		s.inflight = refs
 		s.jobKey = s.key + "\x00" + strings.Join(refs, "\x00")
-		s.job.Demand(s.jobKey, func(ctx context.Context) (map[string]decodedImage, error) {
+		_, _, _, _ = s.job.Demand(s.jobKey, func(ctx context.Context) (map[string]decodedImage, error) {
 			return s.read(ctx, refs), nil
 		})
 	}
