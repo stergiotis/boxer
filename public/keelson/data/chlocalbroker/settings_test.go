@@ -31,11 +31,13 @@ func TestSettingsPrelude(t *testing.T) {
 		"max_execution_time":   "5.5",
 		"max_threads":          "2",
 		"max_block_size":       "4096",
+		"max_query_size":       "1048576",
 	})
 	require.NoError(t, err)
 	assert.Equal(t,
 		"SET max_block_size = 4096;\n"+
 			"SET max_execution_time = 5.5;\n"+
+			"SET max_query_size = 1048576;\n"+
 			"SET max_result_rows = 100;\n"+
 			"SET max_threads = 2;\n"+
 			"SET result_overflow_mode = 'break';\n"+
@@ -49,6 +51,7 @@ func TestSettingsPrelude(t *testing.T) {
 		{"readonly": "1; DROP TABLE t"},
 		{"max_threads": "0"},
 		{"max_block_size": "-1"},
+		{"max_query_size": "0"},
 		{"max_result_rows": "-5"},
 		{"max_execution_time": "NaN"},
 		{"result_overflow_mode": "evil"},

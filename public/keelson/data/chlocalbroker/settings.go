@@ -41,7 +41,7 @@ func settingsPrelude(settings map[string]string) (prelude string, err error) {
 				return "", err
 			}
 			readonly = "SET readonly = " + v + ";\n"
-		case "max_threads", "max_block_size":
+		case "max_threads", "max_block_size", "max_query_size":
 			n, perr := strconv.ParseUint(v, 10, 64)
 			if perr != nil || n == 0 {
 				err = eb.Build().Str("setting", k).Str("value", v).Errorf("chlocalbroker: setting must be a positive integer")
