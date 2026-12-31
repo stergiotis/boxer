@@ -5,9 +5,9 @@
 // host pushes the selection onto a queue (PushSelection) before it opens or
 // raises the window.
 //
-// caps.go holds the capabilities, capinspector_page.go the window's panes,
+// capinspector_caps.go holds the capabilities, capinspector_page.go the window's panes,
 // capinspector_uses.go who uses what, capinspector_schema.go the stored tables
-// and archgraph.go the diagram.
+// and capinspector_archgraph.go the diagram.
 package capinspector
 
 import (

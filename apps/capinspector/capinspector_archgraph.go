@@ -1,6 +1,6 @@
 package capinspector
 
-// archgraph.go renders the diagram of the Wiring tab through the layeredgraph
+// capinspector_archgraph.go renders the diagram of the Wiring tab through the layeredgraph
 // widget (ADR-0069): the App root over one card per capability, each card a
 // row node listing the capability's backends. Graphviz `dot`, in-process
 // (cgo-free WASM via goccyengine), sizes the cards; packArchGrid places them

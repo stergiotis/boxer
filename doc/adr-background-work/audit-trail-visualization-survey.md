@@ -509,7 +509,7 @@ an IANA zone on the wire
   Fetching is "manual-plus-on-reveal".
 - **Others, one line each.** `capinspector` paints a private 30-bucket
   sparkline strip of bus-audit records per capability
-  ([audit_sparkline.go](../../apps/capinspector/audit_sparkline.go)) — the
+  ([capinspector_audit_sparkline.go](../../apps/capinspector/capinspector_audit_sparkline.go)) — the
   only activity-over-time strip in the tree, and app-private. `watchbill`
   shows one job's trail from `keelson('watchbill_event')`
   ([watchbill.go](../../apps/watchbill/watchbill.go)). `tally` shows a

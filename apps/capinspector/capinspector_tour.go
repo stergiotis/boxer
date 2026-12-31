@@ -91,7 +91,7 @@ func capTourRenderStateful(ids *c.WidgetIdStack, state any) {
 }
 
 // seedTourBackends marks one effective backend per cap, mirroring the carousel's
-// boot-time SetActiveBackend calls (active_backends.go) so the diagram
+// boot-time SetActiveBackend calls (capinspector_active_backends.go) so the diagram
 // shows them running.
 func seedTourBackends() {
 	SetActiveBackend(CapRun, "runinfo")

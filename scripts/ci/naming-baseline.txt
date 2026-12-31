@@ -19,13 +19,6 @@
 # Out-of-scope (not audited): experiments/*, scripts/dev/*, attic/,
 # *.out.go, *.gen.go.
 
-# N7 — capinspector pre-dates the prefix mandate.
-app-prefix:apps/capinspector/active_backends.go
-app-prefix:apps/capinspector/archgraph.go
-app-prefix:apps/capinspector/audit_counters.go
-app-prefix:apps/capinspector/audit_sparkline.go
-app-prefix:apps/capinspector/caps.go
-
 # N1 — camelCase Go file name (the `findAnchor` package's command file).
 # Folds naturally into the N6 package rename below when findAnchor is
 # next touched.
