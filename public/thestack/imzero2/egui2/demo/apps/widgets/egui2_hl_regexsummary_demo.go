@@ -19,8 +19,8 @@ import (
 // pattern + compile-status dot) paired with the standard
 // inspector.AnchorToggle (ADR-0046). Clicking the toggle on any row
 // opens its inspector window — a draggable c.Window hosting the full
-// regex_explorer body (cheatsheet, pattern/haystack/multi inputs,
-// Test/List/Replace tabs, status bar). The bezier tether mirrors
+// regex_explorer body (the pattern, the text with its matches marked, the
+// result tabs, the status row). The bezier tether mirrors
 // distsummary's visual language so the link between source row and
 // floating inspector reads at a glance.
 //

@@ -9,9 +9,9 @@
 //     regexsummary instance carries the toggle by default; there is no
 //     opt-in.
 //   - Level 2 (inspector window): a draggable [c.Window] containing the
-//     full [regex_explorer] body (cheatsheet panel, pattern + haystack +
-//     multi-pattern inputs, Test / List / Replace tabs, bottom status
-//     bar) plus the standard [inspector.ProvenanceChip]. Opened by
+//     full [regex_explorer] body (the pattern and the text with its
+//     matches marked, the result tabs of the Regex and Advanced modes, the
+//     status row) plus the standard [inspector.ProvenanceChip]. Opened by
 //     clicking the toggle and closed by clicking it again or the
 //     window's title-bar X. A bezier connector (via
 //     [inspector.AnchorTether]) visually tethers the toggle to the
@@ -25,8 +25,8 @@
 // same place as the rest of the inspector infrastructure (ADR-0046).
 //
 // The host owns everything that survives a frame: the pinned open/closed
-// flag, the lazily-constructed [regex_explorer.EmbeddedApp] and the last
-// seeded pattern live in a [State] the host holds and passes on every
+// flag and the lazily-constructed [regex_explorer.EmbeddedApp] live in a
+// [State] the host holds and passes on every
 // [Render]. Ids are the host's [c.WidgetIdStack] under a ScopeKey, so two
 // summaries in one host differ by ScopeKey alone and a row of them is a
 // per-row IdScope away.
@@ -34,7 +34,7 @@
 // BusI handoff: the optional [Input.Bus] attaches a clickhouse-local-capable
 // BusI (typically the host's MountContext.Bus()) to the embedded explorer;
 // when no bus is attached the inspector falls back to the Go-side preview
-// only and CH-backed tabs surface a clear "no bus attached" error.
+// only and what needs ClickHouse says that it cannot be reached.
 package regexsummary
 
 import (
@@ -67,8 +67,7 @@ const defaultPatternMaxLen = 32
 // first-open envelope. The values match [regex_explorer.manifest]'s
 // SurfaceHints (1100×720) so the embedded body sits in roughly the
 // same envelope it gets when launched as a standalone window — the
-// cheatsheet + tabbed body need this much horizontal width to look
-// uncramped.
+// tabbed body needs this much horizontal width to look uncramped.
 const (
 	defaultPopupW float32 = 1100
 	defaultPopupH float32 = 720
@@ -83,8 +82,7 @@ const defaultScopeKey = "regexsummary"
 var ErrNeedsIdsAndState = errors.New("regexsummary: Input.Ids and Input.State are required")
 
 // State is the host-owned part of one summary that survives a frame: the
-// inspector's open flag, the embedded explorer and what it was last seeded
-// with. The zero value is a closed inspector. Hold one per summary — two
+// inspector's open flag and the embedded explorer. The zero value is a closed inspector. Hold one per summary — two
 // summaries sharing a State share an inspector.
 //
 // The embedded explorer is lazily allocated on the first false→true
@@ -101,9 +99,10 @@ type State struct {
 	// title-bar X writes it back through an R10 databinding.
 	Pinned bool
 
-	embedded       *regex_explorer.EmbeddedApp
-	lastSeededPat  string
-	seededAtLeast1 bool
+	embedded *regex_explorer.EmbeddedApp
+	// open is Pinned as of the last Render. The toggle, the title-bar X and
+	// the host all write Pinned, so an opening is seen by comparing.
+	open bool
 }
 
 // Input is one frame's declaration of the summary.
@@ -125,7 +124,7 @@ type Input struct {
 	// Bus, when non-nil, is forwarded to the embedded explorer so its
 	// clickhouse-local queries route through the host's bus client. nil
 	// falls back to [runtimeapp.NoopBus] (the Go-side preview still works;
-	// CH-backed tabs surface a clear "no bus attached" error).
+	// what needs ClickHouse says that it cannot be reached).
 	Bus runtimeapp.BusI
 	// Provenance, when non-zero, renders the standard
 	// [inspector.ProvenanceChip] at the top of the inspector window so
@@ -152,7 +151,7 @@ type Input struct {
 	// shows it, collapsing the row to icon + dot + toggle); HideStatusDot
 	// drops the compile-status dot. The status is Go's [regexp.Compile];
 	// CH-side compile errors (rare — RE2 in Go and libre2 in CH almost
-	// always agree, see [regex_explorer]'s SD1 tripwire) are not
+	// always agree; the inspector shows ClickHouse's own verdict) are not
 	// reflected here.
 	HideIcon      bool
 	HidePattern   bool
@@ -202,7 +201,6 @@ func (in Input) render() (res Result) {
 	// The tether infrastructure keys its rect captures by a string; it is
 	// derived from this scope's id so two summaries never share a slot.
 	tether := inspector.NewAnchorTether(ids.PrepareStr("tether").Derive())
-	wasPinned := st.Pinned
 	for range c.Horizontal().KeepIter() {
 		in.renderLevel1Atoms()
 		// The toggle is named after the window it opens, so a driver finds
@@ -211,6 +209,8 @@ func (in Input) render() (res Result) {
 		tether.CaptureToggle()
 	}
 
+	opening := st.Pinned && !st.open
+	st.open = st.Pinned
 	if !st.Pinned {
 		return
 	}
@@ -221,13 +221,9 @@ func (in Input) render() (res Result) {
 	// starts mirrored to the host pattern, intra-session edits stay
 	// local. Subsequent frames within the same open session do not
 	// reseed.
-	if !wasPinned || !st.seededAtLeast1 {
+	if opening {
 		in.ensureEmbedded()
-		if !st.seededAtLeast1 || in.Pattern != st.lastSeededPat {
-			st.embedded.SetPattern(in.Pattern)
-			st.lastSeededPat = in.Pattern
-			st.seededAtLeast1 = true
-		}
+		st.embedded.SetPattern(in.Pattern)
 	}
 	// Bus may change across frames (e.g. host re-mounted with a new
 	// bus); push it through on every open frame so the embedded

@@ -105,7 +105,26 @@ func TestRenderHeadless(t *testing.T) {
 	res = Render(Input{Ids: ids, ScopeKey: "t", Pattern: `\w+`, State: &st})
 	require.NoError(t, res.Err)
 	assert.NotNil(t, st.embedded, "an open inspector allocates its explorer")
-	assert.Equal(t, `\w+`, st.lastSeededPat)
 	assert.ErrorIs(t, Render(Input{Pattern: "x"}).Err, ErrNeedsIdsAndState)
 	assert.Equal(t, 0, ids.Depth(), "the id stack is left balanced")
+}
+
+// Every opening starts from the host's pattern, whoever closed the window and
+// whether or not the host's pattern changed; while it is open, what the
+// person typed stays.
+func TestEveryOpeningStartsFromTheHostsPattern(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	ids := c.NewWidgetIdStack()
+	st := State{Pinned: true}
+	frame := func() { require.NoError(t, Render(Input{Ids: ids, ScopeKey: "t", Pattern: "host", State: &st}).Err) }
+	frame()
+	assert.Equal(t, "host", st.embedded.Pattern())
+	st.embedded.SetPattern("edited")
+	frame()
+	assert.Equal(t, "edited", st.embedded.Pattern())
+	st.Pinned = false
+	frame()
+	st.Pinned = true
+	frame()
+	assert.Equal(t, "host", st.embedded.Pattern())
 }
