@@ -300,7 +300,7 @@ func (inst *PlayLauncher) Manifest() (m app.Manifest) {
 			{
 				Pattern:   regexsummary.ChLocalCapPattern,
 				Direction: app.CapDirectionPub,
-				Reason:    "gloss/regexp's block face embeds the regex explorer, whose match, list and replace tabs run on clickhouse-local (ADR-0186 Update 2026-09-03)",
+				Reason:    "gloss/regexp's block face embeds the regex explorer, which asks clickhouse-local whether it accepts the pattern and what its functions return (ADR-0186 Update 2026-09-03)",
 			},
 			clipboardbroker.WriteCap("Copy buttons: the Definition pane's SQL fences and gloss/taggedid's block face (ADR-0026 Update 2026-05-30)"),
 			audioout.OpenCap("play a recording held in a cell: the audio/wav gloss's block face (ADR-0245 §SD6, ADR-0372)"),
