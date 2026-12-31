@@ -19,7 +19,7 @@ func cardsRecord(t *testing.T, mem memory.Allocator, cards ...uint64) arrow.Reco
 	lb := b.Field(0).(*array.ListBuilder)
 	lb.Append(true)
 	lb.ValueBuilder().(*array.Uint64Builder).AppendValues(cards, nil)
-	return b.NewRecord()
+	return b.NewRecordBatch()
 }
 
 // Regression: an accel reused across records kept the previous record's

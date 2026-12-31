@@ -289,7 +289,6 @@ func (inst *RetainedFffiBuilder) SendIntermediate() {
 	}
 	defer inst.putInPool()
 	currentFffiErrorHandler(currentFffiVar.SendIntermediate(inst.builder.buf.Bytes()))
-	return
 }
 func (inst *RetainedFffiHolder) SyncRetained() {
 	currentFffiErrorHandler(currentFffiVar.SyncRetained(uint64(inst.retainedElementId), inst.content))

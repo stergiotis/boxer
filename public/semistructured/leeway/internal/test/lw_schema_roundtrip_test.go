@@ -12,6 +12,7 @@ import (
 
 	canonicaltypes2 "github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	common2 "github.com/stergiotis/boxer/public/semistructured/leeway/common"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/common/sample"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl/clickhouse"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/encodingaspects"
@@ -68,7 +69,7 @@ func TestSimpleRoundtrip(t *testing.T) {
 			tblDesc1.DictionaryEntry.Name = ""
 			tblDesc1.DictionaryEntry.Comment = ""
 		default:
-			tblDesc1, err = common2.GenerateSampleTableDesc(rnd, nil, nil)
+			tblDesc1, err = sample.GenerateSampleTableDesc(rnd, nil, nil)
 		}
 		require.NoError(t, err)
 		err = validator.ValidateTable(&tblDesc1)
@@ -228,7 +229,7 @@ func TestTableOpsRoundtrip(t *testing.T) {
 			tblDesc1.DictionaryEntry.Name = ""
 			tblDesc1.DictionaryEntry.Comment = ""
 		default:
-			tblDesc1, err = common2.GenerateSampleTableDesc(rnd, acceptCanonicalType, acceptEncodingAspect)
+			tblDesc1, err = sample.GenerateSampleTableDesc(rnd, acceptCanonicalType, acceptEncodingAspect)
 		}
 		require.NoError(t, err)
 		err = validator.ValidateTable(&tblDesc1)
@@ -268,7 +269,7 @@ func TestIntermediateRoundtrip(t *testing.T) {
 			tblDesc1.DictionaryEntry.Name = ""
 			tblDesc1.DictionaryEntry.Comment = ""
 		default:
-			tblDesc1, err = common2.GenerateSampleTableDesc(rnd, acceptCanonicalType, acceptEncodingAspect)
+			tblDesc1, err = sample.GenerateSampleTableDesc(rnd, acceptCanonicalType, acceptEncodingAspect)
 		}
 		require.NoError(t, err)
 		err = validator.ValidateTable(&tblDesc1)
@@ -319,7 +320,7 @@ func TestNamingConventionRoundtrip(t *testing.T) {
 			tblDesc1.DictionaryEntry.Name = ""
 			tblDesc1.DictionaryEntry.Comment = ""
 		default:
-			tblDesc1, err = common2.GenerateSampleTableDesc(rnd, acceptCanonicalType, acceptEncodingAspect)
+			tblDesc1, err = sample.GenerateSampleTableDesc(rnd, acceptCanonicalType, acceptEncodingAspect)
 		}
 		require.NoError(t, err)
 		err = validator.ValidateTable(&tblDesc1)

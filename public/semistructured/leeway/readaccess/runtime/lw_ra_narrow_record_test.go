@@ -21,7 +21,7 @@ func oneColumnRecord(t *testing.T) arrow.RecordBatch {
 	b := array.NewRecordBuilder(memory.DefaultAllocator, schema)
 	defer b.Release()
 	b.Field(0).(*array.Uint64Builder).Append(42)
-	rec := b.NewRecord()
+	rec := b.NewRecordBatch()
 	t.Cleanup(rec.Release)
 	return rec
 }

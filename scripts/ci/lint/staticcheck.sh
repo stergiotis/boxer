@@ -70,8 +70,8 @@ if [ -n "$sc_skip" ]; then
     printf '%s\n' "$sc_skip" | sed 's/^/  /'
 fi
 sc_out=$(go tool honnef.co/go/tools/cmd/staticcheck -tags "$tags" \
-    -checks "all,-ST1000,-ST1003,-ST1005,-ST1016,-ST1020,-ST1021,-ST1022,-S1023,-SA4011,-SA1019" \
-    "${sc_pkgs[@]}" 2>&1 | grep -v '\.out\.go:' | grep -v '\.gen\.go:' || true)
+    -checks "all,-ST1000,-ST1003,-ST1005,-ST1016,-ST1020,-ST1021,-ST1022,-SA1019" \
+    "${sc_pkgs[@]}" 2>&1 | grep -v '\.out\.go:' | grep -v '\.gen\.go:' | grep -vE '^go: (downloading|finding) ' || true)
 if printf '%s' "$sc_out" | grep -q '^panic:'; then
     echo "DID NOT RUN — staticcheck aborted, no analysis was performed:"
     printf '%s' "$sc_out" | grep -m1 '^panic:' | sed 's/^/  /'

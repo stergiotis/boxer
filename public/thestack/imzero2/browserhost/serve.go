@@ -75,16 +75,16 @@ func Serve(ctx context.Context, cfg ServeConfig, logger zerolog.Logger) (err err
 	// /ch/<rest> → ChURL's path joined with <rest>; the query string and
 	// the body pass through, the Host header becomes the endpoint's.
 	proxy := &httputil.ReverseProxy{
-		Director: func(r *http.Request) {
-			rest := strings.TrimPrefix(r.URL.Path, "/ch")
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			rest := strings.TrimPrefix(pr.In.URL.Path, "/ch")
 			if rest == "" {
 				rest = "/"
 			}
-			r.URL.Scheme = target.Scheme
-			r.URL.Host = target.Host
-			r.URL.Path = strings.TrimSuffix(target.Path, "/") + rest
-			r.URL.RawPath = ""
-			r.Host = target.Host
+			pr.Out.URL.Scheme = target.Scheme
+			pr.Out.URL.Host = target.Host
+			pr.Out.URL.Path = strings.TrimSuffix(target.Path, "/") + rest
+			pr.Out.URL.RawPath = ""
+			pr.Out.Host = target.Host
 		},
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, e error) {

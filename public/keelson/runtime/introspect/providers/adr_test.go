@@ -115,7 +115,7 @@ func readOneArrowRecord(t *testing.T, path string) arrow.RecordBatch {
 	defer func() { _ = f.Close() }()
 	r, err := ipc.NewFileReader(f, ipc.WithAllocator(memory.DefaultAllocator))
 	require.NoError(t, err)
-	rec, err := r.Record(0)
+	rec, err := r.RecordBatch(0)
 	require.NoError(t, err)
 	rec.Retain()
 	require.NoError(t, r.Close())

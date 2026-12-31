@@ -177,10 +177,10 @@ func (inst *runsHistoryDriver) maybeRefreshOnReveal() {
 
 // snapshot returns the render-thread view. The rows slice is replaced,
 // never mutated, by refresh — reading it without copying is safe.
-func (inst *runsHistoryDriver) snapshot() (rows []queryrunfacts.HistoryRow, err error, inFlight bool, fetched bool, asOf time.Time, capture queryrunfacts.CaptureStatus) {
+func (inst *runsHistoryDriver) snapshot() (rows []queryrunfacts.HistoryRow, inFlight bool, fetched bool, asOf time.Time, capture queryrunfacts.CaptureStatus, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	return inst.rows, inst.err, inst.inFlight, inst.fetched, inst.asOf, inst.capture
+	return inst.rows, inst.inFlight, inst.fetched, inst.asOf, inst.capture, inst.err
 }
 
 // captureLine says what the server reports about the capture pipeline, so
@@ -287,7 +287,7 @@ func (inst *PlayApp) renderRecordedRuns() {
 	ids := inst.ids
 	for range c.IdScope(ids.PrepareStr("recorded-runs")) {
 		c.Separator().Send()
-		rows, fetchErr, inFlight, fetched, asOf, capture := d.snapshot()
+		rows, inFlight, fetched, asOf, capture, fetchErr := d.snapshot()
 		for range c.Horizontal().KeepIter() {
 			for rt := range c.RichTextLabel("Recorded runs") {
 				rt.Strong()

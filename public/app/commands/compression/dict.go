@@ -316,21 +316,18 @@ func NewDictCommand() *cli.Command {
 					code, nBits = fibonaccicode.EncodeFibonacciCode(rank)
 					return
 				})
-				break
 			case "binary":
 				h.CalcCodewords(func(rank uint64, total uint64) (code uint64, nBits int) {
 					nBits = int(math.Ceil(math.Log2(float64(total))))
 					code = rank
 					return
 				})
-				break
 			case "unary":
 				h.CalcCodewords(func(rank uint64, total uint64) (code uint64, nBits int) {
 					nBits = int(rank)
 					code = (uint64(1) << (rank + 1)) - 1
 					return
 				})
-				break
 			default:
 				return errors.New("unkown encoding")
 			}
@@ -341,12 +338,10 @@ func NewDictCommand() *cli.Command {
 				for s, n := range h.Codewords() {
 					_, _ = fmt.Fprintf(os.Stdout, "%s\t%s\n", s, n)
 				}
-				break
 			case "freq":
 				for s, n := range h.Frequency() {
 					_, _ = fmt.Fprintf(os.Stdout, "%s\t%d\n", s, n)
 				}
-				break
 			case "stat":
 				{
 					totalBits := 0
@@ -369,7 +364,6 @@ func NewDictCommand() *cli.Command {
 					meanBitsPerCharacter := float64(totalBits) / float64(totalCharacters)
 					log.Info().Float64("62BitReach", 62.0/meanBitsPerCharacter).Bool("lowercase", lowercase).Str("encoding", encoding).Int("nGramN", nGramN).Float64("binaryEncodingBitsPerCharacter", binaryEncodingBitsPerCharacter).Int("alphabetSize", alphabetSize).Int("totalBits", totalBits).Int("totalCharacters", totalCharacters).Float64("meanBitsPerCharacter", meanBitsPerCharacter).Msg("statistics")
 				}
-				break
 			}
 
 			return nil

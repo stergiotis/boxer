@@ -202,14 +202,11 @@ func (inst *ParseTreeSerializer) serializeNode(out io.StringWriter, t antlr.Tree
 				return
 			}
 		}
-
-		break
 	case antlr.ErrorNode:
 		_, err = out.WriteString(fmt.Sprintf("%+v", t2))
 		if err != nil {
 			return
 		}
-		break
 	case antlr.TerminalNode:
 		symb := t2.GetSymbol()
 		if symb != nil {

@@ -19,7 +19,6 @@ func addString(manip *common.TableManipulator) {
 		common.MembershipSpecMixedLowCardVerbatimHighCardParameters,
 		"",
 		"")
-	return
 }
 func addText(manip *common.TableManipulator) {
 	hints := encodingaspects2.EncodeAspectsMustValidate(encodingaspects2.AspectHeavyGeneralCompression)

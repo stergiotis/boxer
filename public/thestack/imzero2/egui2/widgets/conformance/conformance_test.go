@@ -115,15 +115,24 @@ func loadPackages(t *testing.T, root string) (out []*pkg) {
 		rel, _ := filepath.Rel(root, dir)
 		rel = filepath.ToSlash(rel)
 		fset := token.NewFileSet()
-		pkgs, err := parser.ParseDir(fset, dir, func(fi fs.FileInfo) bool {
-			return !strings.HasSuffix(fi.Name(), "_test.go")
-		}, parser.ParseComments)
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatalf("%s: %v", rel, err)
 		}
-		for _, ap := range pkgs {
+		byPkg := map[string][]*ast.File{}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+				continue
+			}
+			f, err := parser.ParseFile(fset, filepath.Join(dir, entry.Name()), nil, parser.ParseComments)
+			if err != nil {
+				t.Fatalf("%s: %v", rel, err)
+			}
+			byPkg[f.Name.Name] = append(byPkg[f.Name.Name], f)
+		}
+		for _, files := range byPkg {
 			p := &pkg{rel: rel, fset: fset, types: map[string]*ast.TypeSpec{}}
-			for _, f := range ap.Files {
+			for _, f := range files {
 				p.files = append(p.files, f)
 				for _, imp := range f.Imports {
 					if strings.Trim(imp.Path.Value, `"`) == bindingsImportPath {

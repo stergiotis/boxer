@@ -119,7 +119,7 @@ func manifestsToArrowIPC(manifests []runtimeapp.Manifest) (buf []byte, err error
 		summary.Append(m.Summary)
 	}
 
-	rec := bldr.NewRecord()
+	rec := bldr.NewRecordBatch()
 	defer rec.Release()
 
 	var out bytes.Buffer

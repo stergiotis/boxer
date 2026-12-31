@@ -16,7 +16,7 @@ import (
 func waitFetched(t *testing.T, d *runsHistoryDriver) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		_, _, inFlight, fetched, _, _ := d.snapshot()
+		_, inFlight, fetched, _, _, _ := d.snapshot()
 		return fetched && !inFlight
 	}, 2*time.Second, 5*time.Millisecond)
 }
@@ -28,7 +28,7 @@ func TestRunsHistoryDriverFetchAndError(t *testing.T) {
 	}
 	d.refresh()
 	waitFetched(t, d)
-	rows, err, _, _, asOf, _ := d.snapshot()
+	rows, _, _, asOf, _, err := d.snapshot()
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, "q1", rows[0].QueryId)
@@ -39,10 +39,10 @@ func TestRunsHistoryDriverFetchAndError(t *testing.T) {
 	}
 	d.refresh()
 	require.Eventually(t, func() bool {
-		_, err, inFlight, _, _, _ := d.snapshot()
+		_, inFlight, _, _, _, err := d.snapshot()
 		return !inFlight && err != nil
 	}, 2*time.Second, 5*time.Millisecond)
-	_, err, _, _, _, _ = d.snapshot()
+	_, _, _, _, _, err = d.snapshot()
 	require.Contains(t, err.Error(), "table gone")
 }
 
@@ -80,7 +80,7 @@ func TestRunsHistoryDriverNilEndpoint(t *testing.T) {
 	require.Nil(t, d.fetch)
 	d.refresh()              // must not panic
 	d.maybeRefreshOnReveal() // must not panic
-	_, err, inFlight, fetched, _, _ := d.snapshot()
+	_, inFlight, fetched, _, _, err := d.snapshot()
 	require.NoError(t, err)
 	require.False(t, inFlight)
 	require.False(t, fetched)

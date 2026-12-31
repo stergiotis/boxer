@@ -44,7 +44,7 @@ func TestManifestsToArrowIPC_SchemaAndRowCount(t *testing.T) {
 	defer rdr.Release()
 
 	require.True(t, rdr.Next(), "expected at least one record")
-	rec := rdr.Record()
+	rec := rdr.RecordBatch()
 	assert.Equal(t, int64(2), rec.NumRows())
 	// 14 since ADR-0158 §SD8: `category` gave way to `topics` (a list) and
 	// `kind`, so the column count rose by one and positions after field 5
@@ -118,7 +118,7 @@ func TestManifestsToArrowIPC_LegacyCodeNullForUnmapped(t *testing.T) {
 	require.NoError(t, err)
 	defer rdr.Release()
 	require.True(t, rdr.Next())
-	rec := rdr.Record()
+	rec := rdr.RecordBatch()
 
 	legacy := rec.Column(2)
 	// example/no-code sorts before stergiotis/...widgets, so row 0 is

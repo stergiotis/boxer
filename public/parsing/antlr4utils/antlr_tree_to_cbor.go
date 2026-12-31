@@ -42,10 +42,8 @@ func (inst *AntlrTreeToCbor[E]) convert(parser antlr.Recognizer, tree antlr.Tree
 		b := eb.Build()
 		AddErrorNodeToCborBuilder(b, treet)
 		err = b.Errorf("tree contains error node")
-		break
 	case antlr.TerminalNode:
 		err = inst.convertTerminal(parser, treet)
-		break
 	default:
 		enc := inst.enc
 		n := tree.GetChildCount()
@@ -63,13 +61,10 @@ func (inst *AntlrTreeToCbor[E]) convert(parser antlr.Recognizer, tree antlr.Tree
 				if err != nil {
 					return
 				}
-				break
 			case antlr.TerminalNode:
 				t = -1
-				break
 			case antlr.RuleNode:
 				t = childt.GetRuleContext().GetRuleIndex()
-				break
 			default:
 				log.Warn().Type("child", child).Msg("unhandled antlr tree node type, skipping")
 				continue
@@ -119,7 +114,6 @@ func (inst *AntlrTreeToCbor[E]) convert(parser antlr.Recognizer, tree antlr.Tree
 				if err != nil {
 					return
 				}
-				break
 			default:
 				_, err = enc.EncodeArrayDefinite(uint64(l2))
 				if err != nil {

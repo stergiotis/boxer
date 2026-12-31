@@ -405,6 +405,7 @@ type stopState struct {
 }
 
 func stopWhenAnswered(s stopState) (v stopVerdictE, err error) {
+	v = stopVerdictContinue
 	if s.toolCalls == 0 {
 		v = stopVerdictAnswered
 	}
@@ -416,6 +417,7 @@ func stopWhenAnswered(s stopState) (v stopVerdictE, err error) {
 // choice (configureLastRound), so only a model that ignores tool_choice
 // gets here, and the calls are not made.
 func stopOnLastRoundCalls(s stopState) (v stopVerdictE, err error) {
+	v = stopVerdictContinue
 	if s.toolCalls > 0 && s.lastRound {
 		v = stopVerdictStopped
 	}

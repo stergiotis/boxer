@@ -3,7 +3,6 @@ package main
 import (
 	"math"
 	"sort"
-	"strings"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/membership"
@@ -36,8 +35,7 @@ const (
 // buffers across documents; the caller must consume `out` before the next
 // call.
 type shredder struct {
-	out  []shredded
-	path strings.Builder
+	out []shredded
 	// params for the path currently being walked.
 	params []int
 	// nulls counts values dropped because boxer.facts has no section that
