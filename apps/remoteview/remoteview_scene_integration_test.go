@@ -292,3 +292,44 @@ func TestTypingSurvivesAnotherViewer(t *testing.T) {
 	require.NoError(t, there.Idle(200*time.Millisecond))
 	require.Equal(t, "beforeAFTER", node(t, there, "the name field", input).Value)
 }
+
+// With the clipboard off, a copy on the host stays there and can be pasted
+// there, and the text from here cannot.
+func TestTheHostPastesItsOwnCopy(t *testing.T) {
+	t.Parallel()
+	remote := scenetest.Launch(t, scene.Spec{Launch: "hello", Size: "800x500", Env: map[string]string{"IMZERO2_HEADLESS_CODEC": "vp9"}})
+	input := func(n *carrierclient.TreeNode) bool { return n.Role == "text_input" }
+	field := node(t, remote.Client, "the name field", input)
+	_ = remote.Client.Close()
+	here := scenetest.Launch(t, scene.Spec{Launch: "remoteview", Size: "1100x760",
+		Env: map[string]string{"BOXER_REMOTEVIEW_ADDRESS": carrier(remote)}}).Client
+	node(t, here, "the picture", valued("800×500"))
+	choose(t, here, "Both ways", "Off")
+	require.NoError(t, here.ClickNode(node(t, here, "the switch", named("Control")).Id))
+	node(t, here, "control", valued("in control"))
+	screen := node(t, here, "the remote screen", named("Remote screen"))
+	require.NoError(t, here.ClickAt(screen.X+(field.X+field.W/2)*screen.W/800, screen.Y+(field.Y+field.H/2)*screen.H/500))
+	require.NoError(t, here.Idle(150*time.Millisecond))
+	paste := func() {
+		t.Helper()
+		require.NoError(t, here.PostControl(&carrierclient.SessionControl{Control: &carrierclient.SessionControl_Clipboard{
+			Clipboard: &carrierclient.ClipboardData{Text: "from here"}}}))
+		require.NoError(t, here.Idle(300*time.Millisecond))
+	}
+	require.NoError(t, here.PressKey("a", 2|16))
+	require.NoError(t, here.TypeText("own"))
+	paste()
+	node(t, here, "that it stayed", valued(noteKept))
+	require.NoError(t, here.PressKey("a", 2|16))
+	require.NoError(t, here.PressKey("c", 2|16))
+	require.NoError(t, here.Idle(500*time.Millisecond))
+	require.NoError(t, here.PressKey("End", 0))
+	paste()
+
+	there, err := carrierclient.Connect(carrierclient.Config{URL: remote.URL, Label: "another viewer", DecodesVideo: true})
+	require.NoError(t, err)
+	defer func() { _ = there.Close() }()
+	require.NoError(t, there.PostControl(&carrierclient.SessionControl{Control: &carrierclient.SessionControl_TakeSession{TakeSession: &carrierclient.TakeSession{}}}))
+	require.NoError(t, there.Idle(200*time.Millisecond))
+	require.Equal(t, "ownown", node(t, there, "the name field", input).Value)
+}

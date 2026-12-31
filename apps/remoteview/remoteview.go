@@ -42,6 +42,7 @@ const (
 type session struct {
 	watcher *carrierwatch.Watcher
 	scope   *lifetime.Scope
+	held    *hostCopy
 }
 
 // App is one window: an address, the session on it and the last picture.
@@ -170,12 +171,12 @@ func (inst *App) connect() {
 	inst.disconnect()
 	open, err := inst.opener(inst.target, imzero2env.HeadlessListen.Get())
 	var w *carrierwatch.Watcher
-	queue := make(copies, 1)
+	queue, held := make(copies, 1), &hostCopy{}
 	if err == nil {
 		w, err = carrierwatch.New(carrierwatch.Config{
 			Open: open, Final: streamegress.Final, DialTimeout: streamegress.ConnectBudget,
 			Label: "remote viewer", OnChange: hostwake.Wake, Logger: inst.log,
-			OnClipboard: func(text string) { inst.fromHost(queue, text) },
+			OnClipboard: func(text string) { inst.fromHost(held, queue, text) },
 		})
 	}
 	inst.refuse(err)
@@ -185,7 +186,7 @@ func (inst *App) connect() {
 	name := inst.target.endpoint
 	inst.problems.Clear(sourceSession)
 	inst.picture = nil
-	next := &session{watcher: w, scope: lifetime.New(inst.scope)}
+	next := &session{watcher: w, scope: lifetime.New(inst.scope), held: held}
 	started := next.scope.Go(func(work context.Context) {
 		if rErr := w.Run(work); rErr != nil {
 			inst.log.Info().Err(rErr).Str("endpoint", name).Msg("remoteview: the watch ended")

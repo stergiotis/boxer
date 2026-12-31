@@ -116,9 +116,14 @@ the next window. A stored value that a build does not know reads as *Off*.
   ([ADR-0317](./0317-clipboard-and-export-copy-by-reference-and-one-choke-point.md)),
   which records it with the remote screen as its source.
 
-The host has no clipboard of its own, so a paste there always takes the local
-text. Copying and pasting on the host itself therefore needs *Both ways*. A
-paste that the setting stops is said in the status row.
+The host has no clipboard of its own, so the window remembers the text last
+copied there, in memory and for one session, whatever the setting. A paste there
+takes it if the keyboard stayed on the remote screen since the copy, or if the
+setting keeps the local text here. Otherwise it takes the local text: what is
+copied elsewhere on this machine is not reported, and may be newer. The status
+row says when the setting stopped a paste or made it take the host's text. The
+desktop reports a paste only when its clipboard holds text, so one with an image
+or nothing on it pastes nothing.
 
 Copy and cut are sent as Ctrl+C and Ctrl+X; the host makes a copy or a cut of
 them again.

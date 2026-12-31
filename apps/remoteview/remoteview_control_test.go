@@ -47,7 +47,7 @@ func TestForwardKeepsTheOrderAndScalesPositions(t *testing.T) {
 		{Kind: c.InputAreaKindWheel, X: 1, Y: -2, Unit: 1, Modifiers: 2},
 		{Kind: c.InputAreaKindZoom, X: 1.5},
 		{Kind: c.InputAreaKindGone},
-	}, 2, 3, true))
+	}, 2, 3, &hostCopy{}, true))
 	require.Len(t, to.got, 9)
 	assert.True(t, to.event(t, 0).GetFocus().GetFocused())
 	assert.Equal(t, float32(20), to.event(t, 1).GetMouseMove().GetX())
@@ -71,7 +71,7 @@ func TestForwardKeepsTheOrderAndScalesPositions(t *testing.T) {
 
 func TestCopyAndCutAreTheirShortcutsAgain(t *testing.T) {
 	to := &recorder{}
-	forward(to, []c.InputAreaRow{{Kind: c.InputAreaKindCopy}, {Kind: c.InputAreaKindCut}}, 1, 1, false)
+	forward(to, []c.InputAreaRow{{Kind: c.InputAreaKindCopy}, {Kind: c.InputAreaKindCut}}, 1, 1, &hostCopy{}, false)
 	for i, name := range []string{"C", "X"} {
 		k := to.event(t, i).GetKey()
 		assert.Equal(t, name, k.GetKey())
@@ -80,16 +80,45 @@ func TestCopyAndCutAreTheirShortcutsAgain(t *testing.T) {
 	}
 }
 
-func TestAPasteStaysWhenItMust(t *testing.T) {
-	rows := func(text string) []c.InputAreaRow {
-		return []c.InputAreaRow{{Kind: c.InputAreaKindText, Text: "a"}, {Kind: c.InputAreaKindPaste, Text: text}, {Kind: c.InputAreaKindText, Text: "b"}}
+func TestWhatAPasteOnTheHostTakes(t *testing.T) {
+	focus := c.InputAreaRow{Kind: c.InputAreaKindFocus, Pressed: true}
+	long := strings.Repeat("p", carrierwatch.MaxPaste+1)
+	for name, tc := range map[string]struct {
+		copied string // on the host, before the rows
+		local  string
+		toHost bool
+		moved  bool // the keyboard, between the copy and the paste
+		pasted string
+		said   string
+	}{
+		"the local text":                    {local: "here", toHost: true, pasted: "here"},
+		"nothing that may go":               {local: "here", said: noteKept},
+		"a copy on the host just now":       {copied: "there", local: "here", toHost: true, pasted: "there"},
+		"the same, with the local one kept": {copied: "there", local: "here", pasted: "there"},
+		"a copy here may be newer":          {copied: "there", local: "here", toHost: true, moved: true, pasted: "here"},
+		"but stays here":                    {copied: "there", local: "here", moved: true, pasted: "there", said: noteOwn},
+		"the same text on both":             {copied: "same", local: "same", moved: true, pasted: "same"},
+		"too long from here":                {local: long, toHost: true, said: noteTooLong},
+		"too long from there":               {copied: long, local: "here", said: noteTooLong},
+	} {
+		held, to := &hostCopy{}, &recorder{}
+		if tc.copied != "" {
+			held.copied(tc.copied)
+		}
+		if tc.moved {
+			forward(&recorder{}, []c.InputAreaRow{focus}, 1, 1, held, tc.toHost)
+		}
+		said := forward(to, []c.InputAreaRow{
+			{Kind: c.InputAreaKindText, Text: "a"}, {Kind: c.InputAreaKindPaste, Text: tc.local}, {Kind: c.InputAreaKindText, Text: "b"},
+		}, 1, 1, held, tc.toHost)
+		assert.Equal(t, tc.said, said, name)
+		if tc.pasted == "" {
+			assert.Len(t, to.got, 2, "%s: what was typed still goes", name)
+			continue
+		}
+		require.Len(t, to.got, 3, name)
+		assert.Equal(t, tc.pasted, to.got[1], name)
 	}
-	to := &recorder{}
-	assert.Equal(t, noteKept, forward(to, rows("p"), 1, 1, false))
-	assert.Len(t, to.got, 2)
-	to = &recorder{}
-	assert.Equal(t, noteTooLong, forward(to, rows(strings.Repeat("p", carrierwatch.MaxPaste+1)), 1, 1, true))
-	assert.Len(t, to.got, 2, "what was typed still goes")
 }
 
 func TestTheClipboardSettingIsReadBack(t *testing.T) {
@@ -106,14 +135,16 @@ func TestTheClipboardSettingIsReadBack(t *testing.T) {
 
 func TestCopiesFromTheHostFollowTheSettingAndKeepTheNewest(t *testing.T) {
 	inst := newApp()
-	queue := make(copies, 1)
-	inst.fromHost(queue, "one")
-	inst.fromHost(queue, "two")
+	queue, held := make(copies, 1), &hostCopy{}
+	inst.fromHost(held, queue, "one")
+	inst.fromHost(held, queue, "two")
 	assert.Equal(t, "two", <-queue)
-	inst.fromHost(queue, "")
+	inst.fromHost(held, queue, "")
 	for _, v := range []clipboardE{clipboardToHost, clipboardOff} {
 		inst.setClipboard(v)
-		inst.fromHost(queue, "three")
+		inst.fromHost(held, queue, "three")
 	}
 	assert.Empty(t, queue)
+	text, _ := held.paste("", false)
+	assert.Equal(t, "three", text, "a paste on the host still has it")
 }
