@@ -14,17 +14,18 @@ import (
 type phaseE uint8
 
 const (
-	phaseIdle       phaseE = iota // no host is watched
-	phaseConnecting               // dialling, or waiting for the host's answer
-	phaseWaiting                  // connected, no picture yet
-	phaseWatching                 // the picture is the host's screen
-	phaseNoVideo                  // connected to a host that sends no video
-	phaseLost                     // the connection ended and is tried again
-	phaseFailed                   // this machine cannot decode what the host sends
-	phaseRefused                  // no connection, and trying again would not help
+	phaseIdle        phaseE = iota // no host is watched
+	phaseConnecting                // dialling, or waiting for the host's answer
+	phaseUnreachable               // no connection yet, and tried again
+	phaseWaiting                   // connected, no picture yet
+	phaseWatching                  // the picture is the host's screen
+	phaseNoVideo                   // connected to a host that sends no video
+	phaseLost                      // the connection ended and is tried again
+	phaseFailed                    // this machine cannot decode what the host sends
+	phaseRefused                   // no connection, and trying again would not help
 )
 
-var allPhases = []phaseE{phaseIdle, phaseConnecting, phaseWaiting, phaseWatching, phaseNoVideo, phaseLost, phaseFailed, phaseRefused}
+var allPhases = []phaseE{phaseIdle, phaseConnecting, phaseUnreachable, phaseWaiting, phaseWatching, phaseNoVideo, phaseLost, phaseFailed, phaseRefused}
 
 func (inst phaseE) String() (s string) {
 	switch inst {
@@ -32,6 +33,8 @@ func (inst phaseE) String() (s string) {
 		return "not connected"
 	case phaseConnecting:
 		return "connecting"
+	case phaseUnreachable:
+		return "not reachable"
 	case phaseWaiting:
 		return "waiting"
 	case phaseWatching:
@@ -54,12 +57,16 @@ func observePhase(watching bool, st carrierwatch.Status) (ph phaseE) {
 	if !watching {
 		return phaseIdle
 	}
+	lost := phaseLost
+	if st.Connects == 0 {
+		lost = phaseUnreachable // there was nothing to lose
+	}
 	switch st.State {
 	case carrierwatch.StateConnecting:
-		// A retry stays "lost" until it succeeds, rather than blinking
+		// A retry stays what it was until it succeeds, rather than blinking
 		// between the two.
 		if st.Err != nil {
-			return phaseLost
+			return lost
 		}
 		return phaseConnecting
 	case carrierwatch.StateWaiting:
@@ -69,7 +76,7 @@ func observePhase(watching bool, st carrierwatch.Status) (ph phaseE) {
 	case carrierwatch.StateNoVideo:
 		return phaseNoVideo
 	case carrierwatch.StateLost:
-		return phaseLost
+		return lost
 	}
 	switch {
 	case st.Err == nil:
@@ -87,7 +94,8 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		StateColor: phaseColor,
 	})
 	m.AddRule(phaseIdle, phaseConnecting).
-		AddRule(phaseConnecting, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseRefused, phaseIdle).
+		AddRule(phaseConnecting, phaseUnreachable, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseRefused, phaseIdle).
+		AddRule(phaseUnreachable, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseRefused, phaseIdle).
 		AddRule(phaseWaiting, phaseWatching, phaseNoVideo, phaseLost, phaseFailed, phaseIdle).
 		AddRule(phaseWatching, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseIdle).
 		AddRule(phaseNoVideo, phaseWaiting, phaseLost, phaseFailed, phaseIdle).
@@ -96,6 +104,8 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		AddRule(phaseRefused, phaseConnecting).
 		EdgeLabel(phaseIdle, phaseConnecting, "Connect").
 		EdgeLabel(phaseConnecting, phaseWaiting, "host answered").
+		EdgeLabel(phaseConnecting, phaseUnreachable, "no answer").
+		EdgeLabel(phaseUnreachable, phaseWaiting, "host answered").
 		EdgeLabel(phaseWaiting, phaseWatching, "first picture").
 		EdgeLabel(phaseWatching, phaseWaiting, "size or codec changed").
 		EdgeLabel(phaseWatching, phaseLost, "connection ended").
@@ -104,8 +114,11 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		EdgeLabel(phaseConnecting, phaseRefused, "trying again does not help").
 		EdgeLabel(phaseFailed, phaseConnecting, "Connect").
 		EdgeLabel(phaseRefused, phaseConnecting, "Connect")
-	for _, ph := range []phaseE{phaseConnecting, phaseWaiting, phaseWatching, phaseNoVideo, phaseLost} {
+	for _, ph := range []phaseE{phaseWaiting, phaseWatching, phaseNoVideo, phaseLost} {
 		m.EdgeLabel(ph, phaseIdle, "Disconnect")
+	}
+	for _, ph := range []phaseE{phaseConnecting, phaseUnreachable} {
+		m.EdgeLabel(ph, phaseIdle, "Cancel")
 	}
 	return m
 }
@@ -116,7 +129,7 @@ func phaseColor(ph phaseE, _ bool) styletokens.RGBA8 {
 		return styletokens.AccentDefault
 	case phaseWatching:
 		return styletokens.SuccessDefault
-	case phaseNoVideo, phaseLost:
+	case phaseNoVideo, phaseLost, phaseUnreachable:
 		return styletokens.WarningDefault
 	case phaseFailed, phaseRefused:
 		return styletokens.ErrorDefault
@@ -130,7 +143,7 @@ func phaseTone(ph phaseE) badge.ToneE {
 		return badge.TonePrimary
 	case phaseWatching:
 		return badge.ToneSuccess
-	case phaseNoVideo, phaseLost:
+	case phaseNoVideo, phaseLost, phaseUnreachable:
 		return badge.ToneWarning
 	case phaseFailed, phaseRefused:
 		return badge.ToneError

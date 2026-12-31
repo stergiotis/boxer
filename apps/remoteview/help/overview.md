@@ -9,22 +9,28 @@ title: Remote viewer
 
 # Remote viewer
 
-This window shows the screen of another application of this toolkit that runs
-headless: without a display, serving its screen over the network. It watches
-until you switch **Control** on, and then you can operate the host through it.
+For someone who has an application of this toolkit running without a display, on
+this machine or another one, and needs to see its screen or operate it from here.
+You need to know the host's port or the name it was given, and nothing about how
+the picture gets here.
+
+The window only watches until you switch **Control** on. It has not been tried
+with people it is for.
 
 ## Watching a host
 
 1. Choose a **Host**. For *This machine* also enter its **Port**, the one the
    host was started with in `IMZERO2_HEADLESS_LISTEN`. Without configured hosts
    this machine is the only choice.
-2. Press **Connect**, or Enter in the port's field.
+2. Press **Connect**, or Enter in the port's field. While the host has not
+   answered yet, **Cancel** stops trying.
 
-**Disconnect** ends it. The last picture stays, dimmed, with the time it is
+Choosing another host while you watch one connects to that one. **Disconnect**
+ends the connection. The last picture stays, dimmed, with the time it is
 from. A new window is set to the host you connected to last, and waits for you to
 connect.
 
-**Size** says how the host's screen and this window come to match:
+The **View** menu says how the host's screen and this window come to match:
 
 | Setting | Meaning |
 | --- | --- |
@@ -42,8 +48,10 @@ the host, this takes it over; that viewer keeps watching. The state's line says
 *in control* once the host has agreed.
 
 Then click on the picture. That click already goes to the host, and so do your
-keys, the wheel and what you paste, until you click somewhere else. The size of
-the host's screen changes only with **Size** set to *Resize the host*.
+keys, the wheel and what you paste, until you click somewhere else. While your
+keys go to the host, the picture has a coloured frame and the state's line says
+so; with a grey frame they stay here. The size of the host's screen changes only
+with *Resize the host* chosen in the **View** menu.
 
 These keys stay with this window and cannot be sent: F1, F2, F8, Ctrl+Enter, and
 the Alt shortcuts of the desktop. Text composed with an input method, as for
@@ -53,7 +61,8 @@ Control ends when you switch it off, when the connection ends, when the window
 is paused, and when another viewer takes the host over. It does not come back by
 itself. Keys and buttons you still hold at that moment are released on the host.
 
-**Clipboard** says which way copied text may travel while you have control:
+The **Clipboard** menu says which way copied text may travel while you have
+control:
 
 | Setting | Meaning |
 | --- | --- |
@@ -113,6 +122,7 @@ cannot decode what the host sends, the window says so and stops trying.
 | --- | --- |
 | not connected | No host is watched. |
 | connecting | The host has not answered yet. |
+| not reachable | No host has answered yet. It is tried again until you cancel. |
 | waiting | The host answered; its first picture is on the way. |
 | watching | The picture is the host's screen. |
 | no video | The host is connected but sends drawing commands. |

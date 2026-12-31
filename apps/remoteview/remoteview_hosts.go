@@ -119,7 +119,7 @@ func reason(err error) (s string) {
 	case errors.As(err, &refused):
 		s = refused.Error()
 	case errors.Is(err, syscall.ECONNREFUSED):
-		s = "nothing listens at this port"
+		s = "nothing answers at this address"
 	case errors.Is(err, carrierclient.ErrSilent):
 		s = "the host has gone silent"
 	case errors.Is(err, carrierwatch.ErrBehind):
@@ -220,30 +220,30 @@ func hostText(name string) (s string) {
 	return name
 }
 
-// renderHost draws the choice of a host. It reports that Enter was pressed in
-// the port's field.
+// tipHost is about the choice while a host is watched.
+const tipHost = "Choosing another host connects to it."
+
+// renderHost draws the choice of a host; while one is watched, choosing another
+// changes to it. It reports that Enter was pressed in the port's field.
 func (inst *App) renderHost(live bool) (entered bool) {
 	c.Label("Host").Selectable(false).Send()
 	switch {
-	case live || len(inst.hosts) < 2:
+	case len(inst.hosts) < 2:
 		c.Label(hostText(inst.target.endpoint)).Selectable(false).Send()
-	default:
-		for range c.ComboBox(inst.ids.PrepareStr("host"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(hostText(inst.target.endpoint)).Keep()).Width(hostWidth).KeepIter() {
-			seen := map[string]bool{}
-			for _, h := range inst.hosts {
-				if seen[h.Name] {
-					continue // listed for its error, which the service's table shows
-				}
-				seen[h.Name] = true
-				chosen := h.Name == inst.target.endpoint
-				if c.Button(inst.ids.PrepareStr("host-"+h.Name), c.Atoms().Text(hostText(h.Name)).Keep()).
-					Selected(chosen).FrameWhenInactive(!chosen).Frame(true).SendResp().HasPrimaryClicked() {
-					inst.target.endpoint = h.Name
-				}
+	case live:
+		for range c.HoverText(tipHost).KeepIter() {
+			if inst.chooseHost() {
+				inst.connect()
 			}
 		}
+	default:
+		inst.chooseHost()
 	}
 	if !inst.target.local() {
+		return false
+	}
+	if live {
+		c.Label("Port " + inst.target.port).Selectable(false).Send()
 		return false
 	}
 	c.Label("Port").Selectable(false).Send()
@@ -251,9 +251,27 @@ func (inst *App) renderHost(live bool) (entered bool) {
 		AccessibleName("Port").
 		HintText(defaultPort).
 		DesiredWidth(portWidth).
-		Interactive(!live).
 		CaptureKeys(uint64(keycodes.MaskOf(keycodes.Enter))).
 		SendRespVal(&inst.target.port)
 	handle := widgethandle.Make(inst.ids.PrepareStr("port").Derive())
 	return len(c.CurrentApplicationState.StateManager.GetCapturedKeys(handle)) > 0
+}
+
+// chooseHost draws the list and says that another host was chosen.
+func (inst *App) chooseHost() (changed bool) {
+	for range c.ComboBox(inst.ids.PrepareStr("host"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(hostText(inst.target.endpoint)).Keep()).Width(hostWidth).KeepIter() {
+		seen := map[string]bool{}
+		for _, h := range inst.hosts {
+			if seen[h.Name] {
+				continue // listed for its error, which the service's table shows
+			}
+			seen[h.Name] = true
+			chosen := h.Name == inst.target.endpoint
+			if c.Button(inst.ids.PrepareStr("host-"+h.Name), c.Atoms().Text(hostText(h.Name)).Keep()).
+				Selected(chosen).FrameWhenInactive(!chosen).Frame(true).SendResp().HasPrimaryClicked() && !chosen {
+				inst.target.endpoint, changed = h.Name, true
+			}
+		}
+	}
+	return changed
 }

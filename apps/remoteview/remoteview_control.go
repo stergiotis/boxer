@@ -22,12 +22,12 @@ const (
 	sourceClipboard = "clipboard"
 
 	tipControl   = "Send the host your keys, pointer and pastes while they are over its screen. If another viewer operates the host, this takes it over. F1, F2, F8, Ctrl+Enter and the desktop's Alt shortcuts stay here."
-	tipClipboard = "Which way copied text travels while you have control. To the host: only when you paste there. From the host: whenever something is copied there, which replaces what you copied here. Copying and pasting on the host itself works with every setting."
 	tipNoControl = "Available once the window is watching a host."
 
-	noteTooLong = "The text is too long to paste on the host"
-	noteKept    = "Nothing was pasted: the Clipboard setting keeps your text here"
-	noteOwn     = "Pasted what was last copied on the host: the Clipboard setting keeps your text here"
+	noteWatching = "You are only watching. Switch Control on to operate this host"
+	noteTooLong  = "The text is too long to paste on the host"
+	noteKept     = "Nothing was pasted: the Clipboard setting keeps your text here"
+	noteOwn      = "Pasted what was last copied on the host: the Clipboard setting keeps your text here"
 )
 
 // clipboardE says which way copied text may travel.
@@ -60,6 +60,20 @@ func (inst clipboardE) String() (s string) {
 		return "Off"
 	}
 	return "?"
+}
+
+func (inst clipboardE) tip() (s string) {
+	switch inst {
+	case clipboardBoth:
+		return "Both of the following."
+	case clipboardToHost:
+		return "Pasting on the host pastes your text there."
+	case clipboardFromHost:
+		return "What is copied on the host replaces what you copied here."
+	case clipboardOff:
+		return "Your text stays here and the host's stays there. Copying and pasting on the host itself works all the same."
+	}
+	return ""
 }
 
 // storedClipboards are the setting's stored forms, which stay when a label
@@ -102,6 +116,15 @@ func (inst *note) set(text string) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	inst.text, inst.at = text, time.Now()
+}
+
+// drop takes the line back if it is still text.
+func (inst *note) drop(text string) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.text == text {
+		inst.text = ""
+	}
 }
 
 func (inst *note) get() (text string, at time.Time) {
@@ -243,6 +266,11 @@ func (inst *App) operating() (yes bool) {
 func (inst *App) forwardInput() {
 	handle := widgethandle.Make(inst.ids.PrepareStr(areaKey).Derive())
 	rows := c.CurrentApplicationState.StateManager.GetInputAreaRows(handle)
+	for _, row := range rows {
+		if row.Kind == c.InputAreaKindFocus {
+			inst.keyboard = row.Pressed
+		}
+	}
 	if len(rows) == 0 || inst.session == nil || inst.perAreaX <= 0 || inst.perAreaY <= 0 {
 		return
 	}
@@ -327,35 +355,21 @@ func forward(to hostI, rows []c.InputAreaRow, perX, perY float32, held *hostCopy
 	return said
 }
 
-// renderControl draws the switch and the clipboard setting.
-func (inst *App) renderControl() {
+// renderControl draws the switch, which the row and the menu both have. It
+// shows what the session says and reports the click, so the two cannot differ.
+func (inst *App) renderControl(key string) {
 	// Control can be given up in any state that has it.
-	ready, tip := inst.machine.Current() == phaseWatching || inst.status.Control, tipControl
+	on := inst.status.Control
+	ready, tip := inst.machine.Current() == phaseWatching || on, tipControl
 	if !ready {
 		tip = tipNoControl
 	}
+	box := on
 	for range c.HoverText(tip).KeepIter() {
 		for range c.EnabledUi(ready).KeepIter() {
-			changed := c.Checkbox(inst.ids.PrepareStr("control"), inst.control, "Control").SendRespVal(&inst.control).HasChanged()
-			switch {
-			case changed && inst.session != nil:
-				inst.session.watcher.SetControl(inst.control)
-			case inst.control != inst.status.Control:
-				// It ended without a click here.
-				inst.control = inst.status.Control
-				c.CurrentApplicationState.StateManager.OverrideDatabindingBPtr(&inst.control)
-			}
-		}
-	}
-	c.Label("Clipboard").Selectable(false).Send()
-	current := inst.clipboardSetting()
-	for range c.HoverText(tipClipboard).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("clipboard"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current.String()).Keep()).KeepIter() {
-			for _, v := range allClipboards {
-				if c.Button(inst.ids.PrepareSeq(uint64(v)), c.Atoms().Text(v.String()).Keep()).Selected(v == current).
-					SendResp().HasPrimaryClicked() && v != current {
-					inst.setClipboard(v)
-				}
+			if c.Checkbox(inst.ids.PrepareStr(key), on, "Control").SendRespVal(&box).HasPrimaryClicked() && inst.session != nil {
+				inst.session.watcher.SetControl(!on)
+				inst.note.drop(noteWatching)
 			}
 		}
 	}

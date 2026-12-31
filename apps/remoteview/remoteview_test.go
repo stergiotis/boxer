@@ -35,11 +35,13 @@ func TestThePhaseFollowsTheWatcher(t *testing.T) {
 	}{
 		{false, carrierwatch.Status{State: carrierwatch.StateWatching}, phaseIdle},
 		{true, carrierwatch.Status{State: carrierwatch.StateConnecting}, phaseConnecting},
-		{true, carrierwatch.Status{State: carrierwatch.StateConnecting, Err: lost}, phaseLost},
+		{true, carrierwatch.Status{State: carrierwatch.StateConnecting, Err: lost}, phaseUnreachable},
+		{true, carrierwatch.Status{State: carrierwatch.StateLost, Err: lost}, phaseUnreachable},
+		{true, carrierwatch.Status{State: carrierwatch.StateConnecting, Err: lost, Connects: 1}, phaseLost},
 		{true, carrierwatch.Status{State: carrierwatch.StateWaiting, Err: lost}, phaseWaiting},
 		{true, carrierwatch.Status{State: carrierwatch.StateWatching}, phaseWatching},
 		{true, carrierwatch.Status{State: carrierwatch.StateNoVideo}, phaseNoVideo},
-		{true, carrierwatch.Status{State: carrierwatch.StateLost, Err: lost}, phaseLost},
+		{true, carrierwatch.Status{State: carrierwatch.StateLost, Err: lost, Connects: 1}, phaseLost},
 		{true, carrierwatch.Status{State: carrierwatch.StateStopped, Err: lost}, phaseRefused},
 		{true, carrierwatch.Status{State: carrierwatch.StateStopped, Err: errors.Join(carrierwatch.ErrNoDecoder, lost)}, phaseFailed},
 		{true, carrierwatch.Status{State: carrierwatch.StateStopped}, phaseIdle},
@@ -149,10 +151,12 @@ func TestEveryPhaseDraws(t *testing.T) {
 		assert.NotEmpty(t, headline, ph.String())
 		assert.NotEmpty(t, body, ph.String())
 		for _, pic := range []*videodecode.Picture{nil, {W: 2, H: 2, Pixels: make([]uint32, 4)}} {
-			inst.picture = pic
+			inst.picture, inst.keyboard = pic, true
+			inst.RenderMenus(tourFrameCtx)
 			inst.renderControls()
 			inst.renderStatus()
 			inst.renderScreen()
+			assert.False(t, inst.keyboard, "keys go nowhere without control")
 		}
 	}
 }

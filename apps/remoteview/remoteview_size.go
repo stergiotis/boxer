@@ -16,8 +16,6 @@ const (
 	// wholeSteps is how many points of a pane are given up at most for a size
 	// that is whole in points and in pixels.
 	wholeSteps = 40
-
-	tipSize = "Scaled to fit: a larger screen is made smaller. Actual size: as large as the host lays it out, with scroll bars. Resize the host: while you have control the host lays its screen out for this window, for everyone who watches it."
 )
 
 // sizeE says how the host's screen and the window come to match.
@@ -42,6 +40,18 @@ func (inst sizeE) String() (s string) {
 		return "Resize the host"
 	}
 	return "?"
+}
+
+func (inst sizeE) tip() (s string) {
+	switch inst {
+	case sizeScaled:
+		return "A screen larger than the window is made smaller. It is never made larger."
+	case sizeActual:
+		return "As large as the host lays it out, with scroll bars."
+	case sizeResize:
+		return "While you have control, the host lays its screen out for this window and follows it, for everyone who watches it."
+	}
+	return ""
 }
 
 // extent is the size of a screen in pixels, and its pixels per point.
@@ -148,18 +158,4 @@ func (inst *App) localScale() (scale float32) {
 		return scale
 	}
 	return 1
-}
-
-func (inst *App) renderSize() {
-	c.Label("Size").Selectable(false).Send()
-	for range c.HoverText(tipSize).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("size"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(inst.size.String()).Keep()).KeepIter() {
-			for _, v := range allSizes {
-				if c.Button(inst.ids.PrepareStr("size-"+v.String()), c.Atoms().Text(v.String()).Keep()).Selected(v == inst.size).
-					SendResp().HasPrimaryClicked() {
-					inst.size = v
-				}
-			}
-		}
-	}
 }

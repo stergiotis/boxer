@@ -154,15 +154,14 @@ func TestOperatesAHostOverSSH(t *testing.T) {
 	node(t, here, "the refusal", func(n *carrierclient.TreeNode) bool { return n.Value == "refused" })
 }
 
-// choose picks an entry of one of the window's choices with the pointer; an
-// accessibility click on an entry leaves the list open.
-func choose(t *testing.T, cl *carrierclient.Client, current string, entry string) {
+// choose picks an entry of one of the window's menus with the pointer.
+func choose(t *testing.T, cl *carrierclient.Client, menu string, entry string) {
 	t.Helper()
-	click := func(role string, what string, match func(n *carrierclient.TreeNode) bool) {
-		// A list that opens is laid out over a few frames.
+	for _, name := range []string{menu, entry} {
+		// A menu that opens is laid out over a few frames.
 		var x, y float32
 		for range 100 {
-			n := node(t, cl, what, func(n *carrierclient.TreeNode) bool { return n.Role == role && match(n) })
+			n := node(t, cl, name, named(name))
 			lastX, lastY := x, y
 			if x, y = n.X+n.W/2, n.Y+n.H/2; x == lastX && y == lastY {
 				break
@@ -170,9 +169,8 @@ func choose(t *testing.T, cl *carrierclient.Client, current string, entry string
 			require.NoError(t, cl.Idle(100*time.Millisecond))
 		}
 		require.NoError(t, cl.ClickAt(x, y))
+		require.NoError(t, cl.Idle(200*time.Millisecond))
 	}
-	click("combo_box", "the choice at "+current, valued(current))
-	click("button", entry, named(entry))
 }
 
 // The host lays its screen out for the window that operates it, pixel for
@@ -193,7 +191,7 @@ func resizesTheHost(t *testing.T, scale float32) {
 	here := scenetest.Launch(t, scene.Spec{Launch: "remoteview", Size: "1300x900", Env: map[string]string{
 		"BOXER_REMOTEVIEW_ADDRESS": carrier(remote), "IMZERO2_HEADLESS_PIXELS_PER_POINT": fmt.Sprint(scale)}}).Client
 	node(t, here, "the picture", valued("800×500 · VP9"))
-	choose(t, here, "Scaled to fit", "Resize the host")
+	choose(t, here, "View", "Resize the host")
 	require.NoError(t, here.Idle(2*settleTime))
 	node(t, here, "the size before control", valued("800×500 · VP9"))
 	require.NoError(t, here.ClickNode(node(t, here, "the switch", named("Control")).Id))
@@ -225,7 +223,7 @@ func resizesTheHost(t *testing.T, scale float32) {
 	require.InDelta(t, before.W-120, after.W, 25)
 	require.InDelta(t, before.H-100, after.H, 25)
 
-	choose(t, here, "Resize the host", "Scaled to fit")
+	choose(t, here, "View", "Scaled to fit")
 	node(t, here, "the earlier size", valued("800×500 · VP9 · in control"))
 }
 
@@ -272,9 +270,13 @@ func TestTypingSurvivesAnotherViewer(t *testing.T) {
 	node(t, here, "the picture", valued("800×500"))
 	require.NoError(t, here.ClickNode(node(t, here, "the switch", named("Control")).Id))
 	node(t, here, "control", valued("in control"))
+	node(t, here, "how to type", valued("Click the picture to type there"))
 	screen := node(t, here, "the remote screen", named("Remote screen"))
+	require.InDelta(t, 800, screen.W, 1, "the area is the picture's, not the pane's")
+	require.InDelta(t, 500, screen.H, 1)
+	require.Greater(t, screen.X, float32(100), "in the middle of the pane")
 	require.NoError(t, here.ClickAt(screen.X+(field.X+field.W/2)*screen.W/800, screen.Y+(field.Y+field.H/2)*screen.H/500))
-	require.NoError(t, here.Idle(150*time.Millisecond))
+	node(t, here, "where keys go", valued("Your keys go to the host"))
 	require.NoError(t, here.PressKey("a", 2|16)) // ctrl and command
 	require.NoError(t, here.TypeText("before"))
 	require.NoError(t, here.Idle(300*time.Millisecond))
@@ -304,7 +306,7 @@ func TestTheHostPastesItsOwnCopy(t *testing.T) {
 	here := scenetest.Launch(t, scene.Spec{Launch: "remoteview", Size: "1100x760",
 		Env: map[string]string{"BOXER_REMOTEVIEW_ADDRESS": carrier(remote)}}).Client
 	node(t, here, "the picture", valued("800×500"))
-	choose(t, here, "Both ways", "Off")
+	choose(t, here, "Clipboard", "Off")
 	require.NoError(t, here.ClickNode(node(t, here, "the switch", named("Control")).Id))
 	node(t, here, "control", valued("in control"))
 	screen := node(t, here, "the remote screen", named("Remote screen"))

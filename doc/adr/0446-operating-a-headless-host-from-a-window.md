@@ -150,7 +150,7 @@ choice is not kept for the next window.
 | `carrierclient` | two senders that may run beside a reader | |
 | `carrierwatch` | control, sending, role changes, the cursor, the host's copies | |
 | `wscarrier.rs` | the encoder starts again for a viewer that came after its only key frame | |
-| `apps/remoteview` | the Control switch, the Size choice, the area over the picture, the clipboard setting as a persisted key, the capability to write the clipboard | help, its scene |
+| `apps/remoteview` | the Control switch, the size in the View menu, the area over the picture, the clipboard setting as a persisted key, the capability to write the clipboard | help, its scene |
 
 The wire is unchanged.
 

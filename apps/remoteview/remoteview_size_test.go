@@ -119,7 +119,7 @@ func TestTheLastHostIsOfferedAgain(t *testing.T) {
 
 func TestReason(t *testing.T) {
 	for want, err := range map[string]error{
-		"Nothing listens at this port":          syscall.ECONNREFUSED,
+		"Nothing answers at this address":       syscall.ECONNREFUSED,
 		"The host has gone silent":              carrierclient.ErrSilent,
 		"The host did not answer in time":       context.DeadlineExceeded,
 		"The host ended the connection":         io.EOF,

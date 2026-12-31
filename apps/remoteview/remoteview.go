@@ -65,8 +65,6 @@ type App struct {
 	// opens it again.
 	resume bool
 
-	// control is the switch as drawn; the session has the say.
-	control bool
 	// clipboard holds a clipboardE, read by the session's goroutines too.
 	clipboard atomic.Uint32
 	storage   app.StorageI
@@ -76,6 +74,8 @@ type App struct {
 	// perAreaX and perAreaY are the host's points per point of the picture as
 	// it was drawn last.
 	perAreaX, perAreaY float32
+	// keyboard says that keys go to the host.
+	keyboard bool
 
 	status carrierwatch.Status
 	// picture outlives its session, so a window that lost its host still
@@ -208,6 +208,7 @@ func (inst *App) refuse(err error) {
 // disconnect ends the session without waiting for it; its scope is the
 // window's to drain. The picture stays.
 func (inst *App) disconnect() {
+	inst.note.set("") // it was about this session
 	if inst.session == nil {
 		return
 	}
@@ -245,10 +246,14 @@ func (inst *App) observe() {
 		inst.note.set("Another viewer took control")
 	}
 	cur, obs := inst.machine.Current(), observePhase(inst.session != nil, inst.status)
-	if obs == phaseLost && inst.status.Err != nil {
+	if inst.status.Err != nil && (obs == phaseLost || obs == phaseUnreachable) {
 		// Restated while it lasts: the next attempt may fail for another reason.
-		inst.problems.Set(sourceSession, problems.Problem{Code: "connection_lost", Severity: problems.SeverityWarning, Cause: inst.status.Err,
-			Message: reason(inst.status.Err) + ". It is tried again until you disconnect."})
+		p := problems.Problem{Code: "connection_lost", Severity: problems.SeverityWarning, Cause: inst.status.Err,
+			Message: reason(inst.status.Err) + ". It is tried again until you disconnect."}
+		if obs == phaseUnreachable {
+			p.Code, p.Message = "not_reachable", reason(inst.status.Err)+". It is tried again until you cancel."
+		}
+		inst.problems.Set(sourceSession, p)
 	}
 	if cur == obs {
 		return
@@ -278,7 +283,7 @@ func (inst *App) renderControls() {
 		entered := inst.renderHost(live)
 		label, kind := "Connect", c.ButtonKindPrimary
 		if live {
-			label, kind = "Disconnect", c.ButtonKindSecondary
+			label, kind = inst.endText(), c.ButtonKindSecondary
 		}
 		clicked := c.Button(inst.ids.PrepareStr("connect"), c.Atoms().Text(label).Keep()).
 			Kind(kind).SendResp().HasPrimaryClicked()
@@ -288,9 +293,16 @@ func (inst *App) renderControls() {
 		case !live && (clicked || entered):
 			inst.connect()
 		}
-		inst.renderSize()
-		inst.renderControl()
+		inst.renderControl("control")
 	}
+}
+
+// endText names the command that ends the session.
+func (inst *App) endText() (s string) {
+	if ph := inst.machine.Current(); ph == phaseConnecting || ph == phaseUnreachable {
+		return "Cancel"
+	}
+	return "Disconnect"
 }
 
 func (inst *App) renderStatus() {
@@ -298,6 +310,9 @@ func (inst *App) renderStatus() {
 		inst.phaseChip.Opts.Provenance = inspector.Provenance{Subject: "app.remoteview.session.phase", SourceApp: AppId}
 		inst.phaseChip.Opts.Summary = func() {
 			if s := inst.summary(); s != "" {
+				secondary(s)
+			}
+			if s := inst.keyboardText(); s != "" {
 				secondary(s)
 			}
 		}
@@ -333,7 +348,7 @@ func (inst *App) summary() (s string) {
 		case inst.status.Control:
 			s += " · asking for control"
 		}
-	case phaseLost, phaseIdle, phaseConnecting, phaseWaiting, phaseFailed, phaseRefused, phaseNoVideo:
+	case phaseLost, phaseUnreachable, phaseIdle, phaseConnecting, phaseWaiting, phaseFailed, phaseRefused, phaseNoVideo:
 		if inst.picture != nil {
 			s = "last picture from " + inst.picture.At.Format(time.TimeOnly)
 		}
@@ -341,7 +356,22 @@ func (inst *App) summary() (s string) {
 	return s
 }
 
-// emptyText is what the pane says when there is no picture to show.
+// keyboardText says where keys go while in control, which the frame around the
+// picture shows too, or that the chosen size waits for control.
+func (inst *App) keyboardText() (s string) {
+	switch {
+	case inst.size == sizeResize && inst.machine.Current() == phaseWatching && !inst.status.Control:
+		return "Resized once Control is on"
+	case !inst.operating():
+		return ""
+	case inst.keyboard:
+		return "Your keys go to the host"
+	}
+	return "Click the picture to type there"
+}
+
+// emptyText is what the pane says when there is no picture to show: what to
+// do. Why there is none is in the status row.
 func (inst *App) emptyText() (headline string, body string) {
 	switch inst.machine.Current() {
 	case phaseConnecting:
@@ -350,14 +380,24 @@ func (inst *App) emptyText() (headline string, body string) {
 		return "Waiting for the first picture…", "The host is connected."
 	case phaseNoVideo:
 		return "This host sends no video", "It sends drawing commands instead, which this window cannot show. Choose a video codec in the host's video output window, or open its page in a browser."
+	case phaseUnreachable:
+		if inst.target.local() {
+			return "No host answers at port " + inst.target.port, "Check that the host is running, and that this is the port it was started with. The window shows its screen as soon as it answers."
+		}
+		return inst.target.endpoint + " does not answer", "Check that the host is running there, and that this machine can reach it. The window shows its screen as soon as it answers."
 	case phaseLost:
-		return "No connection", "The row above says why."
+		return "The connection ended", "The window shows the host's screen again as soon as it answers."
 	case phaseRefused:
-		return "The connection was refused", "The row above says why. Press Connect to try again."
+		return "There is no connection", "The row above says what has to change. Press Connect after that."
 	case phaseFailed:
-		return "The host's video cannot be decoded", "The row above says what is missing."
+		return "The host's video cannot be shown", "This machine needs an ffmpeg that decodes it."
 	}
-	return "Watch a headless host", "Choose a host and press Connect. The window shows its screen, and sends it input once you switch Control on."
+	body = "Choose the machine it runs on"
+	if len(inst.hosts) < 2 {
+		body = "Enter the port it was started with"
+	}
+	return "See and operate an application that runs without a display",
+		body + ", and press Connect. Once you see its screen, switch Control on to operate it. F1 says how to add other machines."
 }
 
 // screenSize is how large to draw a picture of w×h pixels, in points, in a
@@ -381,28 +421,26 @@ func roundsTo(points uint32, scale float32, px int) (yes bool) {
 
 func (inst *App) renderScreen() {
 	if w, h, ok := c.CapturePaneSize(inst.ids.ProbeSeq("pane")); ok {
-		inst.paneW, inst.paneH = w, h
+		inst.paneW, inst.paneH = max(0, w-2*inst.edge()), max(0, h-2*inst.edge())
 	}
 	ph := inst.machine.Current()
-	if inst.picture == nil || ph == phaseNoVideo {
-		headline, body := inst.emptyText()
-		c.AddSpace(styletokens.PaddingLoose(styletokens.ActiveDensity()))
-		for range c.VerticalCentered().KeepIter() {
-			c.LabelAtoms(c.Atoms().BeginRichText(headline).Strong().End().Keep()).Send()
-			c.Label(body).Wrap().Send()
-		}
-		return
+	if !inst.operating() {
+		inst.keyboard = false // a pause takes the area away without a word
 	}
-	if inst.size == sizeActual {
-		for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
-			inst.renderPicture(ph)
+	// The area fills the pane whatever is in it, or the window would take the
+	// height of its content. A window does not get narrower than its content
+	// either, and the picture is sized from the pane of the frame before, so
+	// without the area it would hold the window at its width.
+	for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
+		if inst.picture == nil || ph == phaseNoVideo {
+			headline, body := inst.emptyText()
+			c.AddSpace(max(styletokens.PaddingLoose(styletokens.ActiveDensity()), inst.paneH/4))
+			for range c.VerticalCentered().KeepIter() {
+				c.LabelAtoms(c.Atoms().BeginRichText(headline).Strong().End().Keep()).Send()
+				c.Label(body).Wrap().Send()
+			}
+			continue
 		}
-		return
-	}
-	// The picture is sized from the pane of the frame before. A window does
-	// not get narrower than what is in it, so without the scroll area a
-	// picture as wide as the pane would hold it at its width.
-	for range c.ScrollArea().Hscroll(true).AutoShrink(false, true).KeepIter() {
 		inst.renderPicture(ph)
 	}
 }
@@ -411,8 +449,10 @@ func (inst *App) renderPicture(ph phaseE) {
 	pic := inst.picture
 	dw, dh := screenSize(pic.W, pic.H, inst.perPoint, inst.paneW, inst.paneH, inst.size == sizeActual)
 	filter, tint := c.FilterLinearE, c.TintNoneRgba
-	if ph != phaseWatching {
-		tint = tintStale // what the screen was, not what it is
+	if ph != phaseWatching && ph != phaseWaiting {
+		// What the screen was, not what it is. A stream that starts anew, as
+		// after a change of size, is too short a wait to flash for.
+		tint = tintStale
 	}
 	// What is drawn is whole points.
 	w, h := uint32(dw), uint32(dh)
@@ -432,13 +472,54 @@ func (inst *App) renderPicture(ph phaseE) {
 		c.Image(id, uint32(pic.W), uint32(pic.H), inst.version,
 			uint8(c.FitFixedE), w, h, uint8(filter), tint, pixels).Send()
 	}
-	if inst.operating() {
-		for range c.InputArea(inst.ids.PrepareStr(areaKey), screenName, inst.status.Cursor).KeepIter() {
-			draw()
+	// Both ids are of the window's scope, not of the frame's.
+	area := c.MakeAbsoluteIdHighEntropy(inst.ids.PrepareStr(areaKey).Derive())
+	frame := c.MakeAbsoluteIdHighEntropy(inst.ids.PrepareStr("frame").Derive())
+	operating := inst.operating()
+	border := color.Transparent
+	switch {
+	case operating && inst.keyboard:
+		border = color.Hex(styletokens.AccentDefault.AsHex())
+	case operating:
+		border = color.Hex(styletokens.NeutralBorderFaint.AsHex())
+	}
+	box := c.Frame(frame).Stroke(inst.edge(), border)
+	if ph == phaseWatching && !operating {
+		if c.CurrentApplicationState.StateManager.GetResponseByIdRaw(frame.Derive()).HasPrimaryClicked() {
+			inst.note.set(noteWatching)
 		}
-		return
+		box = box.SenseClick()
 	}
-	for range c.AccessibleRegion(screenName).KeepIter() {
-		draw()
+	// Placed by hand and not by a centred layout, which would give the frame
+	// and the input area the pane's width and the picture a part of a pixel.
+	for range c.HorizontalTop().KeepIter() {
+		if room := inst.paneW - float32(w); room > 0 {
+			c.AddSpace(wholePixels(room/2, inst.localScale(), math.Floor))
+		}
+		for range box.KeepIter() {
+			if operating {
+				for range c.InputArea(area, screenName, inst.status.Cursor).KeepIter() {
+					draw()
+				}
+				continue
+			}
+			for range c.AccessibleRegion(screenName).KeepIter() {
+				draw()
+			}
+		}
 	}
+}
+
+// edge is the width of the frame around the picture. It is there also when the
+// frame does not show, so that the picture stays where it is.
+func (inst *App) edge() (points float32) {
+	return wholePixels(styletokens.StrokeStrong, inst.localScale(), math.Ceil)
+}
+
+// wholePixels rounds a length in points to pixels of this screen.
+func wholePixels(points, scale float32, round func(float64) float64) (rounded float32) {
+	if scale <= 0 {
+		return points
+	}
+	return float32(round(float64(points*scale)) / float64(scale))
 }
