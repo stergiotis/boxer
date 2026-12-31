@@ -7,6 +7,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 )
 
@@ -70,7 +71,7 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 			}
 			c.Separator().Send()
 			for _, d := range intervalChoices {
-				if cmdwidget.Check(inst.ids.PrepareStr("every-"+d.String()), "Measure every "+intervalText(d), d == interval).Tip(tipInterval).Why(why).SendResp() {
+				if selector.RadioValue(inst.ids.PrepareStr("every-"+d.String()), &interval, d).Text("Measure every " + intervalText(d)).Tooltip(tipInterval).Why(why).SendResp() {
 					inst.intervalGesture(s, d)
 				}
 			}

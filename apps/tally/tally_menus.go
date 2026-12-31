@@ -5,6 +5,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsbrowser"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The window's menus hold every command it has, listed in every state and
@@ -97,13 +98,11 @@ func (inst *App) renderViewMenu() {
 	}
 	c.Separator().Send()
 	p := inst.activePane()
-	if cmdwidget.Check(inst.ids.PrepareStr("list"), "As a list", p.mode == fsbrowser.ModeList).
-		Tip("One folder at a time, with sizes and times").SendResp() {
-		p.mode = fsbrowser.ModeList
-	}
-	if cmdwidget.Check(inst.ids.PrepareStr("outline"), "As an outline", p.mode == fsbrowser.ModeOutline).Tip("The tree below the folder").SendResp() {
-		p.mode = fsbrowser.ModeOutline
-	}
+	selector.RadioValue(inst.ids.PrepareStr("list"), &p.mode, fsbrowser.ModeList).
+		Text("As a list").Tooltip("One folder at a time, with sizes and times").Send()
+	selector.RadioValue(inst.ids.PrepareStr("outline"), &p.mode, fsbrowser.ModeOutline).
+		Text("As an outline").Tooltip("The tree below the folder").Send()
+	c.Separator().Send()
 	if cmdwidget.Check(inst.ids.PrepareStr("hidden"), "Hidden files", p.showHidden).Tip("List names that start with a dot too").SendResp() {
 		on := !p.showHidden
 		inst.panes[paneIDA].showHidden, inst.panes[paneIDB].showHidden = on, on

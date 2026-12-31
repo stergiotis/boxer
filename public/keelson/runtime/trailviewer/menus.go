@@ -7,6 +7,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The window's menus hold every command it has, listed in every state and
@@ -107,20 +108,21 @@ func (inst *App) renderRowsMenu(off string) {
 }
 
 func (inst *App) renderViewMenu(off string) {
+	view, list := inst.tabs.View, inst.side
 	for _, t := range ViewTabs {
 		tip := "Show this view of the rows"
 		if !t.availableFor(inst.caseValue.Kind) {
 			tip = whyTreeCase
 		}
-		if cmdwidget.Check(inst.ids.PrepareStr("view-"+t.String()), t.Label(), inst.tabs.View == t).Tip(tip).Why(off).SendResp() {
+		if selector.RadioValue(inst.ids.PrepareStr("view-"+t.String()), &view, t).Text(t.Label()).Tooltip(tip).Why(off).SendResp() {
 			inst.setTabGesture(t)
 		}
 	}
 	c.Separator().Send()
 	for i := range sideNames {
 		side := sideE(i)
-		if cmdwidget.Check(inst.ids.PrepareStr("list-"+side.String()), side.title(len(inst.exc.open)), inst.side == side).
-			Tip("Show this list at the left").Why(off).SendResp() {
+		if selector.RadioValue(inst.ids.PrepareStr("list-"+side.String()), &list, side).
+			Text(side.title(len(inst.exc.open))).Tooltip("Show this list at the left").Why(off).SendResp() {
 			inst.setSideGesture(side)
 		}
 	}

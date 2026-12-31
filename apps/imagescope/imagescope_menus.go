@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/science/imaging/regions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The window's menus hold every command it has, listed in every state and
@@ -94,8 +95,9 @@ func (inst *App) renderRegionsMenu() {
 	noBus := cmdwidget.WhyUnless(inst.bus != nil, whyNoBus)
 	noImage := cmdwidget.WhyUnless(inst.pic != nil, whyNoImage)
 	for range c.IdScope(inst.ids.PrepareStr("tools")) {
+		tool := inst.tool
 		for _, t := range allTools {
-			if cmdwidget.Check(inst.ids.PrepareStr(t.String()), t.label(), inst.tool == t).Tip(toolTips[t]).Why(noImage).SendResp() {
+			if selector.RadioValue(inst.ids.PrepareStr(t.String()), &tool, t).Text(t.label()).Tooltip(toolTips[t]).Why(noImage).SendResp() {
 				inst.setTool(t)
 			}
 		}

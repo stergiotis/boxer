@@ -6,6 +6,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 var _ app.MenuBarAppI = (*App)(nil)
@@ -41,14 +42,15 @@ func (inst *App) RenderMenus(ctx app.FrameContextI) {
 	}
 	for range c.MenuButton(atomsMenuView).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("menu-view")) {
-			if cmdwidget.Check(inst.ids.PrepareStr("running"), "Running", inst.view == viewRunning).Tip("Every open window, service and task").SendResp() {
+			view := inst.view
+			if selector.RadioValue(inst.ids.PrepareStr("running"), &view, viewRunning).Text("Running").Tooltip("Every open window, service and task").SendResp() {
 				inst.setViewGesture(viewRunning)
 			}
-			if cmdwidget.Check(inst.ids.PrepareStr("apps"), "Apps", inst.view == viewApps).Tip("The apps, and a page for each").SendResp() {
+			if selector.RadioValue(inst.ids.PrepareStr("apps"), &view, viewApps).Text("Apps").Tooltip("The apps, and a page for each").SendResp() {
 				inst.setViewGesture(viewApps)
 			}
-			if cmdwidget.Check(inst.ids.PrepareStr("together"), "Used together", inst.view == viewTogether).
-				Tip("Which apps a person or an agent used in one session").SendResp() {
+			if selector.RadioValue(inst.ids.PrepareStr("together"), &view, viewTogether).Text("Used together").
+				Tooltip("Which apps a person or an agent used in one session").SendResp() {
 				inst.setViewGesture(viewTogether)
 			}
 			c.Separator().Send()

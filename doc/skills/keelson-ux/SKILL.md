@@ -214,7 +214,7 @@ what the thing is:
 
 | If it is | Use | Not |
 | --- | --- | --- |
-| a choice among two to five exclusive options | `selector.Segmented` (`StyleSegmented`, or `StyleRadio` in a settings list) | a row of buttons with one highlighted |
+| a choice among two to five exclusive options | `selector.Segmented` (`StyleSegmented`, or `StyleRadio` in a settings list); in a menu a `selector.RadioValue` per value | a row of buttons with one highlighted; in a menu, checked items of which one is on |
 | a choice among many, or among options from data | `selector.Dropdown(ids, key, &value)`, with `AccessibleName`; the caption stands before it | `c.ComboBox` with its options drawn by hand; a dropdown whose entries are commands |
 | an on/off setting | `c.Checkbox`; in a menu a checked item, `cmdwidget.Check(id, label, on)` | a button whose label flips |
 | a filter facet | a selectable chip, `badge.New(…).Selected(on)`; text filters per keelson-app F1 | a button per facet |
@@ -275,7 +275,8 @@ beside or above it, not only in a tooltip.
   and no items reads as a tooltip.
 - `widgets/cmdwidget` draws a menu's item, a checked item and a toolbar's
   button with this rule: `.Why(…)` greys it, puts the first reason that
-  holds in the hover, and drops a click that arrives late. By hand, note
+  holds in the hover, and drops a click that arrives late. `selector`'s
+  `RadioValue` and `Dropdown` have the same `.Why(…)`. By hand, note
   that a `c.HoverText` inside `c.EnabledUi(false)` never shows.
 
 **C5 — Destructive commands are armed, then confirmed, and say what is

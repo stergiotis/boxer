@@ -135,26 +135,8 @@ func (inst DropdownFluid[T]) Truncate() DropdownFluid[T] { inst.truncate = true;
 // selection. A click that arrives after the box or the option was greyed is
 // dropped.
 func (inst DropdownFluid[T]) SendResp() (changed bool) {
-	draw := func() {
-		if inst.why == "" {
-			changed = inst.renderBox()
-			return
-		}
-		for range c.EnabledUi(false).KeepIter() {
-			inst.renderBox()
-		}
-	}
-	tip := cmdwidget.FirstWhy(inst.why, inst.tip)
 	for range c.IdScope(inst.ids.PrepareStr(inst.scopeKey)) {
-		if tip == "" {
-			draw()
-			continue
-		}
-		// Around the greyed scope: egui shows no such tooltip in a disabled
-		// ui, which is where the reason is needed.
-		for range c.HoverText(tip).KeepIter() {
-			draw()
-		}
+		changed = sendGreyable(inst.tip, inst.why, inst.renderBox)
 	}
 	return
 }
@@ -207,27 +189,9 @@ func (inst DropdownFluid[T]) renderBox() (changed bool) {
 // current option is marked by its fill, which a frameless button has not.
 func (inst DropdownFluid[T]) renderOption(i int) (clicked bool) {
 	o := inst.opts[i]
-	draw := func() bool {
+	return sendGreyable(o.tooltip, o.why, func() bool {
 		return renderControl(inst.idFor(i), StyleSelectable, false, false, *inst.current == o.value, o.label, o.icon, "")
-	}
-	greyed := func() {
-		if o.why == "" {
-			clicked = draw()
-			return
-		}
-		for range c.EnabledUi(false).KeepIter() {
-			draw()
-		}
-	}
-	tip := cmdwidget.FirstWhy(o.why, o.tooltip)
-	if tip == "" {
-		greyed()
-		return
-	}
-	for range c.HoverText(tip).KeepIter() {
-		greyed()
-	}
-	return
+	})
 }
 
 // idFor is option i's id under the list's scope.

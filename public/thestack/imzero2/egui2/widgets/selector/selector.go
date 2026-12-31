@@ -36,6 +36,11 @@
 //
 //	selector.RadioValue(ids.PrepareStr("theme"), &cfg.theme, themeDark).
 //	    Icon(icons.IconColorMode).Text("Dark").SendResp()
+//
+// In a menu, one choice of several is a RadioValue per value: its dot says
+// that the others go off, where the tick of a cmdwidget.Check says that the
+// item is on by itself. A caller that sets the value through an operation
+// binds a copy, as with a Dropdown.
 package selector
 
 import (
@@ -44,6 +49,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 )
 
@@ -81,6 +87,31 @@ func commit[T comparable](current *T, value T, clicked bool) (changed bool) {
 		return true
 	}
 	return false
+}
+
+// sendGreyable draws one control, greyed when why is not "", with why or else
+// tip in its hover, and says whether it was clicked while it applied.
+func sendGreyable(tip string, why string, draw func() (clicked bool)) (clicked bool) {
+	body := func() {
+		if why == "" {
+			clicked = draw()
+			return
+		}
+		for range c.EnabledUi(false).KeepIter() {
+			draw()
+		}
+	}
+	text := cmdwidget.FirstWhy(why, tip)
+	if text == "" {
+		body()
+		return
+	}
+	// Around the greyed scope: egui shows no such tooltip in a disabled ui,
+	// which is where the reason is needed.
+	for range c.HoverText(text).KeepIter() {
+		body()
+	}
+	return
 }
 
 // segmentHoverFill is a hovered unselected segment's fill: the neutral
@@ -179,6 +210,7 @@ type ValueFluid[T comparable] struct {
 	label   string
 	icon    string
 	tooltip string
+	why     string
 	style   Style
 }
 
@@ -201,15 +233,25 @@ func (inst ValueFluid[T]) Icon(glyph string) ValueFluid[T] { inst.icon = glyph; 
 // Tooltip shows the given string on hover. Empty is a no-op.
 func (inst ValueFluid[T]) Tooltip(text string) ValueFluid[T] { inst.tooltip = text; return inst }
 
+// Why greys the control when one of the reasons is not "", and shows the first
+// such in the hover, in place of the tooltip.
+func (inst ValueFluid[T]) Why(whys ...string) ValueFluid[T] {
+	inst.why = cmdwidget.FirstWhy(whys...)
+	return inst
+}
+
 // Style overrides the visual skin (default [StyleRadio]).
 func (inst ValueFluid[T]) Style(s Style) ValueFluid[T] { inst.style = s; return inst }
 
 // SendResp renders the control and returns true only on the frame a click moves
 // the selection to this value (re-clicking the current value is not a change),
-// so callers can gate a requery or other side effect on the edge.
+// so callers can gate a requery or other side effect on the edge. A click that
+// arrives after the control was greyed is dropped.
 func (inst ValueFluid[T]) SendResp() (changed bool) {
-	clicked := renderControl(inst.id, inst.style, false, false, *inst.current == inst.value,
-		inst.label, inst.icon, inst.tooltip)
+	clicked := sendGreyable(inst.tooltip, inst.why, func() bool {
+		return renderControl(inst.id, inst.style, false, false, *inst.current == inst.value,
+			inst.label, inst.icon, "")
+	})
 	return commit(inst.current, inst.value, clicked)
 }
 

@@ -226,3 +226,28 @@ func TestValueKeyIgnoresStringer(t *testing.T) {
 		t.Error("the empty string is not a key of its own")
 	}
 }
+
+// A greyed RadioValue drops a click, and one whose reasons are all empty is
+// not greyed.
+func TestRadioValueClickCommitsUnlessGreyed(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	sm := c.CurrentApplicationState.StateManager
+	ids := c.NewWidgetIdStack()
+	for _, tc := range []struct {
+		name string
+		whys []string
+		want bool
+	}{
+		{"no reason", nil, true},
+		{"empty reasons", []string{"", ""}, true},
+		{"greyed", []string{"", "Nothing is open."}, false},
+	} {
+		cur := perRow
+		sm.ScriptReset()
+		sm.ScriptResponse(widgethandle.Make(ids.PrepareStr("r").Derive()), c.PrimaryClickedResponseFlags)
+		got := RadioValue(ids.PrepareStr("r"), &cur, perAttr).Text("per attribute").Tooltip("un-pivoted").Why(tc.whys...).SendResp()
+		if got != tc.want || (cur == perAttr) != tc.want {
+			t.Errorf("%s: changed = %v, choice = %v", tc.name, got, cur)
+		}
+	}
+}

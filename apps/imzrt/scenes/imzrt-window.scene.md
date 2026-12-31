@@ -33,8 +33,8 @@ the scene runs in.
 {"do":"wait","valueContains":"rows as pprof_heap","role":"label"}
 {"do":"capture","text":"imzrt-profiles","sidecars":["tree"]}
 {"do":"click","name":"Time","role":"button","settleMs":500}
-{"do":"wait","name":"Measure every 2 s","role":"check_box"}
+{"do":"wait","name":"Measure every 2 s","role":"radio_button"}
 {"do":"capture","text":"imzrt-time-menu","sidecars":["tree"]}
-{"do":"click","name":"Measure every 2 s","role":"check_box"}
+{"do":"click","name":"Measure every 2 s","role":"radio_button"}
 {"do":"wait","valueContains":" · every 2s · ","role":"label"}
 ```
