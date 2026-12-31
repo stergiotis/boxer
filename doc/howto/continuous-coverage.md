@@ -37,7 +37,7 @@ CGO_ENABLED=0 go build -tags "$(cat ../../tags | tr -d '\n'),binary_log" \
 HMI_BUILD=0 ./hmi.sh            # HMI_BUILD=0, or hmi.sh rebuilds uninstrumented
 ```
 
-`./build_go.sh` restores the plain binary afterwards. For the CLI hosts and
+[`rust/imzero2/build_go.sh`](../../rust/imzero2/build_go.sh) restores the plain binary afterwards. For the CLI hosts and
 size/overhead numbers, `scripts/dev/cover-build.sh` builds baseline and
 instrumented pairs side by side (`BOXER_COVERLANE_DIR` for the output,
 `BOXER_COVERLANE_COVERPKG` to narrow — see §5).

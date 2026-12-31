@@ -209,4 +209,4 @@ multi-canvas semantics noted in CLAUDE.md.
 
 - Library: [boxer ecdfbands EXPLANATION](https://pkg.go.dev/github.com/stergiotis/boxer/public/analytics/stats/ecdfbands).
 - Primitive: `src/go/public/thestack/imzero2/egui2/definition/egui2_definition_d_plot.go::plotPolygon`.
-- Demo: `apps/widgets/egui2_hl_ecdf_demo.go` (carousel entry `ecdf`).
+- Demo: [`egui2_hl_ecdf_demo.go`](../../demo/apps/widgets/egui2_hl_ecdf_demo.go) (carousel entry `ecdf`).

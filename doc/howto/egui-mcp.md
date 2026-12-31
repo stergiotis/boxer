@@ -61,7 +61,7 @@ without eframe/inspection feature"*, the client binary was built without the
 feature — the production build (`build_rust_dist.sh`) leaves it out, as do
 `--no-default-features` and every headless target. `hmi.sh` builds and runs the
 development host when `EGUI_INSPECTION` is set; elsewhere, rebuild with
-`./build_rust.sh` (or `cargo build --release`, which keeps the defaults).
+[`rust/imzero2/build_rust.sh`](../../rust/imzero2/build_rust.sh) (or `cargo build --release`, which keeps the defaults).
 
 The Go launcher passes its environment through to the client process, so any
 launch path (`hmi.sh`, `app imzero2 demo --clientBinary …`) that inherits
