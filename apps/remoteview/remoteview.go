@@ -3,8 +3,6 @@ package remoteview
 import (
 	"context"
 	"fmt"
-	"net"
-	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -14,11 +12,9 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
-	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
-	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
@@ -29,12 +25,10 @@ import (
 )
 
 const (
-	defaultAddress = "127.0.0.1:8089"
-	screenKey      = "screen"
-	screenName     = "Remote screen"
-	addressWidth   = 260
+	screenKey  = "screen"
+	screenName = "Remote screen"
 
-	sourceAddress = "address"
+	sourceHost    = "host"
 	sourceSession = "session"
 
 	// tintStale lets the window show through a picture that is not live, which
@@ -61,7 +55,9 @@ type App struct {
 	scope    *lifetime.Scope
 	ownScope bool
 
-	address string
+	// hosts are the endpoints a person can choose, this machine first.
+	hosts   []streamegress.EndpointRecord
+	target  target
 	actual  bool
 	session *session
 	// resume says that a pause ended the session, so the end of the pause
@@ -100,7 +96,8 @@ var _ app.PausableAppI = (*App)(nil)
 
 func newApp() (inst *App) {
 	return &App{
-		ids: c.NewWidgetIdStack(), address: defaultAddress,
+		ids: c.NewWidgetIdStack(), hosts: streamegress.EndpointsOf(Protocol),
+		target: target{endpoint: streamegress.EndpointLocal, port: defaultPort},
 		images: c.NewImageVersionTracker[string](), machine: newPhaseMachine(),
 	}
 }
@@ -130,8 +127,12 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 		Title: "Connection", Tethered: true, AutoAnchor: true, BadgeTone: phaseTone,
 	})
 	if seed := AddressSeed.Get(); seed != "" {
-		inst.address = seed
-		inst.connect()
+		t, sErr := parseSeed(seed, inst.hosts)
+		inst.refuse(sErr)
+		if sErr == nil {
+			inst.target = t
+			inst.connect()
+		}
 	}
 	return nil
 }
@@ -164,56 +165,41 @@ func (inst *App) live() (yes bool) {
 	return inst.session != nil && inst.session.watcher.Status().State != carrierwatch.StateStopped
 }
 
-// ownScreen refuses the carrier this process itself is served on: the window
-// would show itself, and every picture it draws would cause the next.
-func ownScreen(address string, listen string) (err error) {
-	u, err := carrierwatch.ParseAddress(address)
-	if err != nil || listen == "" {
-		return err
-	}
-	_, portText, err := net.SplitHostPort(listen)
-	if err != nil {
-		return nil // not an address a carrier can be on
-	}
-	port, err := strconv.Atoi(portText)
-	if err != nil {
-		return nil
-	}
-	// The carrier is on the port it is given and on the next one.
-	if p := u.Port(); p == strconv.Itoa(port) || p == strconv.Itoa(port+1) {
-		return eb.Build().Str("listen", listen).Errorf("this is the address this window itself is served on")
-	}
-	return nil
-}
-
 func (inst *App) connect() {
 	inst.disconnect()
-	err := ownScreen(inst.address, imzero2env.HeadlessListen.Get())
+	open, err := inst.opener(inst.target, imzero2env.HeadlessListen.Get())
 	var w *carrierwatch.Watcher
 	queue := make(copies, 1)
 	if err == nil {
 		w, err = carrierwatch.New(carrierwatch.Config{
-			Address: inst.address, Label: "remote viewer", OnChange: hostwake.Wake, Logger: inst.log,
+			Open: open, Final: final, DialTimeout: streamegress.ConnectBudget,
+			Label: "remote viewer", OnChange: hostwake.Wake, Logger: inst.log,
 			OnClipboard: func(text string) { inst.fromHost(queue, text) },
 		})
 	}
-	inst.problems.Check(sourceAddress, err, problems.Problem{Code: "address_refused", Anchor: sourceAddress,
-		Message: "This address cannot be watched. Give the host and port of another headless host on this machine."})
+	inst.refuse(err)
 	if err != nil {
 		return
 	}
+	name := inst.target.endpoint
 	inst.problems.Clear(sourceSession)
 	inst.picture = nil
 	next := &session{watcher: w, scope: lifetime.New(inst.scope)}
 	started := next.scope.Go(func(work context.Context) {
 		if rErr := w.Run(work); rErr != nil {
-			inst.log.Info().Err(rErr).Str("url", w.URL()).Msg("remoteview: the watch ended")
+			inst.log.Info().Err(rErr).Str("endpoint", name).Msg("remoteview: the watch ended")
 		}
 	})
 	if started { // else the window is leaving
 		next.scope.Go(func(work context.Context) { inst.writeCopies(work, queue) })
 		inst.session = next
 	}
+}
+
+// refuse shows why the chosen host cannot be watched; nil clears it.
+func (inst *App) refuse(err error) {
+	inst.problems.Check(sourceHost, err, problems.Problem{Code: "host_refused", Anchor: sourceHost,
+		Message: "This host cannot be watched. Choose another one, or give the port of a headless host on this machine."})
 }
 
 // disconnect ends the session without waiting for it; its scope is the
@@ -272,6 +258,9 @@ func (inst *App) observe() {
 	case phaseFailed:
 		inst.problems.Set(sourceSession, problems.Problem{Code: "cannot_decode", Cause: inst.status.Err,
 			Message: "The ffmpeg on this machine cannot decode the host's video. Point IMZERO2_FFMPEG_BIN at one that can, then restart this application."})
+	case phaseRefused:
+		inst.problems.Set(sourceSession, problems.Problem{Code: "connection_refused", Cause: inst.status.Err,
+			Message: "The connection was refused, and is not tried again by itself."})
 	case phaseWatching, phaseNoVideo:
 		inst.problems.Clear(sourceSession)
 	}
@@ -280,16 +269,7 @@ func (inst *App) observe() {
 func (inst *App) renderControls() {
 	live := inst.live()
 	for range c.Horizontal().KeepIter() {
-		c.Label("Host").Selectable(false).Send()
-		c.TextEdit(inst.ids.PrepareStr("address"), inst.address, false).
-			AccessibleName("Host address").
-			HintText(defaultAddress).
-			DesiredWidth(addressWidth).
-			Interactive(!live).
-			CaptureKeys(uint64(keycodes.MaskOf(keycodes.Enter))).
-			SendRespVal(&inst.address)
-		handle := widgethandle.Make(inst.ids.PrepareStr("address").Derive())
-		entered := len(c.CurrentApplicationState.StateManager.GetCapturedKeys(handle)) > 0
+		entered := inst.renderHost(live)
 		label, kind := "Connect", c.ButtonKindPrimary
 		if live {
 			label, kind = "Disconnect", c.ButtonKindSecondary
@@ -337,6 +317,9 @@ func (inst *App) summary() (s string) {
 	switch inst.machine.Current() {
 	case phaseWatching:
 		s = fmt.Sprintf("%d×%d · %s", inst.status.WidthPx, inst.status.HeightPx, inst.status.Codec)
+		if !inst.target.local() {
+			s = inst.target.endpoint + " · " + s
+		}
 		if inst.status.Viewers > 1 {
 			s += fmt.Sprintf(" · %d viewers", inst.status.Viewers)
 		}
@@ -346,7 +329,7 @@ func (inst *App) summary() (s string) {
 		case inst.status.Control:
 			s += " · asking for control"
 		}
-	case phaseLost, phaseIdle, phaseConnecting, phaseWaiting, phaseFailed, phaseNoVideo:
+	case phaseLost, phaseIdle, phaseConnecting, phaseWaiting, phaseFailed, phaseRefused, phaseNoVideo:
 		if inst.picture != nil {
 			s = "last picture from " + inst.picture.At.Format(time.TimeOnly)
 		}
@@ -358,17 +341,19 @@ func (inst *App) summary() (s string) {
 func (inst *App) emptyText() (headline string, body string) {
 	switch inst.machine.Current() {
 	case phaseConnecting:
-		return "Connecting…", "Waiting for the host to answer."
+		return "Connecting…", "Waiting for the host to answer. Over SSH this can take a few seconds."
 	case phaseWaiting, phaseWatching:
 		return "Waiting for the first picture…", "The host is connected."
 	case phaseNoVideo:
 		return "This host sends no video", "It sends drawing commands instead, which this window cannot show. Choose a video codec in the host's video output window, or open its page in a browser."
 	case phaseLost:
-		return "No connection", "Nothing usable answers at this address. It is tried again until you disconnect."
+		return "No connection", "Nothing usable answers there. It is tried again until you disconnect."
+	case phaseRefused:
+		return "The connection was refused", "The problem in the row above says why. Press Connect to try again."
 	case phaseFailed:
 		return "The host's video cannot be decoded", "The problem in the row above says what is missing."
 	}
-	return "Watch a headless host", "Enter the address of a host on this machine and press Connect. The window shows its screen, and sends it input once you switch Control on."
+	return "Watch a headless host", "Choose a host and press Connect. The window shows its screen, and sends it input once you switch Control on."
 }
 
 // screenSize is how large to draw a picture of w×h pixels, in points, in a

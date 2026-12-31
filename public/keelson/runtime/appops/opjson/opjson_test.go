@@ -88,8 +88,6 @@ func TestDecodeRefuses(t *testing.T) {
 	require.Error(t, err)
 	_, err = Decode([]byte(`{"count":300}`), reflect.TypeFor[struct{ Count uint8 }]())
 	require.Error(t, err)
-	_, err = Decode([]byte(`{"n":12}`), reflect.TypeFor[struct{ N uint64 }]())
-	require.Error(t, err, "a 64-bit integer must arrive as a string")
 	_, err = Decode([]byte(`{"x":"AB"}`), reflect.TypeFor[struct{ X []byte }]())
 	require.Error(t, err, "hex is lowercase")
 	_, err = Decode([]byte(`{"c":"purple"}`), reflect.TypeFor[struct{ C colourE }]())
@@ -174,4 +172,38 @@ func TestOmittableFieldsAreOptional(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(s), `"required":["need"]`)
 	assert.Contains(t, string(s), `"cols"`)
+}
+
+// A model sends a small whole number as a number although the schema asks for
+// a string. It is taken where a JSON number carries it exactly, and only there.
+func TestDecodeTakesExactNumbersForWideIntegers(t *testing.T) {
+	type wide struct {
+		I   int64   `json:"i,omitzero"`
+		N   int     `json:"n,omitzero"`
+		U   uint64  `json:"u,omitzero"`
+		Ptr *uint64 `json:"ptr,omitzero"`
+	}
+	seven := uint64(7)
+	for in, want := range map[string]wide{
+		`{"i":12}`:                 {I: 12},
+		`{"i":-12,"n":3}`:          {I: -12, N: 3},
+		`{"i":"12"}`:               {I: 12},
+		`{"u":0}`:                  {},
+		`{"u":1e3}`:                {U: 1000},
+		`{"ptr":7}`:                {Ptr: &seven},
+		`{"i":-9007199254740991}`:  {I: -9007199254740991},
+		`{"u":9007199254740991}`:   {U: 9007199254740991},
+		`{"u":"9007199254740993"}`: {U: 9007199254740993},
+	} {
+		v, err := Decode([]byte(in), reflect.TypeFor[wide]())
+		require.NoError(t, err, in)
+		assert.Equal(t, want, v.Interface(), in)
+	}
+	for _, in := range []string{
+		`{"i":1.5}`, `{"u":-1}`, `{"u":9007199254740992}`, `{"i":9007199254740993}`,
+		`{"i":-9007199254740992}`, `{"u":1e300}`, `{"i":true}`, `{"i":"1.0"}`,
+	} {
+		_, err := Decode([]byte(in), reflect.TypeFor[wide]())
+		require.Error(t, err, in)
+	}
 }

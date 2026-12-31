@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/url"
-	"strings"
 	"sync"
 	"time"
 
@@ -111,8 +109,14 @@ type Status struct {
 
 // Config says what to watch and how.
 type Config struct {
-	// Address is the host's carrier: "127.0.0.1:8089" or a ws:// URL.
-	Address string
+	// Open opens a connection to the host's carrier, once per attempt. ctx
+	// bounds opening it. The carrier has neither encryption nor a login, so
+	// it is Open's matter that the connection has both or stays on this
+	// machine.
+	Open func(ctx context.Context) (conn net.Conn, err error)
+	// Final says of the error that ended an attempt that trying again would
+	// end the same way; Run then returns it. Nil is never.
+	Final func(err error) (yes bool)
 	// Label names this viewer in the host's roster.
 	Label string
 	// Decoder starts ffmpeg; nil is [videodecode.Ffmpeg].
@@ -124,7 +128,8 @@ type Config struct {
 	// viewer was in control. It is called from the goroutine that reads the
 	// connection and must not block.
 	OnClipboard func(text string)
-	// DialTimeout bounds connecting and Silence how long a connection may
+	// DialTimeout bounds opening a connection, and then the handshake over
+	// it, and Silence how long a connection may
 	// carry nothing at all; zero takes 5 s and 15 s.
 	DialTimeout time.Duration
 	Silence     time.Duration
@@ -134,7 +139,6 @@ type Config struct {
 // Watcher watches one host.
 type Watcher struct {
 	cfg Config
-	url string
 
 	// tried holds the codecs whose trial passed; only Run touches it.
 	tried map[videodecode.CodecE]bool
@@ -152,43 +156,10 @@ type Watcher struct {
 	shown uint64
 }
 
-// ParseAddress turns what a person types into the carrier's URL. It accepts a
-// host and port, with or without ws://, on this machine only.
-func ParseAddress(address string) (u *url.URL, err error) {
-	raw := strings.TrimSpace(address)
-	if raw == "" {
-		return nil, eh.Errorf("the address is empty; give a host and port such as 127.0.0.1:8089")
-	}
-	if !strings.Contains(raw, "://") {
-		raw = "ws://" + raw
-	}
-	u, err = url.Parse(raw)
-	if err != nil {
-		return nil, eh.Errorf("unable to read the address: %w", err)
-	}
-	if u.Scheme != "ws" {
-		return nil, eb.Build().Str("scheme", u.Scheme).Errorf("only ws:// addresses can be watched")
-	}
-	if u.Port() == "" {
-		return nil, eh.Errorf("the address has no port; give a host and port such as 127.0.0.1:8089")
-	}
-	if name := u.Hostname(); name != "localhost" {
-		if ip := net.ParseIP(name); ip == nil || !ip.IsLoopback() {
-			return nil, eb.Build().Str("host", name).
-				Errorf("only a host on this machine can be watched, because the connection has no encryption and no login; bring a remote port here with an SSH tunnel")
-		}
-	}
-	if u.Path == "" {
-		u.Path = "/"
-	}
-	return u, nil
-}
-
 // New checks the configuration; [Watcher.Run] connects.
 func New(cfg Config) (inst *Watcher, err error) {
-	u, err := ParseAddress(cfg.Address)
-	if err != nil {
-		return nil, err
+	if cfg.Open == nil {
+		return nil, eh.Errorf("carrierwatch: nothing opens a connection")
 	}
 	if cfg.Label == "" {
 		cfg.Label = defaultLabel
@@ -199,11 +170,8 @@ func New(cfg Config) (inst *Watcher, err error) {
 	if cfg.Silence <= 0 {
 		cfg.Silence = defaultSilence
 	}
-	return &Watcher{cfg: cfg, url: u.String(), tried: map[videodecode.CodecE]bool{}}, nil
+	return &Watcher{cfg: cfg, tried: map[videodecode.CodecE]bool{}}, nil
 }
-
-// URL is the address the watcher connects to.
-func (inst *Watcher) URL() (u string) { return inst.url }
 
 // Status returns the current status.
 func (inst *Watcher) Status() (st Status) {
@@ -228,8 +196,8 @@ func (inst *Watcher) Picture() (pic *videodecode.Picture, version uint64, ok boo
 }
 
 // Run watches until ctx ends, and then returns nil. It connects again whenever
-// a connection ends; only an address where that cannot help, one whose video
-// this machine is unable to decode, makes it return an error.
+// a connection ends. It returns an error where that cannot help: for a host
+// whose video this machine is unable to decode, and for what Config.Final says.
 func (inst *Watcher) Run(ctx context.Context) (err error) {
 	defer func() {
 		inst.update(func(st *Status) {
@@ -245,13 +213,13 @@ func (inst *Watcher) Run(ctx context.Context) (err error) {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if errors.Is(err, ErrNoDecoder) {
+		if errors.Is(err, ErrNoDecoder) || (inst.cfg.Final != nil && inst.cfg.Final(err)) {
 			return err
 		}
 		if inst.Status().Units > before {
 			wait = firstRetry
 		}
-		inst.cfg.Logger.Debug().Err(err).Str("url", inst.url).Dur("wait", wait).Msg("carrierwatch: connection ended")
+		inst.cfg.Logger.Debug().Err(err).Dur("wait", wait).Msg("carrierwatch: connection ended")
 		inst.update(func(st *Status) {
 			st.State, st.Err, st.RetryAt = StateLost, err, time.Now().Add(wait)
 			st.Active, st.Viewers = false, 0
@@ -281,9 +249,14 @@ func (inst *Watcher) changed() {
 
 // session is one connection, from dialling to its end.
 func (inst *Watcher) session(ctx context.Context) (err error) {
-	client, err := carrierclient.ConnectContext(ctx, carrierclient.Config{
-		URL: inst.url, Label: inst.cfg.Label, DecodesVideo: true,
-		DialTimeout: inst.cfg.DialTimeout, Logger: inst.cfg.Logger,
+	dialCtx, cancel := context.WithTimeout(ctx, inst.cfg.DialTimeout)
+	conn, err := inst.cfg.Open(dialCtx)
+	cancel()
+	if err != nil {
+		return err
+	}
+	client, err := carrierclient.ConnectOver(ctx, conn, carrierclient.Config{
+		Label: inst.cfg.Label, DecodesVideo: true, DialTimeout: inst.cfg.DialTimeout, Logger: inst.cfg.Logger,
 	})
 	if err != nil {
 		return err

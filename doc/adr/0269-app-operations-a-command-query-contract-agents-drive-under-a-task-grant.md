@@ -859,6 +859,16 @@ for the edit-policy tiers.
 
 ## Updates
 
+### 2026-12-30 — a wide integer may arrive as a number
+
+§SD10 has a 64-bit integer travel as a decimal string, because a JSON number
+cannot carry one exactly. Models send small ones as numbers all the same: in a
+trial of two coding assistants with one model, 74 of 144 refused calls were a
+line number or a count written that way. The decoder now also takes a whole
+number of at most 2^53 − 1 in magnitude, which a JSON number does carry
+exactly. A larger one is refused as before. The schema and every result keep
+the string.
+
 ### 2026-12-14 — the badge is part of the window's Window menu
 
 §SD5's badge is no longer a control of its own: the mode, proposals, undo,

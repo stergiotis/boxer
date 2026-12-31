@@ -6,6 +6,8 @@ scene:
   launch: remoteview
   size: 1100x760
   services: [remotehost]
+  env:
+    BOXER_SCREEN_HOSTS: "bench=tcp://127.0.0.1:1"
   requires: ["exe:ffmpeg"]
 ---
 
@@ -15,8 +17,9 @@ scene:
 
 The window opens on a second headless host the runner starts, which shows the
 hello app. It reaches *watching* and says the size and codec of what it shows,
-operates the host after **Control** is switched on, keeps the last picture after **Disconnect**, connects again, and refuses an
-address on another machine. The scene ends on the window's own help.
+operates the host after **Control** is switched on, keeps the last picture after
+**Disconnect**, and connects again. Then a configured host is chosen, at which
+nothing answers. The scene ends on the window's own help.
 
 ```jsonl trace
 {"do":"note","text":"--- the remote host's screen ---"}
@@ -41,6 +44,18 @@ address on another machine. The scene ends on the window's own help.
 {"do":"note","text":"--- and Connect brings it back ---"}
 {"do":"click","name":"Connect","role":"button"}
 {"do":"wait","value":"watching","role":"label"}
+
+{"do":"note","text":"--- a configured host, chosen by name, that does not answer ---"}
+{"do":"click","name":"Disconnect","role":"button"}
+{"do":"wait","value":"not connected","role":"label"}
+{"do":"click","value":"This machine","role":"combo_box"}
+{"do":"wait","name":"bench","role":"button","settleMs":300}
+{"do":"capture","text":"remoteview-hosts"}
+{"do":"click","name":"bench","role":"button"}
+{"do":"wait","value":"bench","role":"combo_box"}
+{"do":"click","name":"Connect","role":"button"}
+{"do":"wait","value":"connection lost","role":"label","settleMs":300}
+{"do":"capture","text":"remoteview-lost"}
 
 {"do":"note","text":"--- F1 opens the window's help ---"}
 {"do":"key","text":"F1","settleMs":1200}

@@ -134,22 +134,35 @@ func isBlue(w *Watcher) bool {
 	return ok && pic.Pixels[0]>>8&0xff > 200 && pic.Pixels[0]>>24 < 60
 }
 
-func TestParseAddress(t *testing.T) {
-	for in, want := range map[string]string{
-		"127.0.0.1:8089": "ws://127.0.0.1:8089/", " localhost:80 ": "ws://localhost:80/",
-		"ws://[::1]:8089/": "ws://[::1]:8089/", "ws://127.0.0.2:1/x": "ws://127.0.0.2:1/x",
-	} {
-		u, err := ParseAddress(in)
-		require.NoError(t, err, in)
-		assert.Equal(t, want, u.String())
+func dial(address string) func(ctx context.Context) (net.Conn, error) {
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", address)
 	}
-	for in, reason := range map[string]string{
-		"": "empty", "127.0.0.1": "no port", "wss://127.0.0.1:1": "only ws://", "http://127.0.0.1:1": "only ws://",
-		"192.0.2.7:8089": "on this machine", "example.org:8089": "on this machine", "localhost.example.org:1": "on this machine",
-	} {
-		_, err := ParseAddress(in)
-		assert.ErrorContains(t, err, reason, in)
-	}
+}
+
+func TestAFinalErrorEndsTheWatch(t *testing.T) {
+	t.Parallel()
+	refused, attempts := errors.New("refused"), 0
+	w, err := New(Config{
+		Open: func(context.Context) (net.Conn, error) {
+			attempts++
+			if attempts < 2 {
+				return nil, errors.New("not now")
+			}
+			return nil, refused
+		},
+		Final: func(err error) bool { return errors.Is(err, refused) },
+	})
+	require.NoError(t, err)
+	require.ErrorIs(t, w.Run(t.Context()), refused)
+	assert.Equal(t, 2, attempts)
+	st := w.Status()
+	assert.Equal(t, StateStopped, st.State)
+	assert.ErrorIs(t, st.Err, refused)
+
+	_, err = New(Config{})
+	assert.Error(t, err)
 }
 
 // The last picture of a screen at rest is shown, and stays when the connection
@@ -167,7 +180,7 @@ func TestWatchesAndConnectsAgain(t *testing.T) {
 		p.hold()
 	})
 	var changes atomic.Int64
-	w := start(t, Config{Address: address, OnChange: func() { changes.Add(1) }})
+	w := start(t, Config{Open: dial(address), OnChange: func() { changes.Add(1) }})
 	eventually(t, "the last picture", func() bool { return isBlue(w) })
 	st := w.Status()
 	assert.Equal(t, StateWatching, st.State)
@@ -203,7 +216,7 @@ func TestAGapStartsOver(t *testing.T) {
 		p.play("vp09.00.10.08")
 		p.hold()
 	})
-	w := start(t, Config{Address: address})
+	w := start(t, Config{Open: dial(address)})
 	eventually(t, "the gap", func() bool { return errors.Is(w.Status().Err, ErrGap) })
 	eventually(t, "the whole stream", func() bool { return w.Status().Connects == 2 && isBlue(w) })
 }
@@ -221,7 +234,7 @@ func TestAHelloStartsANewStream(t *testing.T) {
 		p.play("av01.1.00M.08")
 		p.hold()
 	})
-	w := start(t, Config{Address: address})
+	w := start(t, Config{Open: dial(address)})
 	eventually(t, "H.264", func() bool { return isBlue(w) })
 	step <- struct{}{}
 	eventually(t, "no video", func() bool { return w.Status().State == StateNoVideo })
@@ -243,7 +256,7 @@ func TestRosterIsReported(t *testing.T) {
 		}}})
 		p.hold()
 	})
-	w := start(t, Config{Address: address})
+	w := start(t, Config{Open: dial(address)})
 	eventually(t, "the roster", func() bool { st := w.Status(); return st.Active && st.Viewers == 2 })
 }
 
@@ -251,7 +264,7 @@ func TestRosterIsReported(t *testing.T) {
 func TestNoDecoderEndsTheWatch(t *testing.T) {
 	t.Parallel()
 	address, connections := fakeHost(t, func(_ int, p peer) { p.play(""); p.hold() })
-	w, err := New(Config{Address: address, Decoder: func(context.Context, ...string) (*exec.Cmd, error) {
+	w, err := New(Config{Open: dial(address), Decoder: func(context.Context, ...string) (*exec.Cmd, error) {
 		return nil, errors.New("not installed")
 	}})
 	require.NoError(t, err)
@@ -280,7 +293,7 @@ func TestSilenceIsNotAQuietScreen(t *testing.T) {
 			}
 		}
 	})
-	w := start(t, Config{Address: address, Silence: silence})
+	w := start(t, Config{Open: dial(address), Silence: silence})
 	eventually(t, "the connection", func() bool { return w.Status().State == StateNoVideo })
 	time.Sleep(4 * silence)
 	assert.Equal(t, StateNoVideo, w.Status().State)

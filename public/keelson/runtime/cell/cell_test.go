@@ -20,19 +20,20 @@ import (
 
 // The sinks are derived from the declaration: a remote model host is a
 // sink, a loopback or trusted one is inside the cell; a loopback egress
-// destination is not a sink; the clipboard and export always are; every
+// destination or stream endpoint is not a sink; the clipboard and export always are; every
 // peer is one with its clearance. keelson('sinks') serves them.
 func TestSinksAreDerivedFromTheDeclaration(t *testing.T) {
 	d := Defaults()
 	d.ModelHost = "api.example.net:443"
 	d.Egress = []EgressDestination{{Name: "osm"}, {Name: "local-tiles", Local: true}}
+	d.Streams = []StreamEndpoint{{Name: "screen.local", Local: true}, {Name: "screen.lab"}}
 	d.Peers = ParsePeers(" berlin=AMBER, vienna , =RED")
 	sinks := d.Sinks()
 	var kinds []string
 	for _, s := range sinks {
 		kinds = append(kinds, s.Kind.String()+":"+s.Edge+":"+s.Clearance.String())
 	}
-	assert.Equal(t, []string{"model-route:api.example.net:443:GREEN", "egress:osm:GREEN", "clipboard:clipboard:GREEN", "export:export:GREEN", "peer:berlin:AMBER", "peer:vienna:CLEAR"}, kinds)
+	assert.Equal(t, []string{"model-route:api.example.net:443:GREEN", "egress:osm:GREEN", "stream:screen.lab:GREEN", "clipboard:clipboard:GREEN", "export:export:GREEN", "peer:berlin:AMBER", "peer:vienna:CLEAR"}, kinds)
 
 	d.TrustedHosts = []string{"api.example.net"}
 	assert.Equal(t, agentrun.TierRed, d.RouteClearance("https://api.example.net/v1"), "a trusted host is inside the cell")
@@ -50,7 +51,7 @@ func TestSinksAreDerivedFromTheDeclaration(t *testing.T) {
 	rec, err := p.Snapshot(t.Context(), introspect.Projection{})
 	require.NoError(t, err)
 	defer rec.Release()
-	assert.EqualValues(t, 5, rec.NumRows())
+	assert.EqualValues(t, 6, rec.NumRows())
 }
 
 // The guard allows at or below the clearance and treats the clearance as

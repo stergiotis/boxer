@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"time"
 
@@ -105,16 +106,40 @@ func Connect(cfg Config) (inst *Client, err error) {
 
 // ConnectContext is [Connect] bounded by ctx.
 func ConnectContext(ctx context.Context, cfg Config) (inst *Client, err error) {
+	cfg = cfg.withDefaults()
+	ws, err := wsDialContext(ctx, cfg.URL, cfg.DialTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return hello(ctx, ws, cfg)
+}
+
+// ConnectOver is [ConnectContext] over a connection that is open already. The
+// client owns conn from here on, and closes it when connecting fails.
+// Config.URL is not used; Config.DialTimeout bounds the two handshakes.
+func ConnectOver(ctx context.Context, conn net.Conn, cfg Config) (inst *Client, err error) {
+	cfg = cfg.withDefaults()
+	ws, err := wsHandshake(ctx, conn, "localhost", "/", cfg.DialTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return hello(ctx, ws, cfg)
+}
+
+func (inst Config) withDefaults() (cfg Config) {
+	cfg = inst
 	if cfg.DialTimeout <= 0 {
 		cfg.DialTimeout = 5 * time.Second
 	}
 	if cfg.Label == "" {
 		cfg.Label = "carrierclient"
 	}
-	ws, err := wsDialContext(ctx, cfg.URL, cfg.DialTimeout)
-	if err != nil {
-		return nil, err
-	}
+	return cfg
+}
+
+// hello completes the session handshake over ws, which it closes when that
+// fails.
+func hello(ctx context.Context, ws *wsConn, cfg Config) (inst *Client, err error) {
 	inst = &Client{ws: ws, log: cfg.Logger}
 	// webcodecs=false is the honest answer for a driver — it decodes nothing —
 	// and it keeps the host from offering it a takeover it cannot use well.

@@ -100,6 +100,16 @@ func wsDialContext(ctx context.Context, rawURL string, timeout time.Duration) (c
 	if err != nil {
 		return nil, eb.Build().Str("host", host).Errorf("unable to dial carrier: %w", err)
 	}
+	path := u.RequestURI()
+	if path == "" {
+		path = "/"
+	}
+	return wsHandshake(ctx, conn, u.Host, path, timeout)
+}
+
+// wsHandshake performs the opening handshake over conn, which it closes when
+// that fails. host is the Host header's value.
+func wsHandshake(ctx context.Context, conn net.Conn, host string, path string, timeout time.Duration) (c *wsConn, err error) {
 	ok := false
 	defer func() {
 		if !ok {
@@ -112,12 +122,8 @@ func wsDialContext(ctx context.Context, rawURL string, timeout time.Duration) (c
 		return nil, eh.Errorf("unable to generate websocket nonce: %w", err)
 	}
 	key := base64.StdEncoding.EncodeToString(nonce[:])
-	path := u.RequestURI()
-	if path == "" {
-		path = "/"
-	}
 	req := "GET " + path + " HTTP/1.1\r\n" +
-		"Host: " + u.Host + "\r\n" +
+		"Host: " + host + "\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
 		"Sec-WebSocket-Key: " + key + "\r\n" +

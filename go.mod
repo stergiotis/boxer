@@ -43,6 +43,7 @@ require (
 	github.com/valyala/fasttemplate v1.2.2
 	github.com/yuin/goldmark v1.8.7
 	github.com/zeebo/xxh3 v1.1.0
+	golang.org/x/crypto v0.61.0
 	golang.org/x/exp v0.0.0-20261206190424-7640f1e0f9bf
 	golang.org/x/image v0.49.0
 	golang.org/x/mod v0.44.0
@@ -185,7 +186,6 @@ require (
 	go.uber.org/nilaway v0.0.0-20260918162853-acb8859b9031 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/perf v0.0.0-20261209194708-331cfee220ce // indirect

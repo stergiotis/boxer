@@ -159,6 +159,7 @@ func TestCounters_Snapshot_EveryRegisteredCap(t *testing.T) {
 		CapAdhoc:        "runtime.adhoc.publish",
 		CapLLM:          "runtime.llm.complete",
 		CapHTTP:         "runtime.net.http.fetch.example",
+		CapStream:       "runtime.net.stream.open.screen.example",
 		CapAgent:        "runtime.agent.list",
 	}
 	t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)

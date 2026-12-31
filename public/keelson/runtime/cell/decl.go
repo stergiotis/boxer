@@ -28,9 +28,12 @@ const (
 	SinkKindExport
 	// SinkKindPeer is sync to a peer cell, the person's act.
 	SinkKindPeer
+	// SinkKindStream is a connection to a named endpoint outside the cell
+	// (ADR-0447 §SD5).
+	SinkKindStream
 )
 
-var sinkKindNames = []string{"unspecified", "model-route", "egress", "clipboard", "export", "peer"}
+var sinkKindNames = []string{"unspecified", "model-route", "egress", "clipboard", "export", "peer", "stream"}
 
 func (inst SinkKindE) String() (s string) {
 	if int(inst) < len(sinkKindNames) {
@@ -67,6 +70,13 @@ type Clearances struct {
 // EgressDestination is a registered HTTP egress destination and whether
 // its prefixes are loopback.
 type EgressDestination struct {
+	Name  string
+	Local bool
+}
+
+// StreamEndpoint is an endpoint the host opens connections to, named
+// <protocol>.<endpoint>, and whether it is on this machine.
+type StreamEndpoint struct {
 	Name  string
 	Local bool
 }
@@ -112,6 +122,7 @@ type Declaration struct {
 	TranscribeHost  string
 	TranscribeLocal bool
 	Egress          []EgressDestination
+	Streams         []StreamEndpoint
 	Peers           []Peer
 	// Managed says the organisation manages the host (ADR-0307 §SD6).
 	Managed bool
@@ -337,6 +348,12 @@ func (inst Declaration) Sinks() (sinks []Sink) {
 			continue
 		}
 		sinks = append(sinks, Sink{Kind: SinkKindEgress, Edge: d.Name, Clearance: inst.Clearances.Egress, Check: "httpegress wall (ADR-0262 §SD4)"})
+	}
+	for _, s := range inst.Streams {
+		if s.Local {
+			continue
+		}
+		sinks = append(sinks, Sink{Kind: SinkKindStream, Edge: s.Name, Clearance: inst.Clearances.Egress, Check: "streamegress: recorded, refused to agents, no label check (ADR-0447 §SD5)"})
 	}
 	sinks = append(sinks,
 		Sink{Kind: SinkKindClipboard, Edge: "clipboard", Clearance: inst.Clearances.Clipboard, Check: "clipboard broker (ADR-0317)"},

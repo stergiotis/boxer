@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist/persiststore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
@@ -52,6 +53,9 @@ const (
 	// CapHTTP is HTTP egress (ADR-0262): the grant an app holds per
 	// registered destination, and the service that holds the transports.
 	CapHTTP CapId = "http"
+	// CapStream is connections to named endpoints (ADR-0447): the grant an
+	// app holds per endpoint or protocol, and the service that dials.
+	CapStream CapId = "stream"
 	// CapAgent is the app operations contract (ADR-0269): the services
 	// through which a caller discovers and calls the operations apps
 	// declare, under a task grant the person approved.
@@ -370,6 +374,19 @@ var Registry = map[CapId]CapSpec{
 			{Id: "httpegress", Display: "httpegress.Service", State: "Running"},
 		},
 	},
+	CapStream: {
+		Id:            CapStream,
+		Display:       "Connections",
+		SubjectFamily: "runtime.net.stream.open.{protocol}.{endpoint} (request/reply)",
+		Purpose:       "Opens connections to hosts this deployment names, also over SSH, for the apps that declared them.",
+		Backend:       "runtime/streamegress over net and ssh",
+		AppFilter: func(f app.SubjectFilter) bool {
+			return strings.HasPrefix(f.Pattern, streamegress.SubjectPrefix)
+		},
+		Backends: []BackendImpl{
+			{Id: "streamegress", Display: "streamegress.Service", State: "Running"},
+		},
+	},
 	CapAgent: {
 		Id:            CapAgent,
 		Display:       "App operations",
@@ -398,7 +415,7 @@ func groups() []Group {
 		{Title: "Data", Caps: []CapId{CapPersist, CapAdhoc, CapFacts, CapKeelsonQuery, CapAppState}},
 		{Title: "Files", Caps: []CapId{CapFs}},
 		{Title: "Work", Caps: []CapId{CapTask, CapWatchbill}},
-		{Title: "Models and network", Caps: []CapId{CapLLM, CapHTTP}},
+		{Title: "Models and network", Caps: []CapId{CapLLM, CapHTTP, CapStream}},
 		{Title: "Runtime", Caps: []CapId{CapBus, CapAgent, CapRun}},
 	}
 }

@@ -251,6 +251,9 @@ func labelBackends(rt *hostboot.Runtime) {
 	if rt.HTTP != nil {
 		capinspector.SetActiveBackend(capinspector.CapHTTP, "httpegress")
 	}
+	if rt.Streams != nil {
+		capinspector.SetActiveBackend(capinspector.CapStream, "streamegress")
+	}
 	if rt.Agent != nil {
 		capinspector.SetActiveBackend(capinspector.CapAgent, "agent")
 	}

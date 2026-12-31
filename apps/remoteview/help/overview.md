@@ -15,9 +15,10 @@ until you switch **Control** on, and then you can operate the host through it.
 
 ## Watching a host
 
-1. Enter the **Host address**, a host and a port, such as `127.0.0.1:8089`. It
-   is the address the host was started with in `IMZERO2_HEADLESS_LISTEN`.
-2. Press **Connect**, or Enter in the field.
+1. Choose a **Host**. For *This machine* also enter its **Port**, the one the
+   host was started with in `IMZERO2_HEADLESS_LISTEN`. Without configured hosts
+   this machine is the only choice.
+2. Press **Connect**, or Enter in the port's field.
 
 **Disconnect** ends it. The last picture stays, dimmed, with the time it is
 from. **Actual size** shows the screen at the size the host lays it out in and
@@ -58,9 +59,29 @@ The setting is kept for the next window.
 
 ## Which hosts can be watched
 
-Only hosts on this machine: the connection has no encryption and no login. To
-watch a host elsewhere, bring its port here with an SSH tunnel and enter the
-local end of it. The address this window itself is served on is refused.
+A host on this machine, by its port, and the hosts that `BOXER_SCREEN_HOSTS`
+names, also on other machines. The variable is read when this application
+starts and holds entries separated by spaces:
+
+```text
+lab=ssh://lab/127.0.0.1:8089 build=ssh://me@build.example:2222/127.0.0.1:8089
+```
+
+What follows `ssh://` is what you would give to `ssh`, so a name from your SSH
+configuration works, with its user, key and jump hosts. After the slash is the
+address of the headless host as that machine sees it. The headless host needs no
+change: it keeps listening on its own machine only, and SSH brings the encryption
+and the login.
+
+The connection is made by the `ssh` program of this machine, which nobody can
+answer questions for. Therefore:
+
+- Connect to a new machine once in a terminal, and accept its host key there.
+- Use a key from the SSH agent, or one without a passphrase.
+
+The address this window itself is served on is refused. The runtime lists every
+connection with its host, times and bytes in `keelson('streams')`, and the hosts,
+with what is wrong with an entry, in `keelson('stream_endpoints')`.
 
 The host has to send video. One that sends drawing commands instead (the *mesh*
 output) is reported as **no video**; choose a video codec in its video output
@@ -80,6 +101,7 @@ cannot decode what the host sends, the window says so and stops trying.
 | watching | The picture is the host's screen. |
 | no video | The host is connected but sends drawing commands. |
 | connection lost | The connection ended, and is tried again until you disconnect. The picture is dimmed: it is what the screen was. |
+| refused | The connection was refused: an unknown host key, a login, or a host that is not configured. It is not tried again by itself, because servers lock out who repeats a login. Press **Connect** to try again. |
 | cannot decode | This machine's ffmpeg does not decode the host's video. |
 
 ## What to expect

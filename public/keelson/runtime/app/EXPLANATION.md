@@ -196,6 +196,7 @@ runtime.fs.dialog.read         | runtime.fs.handle.{uuid}.{op}     | fs file acc
 runtime.chlocal.exec.{pool}    | runtime.introspect.query          | local SQL & introspection
 runtime.persist.{alias}.>      |                                   | state read/write/delete
 runtime.llm.complete           | runtime.net.http.fetch.{dest}     | model inference & HTTP egress
+runtime.net.stream.open.{protocol}.{endpoint} |                   | a connection to a named endpoint
 app.{alias}.event.{name}       | app.{alias}.request.{name}        | inter-app pub/sub
 ```
 

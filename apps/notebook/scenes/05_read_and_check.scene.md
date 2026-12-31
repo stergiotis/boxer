@@ -45,6 +45,8 @@ recording plays and is paused. F1 opens the window's help.
 {"do":"click","name":"Show every query","settleMs":300}
 {"do":"key","text":"Escape","settleMs":500}
 {"do":"click","contains":"How the figures","role":"button","settleMs":600,"comment":"the outline leads there"}
+{"do":"wait","value":"How the figures were computed","role":"label"}
+{"do":"click","name":"stats","role":"button","settleMs":600,"comment":"and to the query the figure names"}
 {"do":"wait","valueContains":"AS worst_ms","role":"label","comment":"the query the figure names"}
 {"do":"capture","text":"notebook-queries-shown","settleMs":400,"sidecars":["svg","tree"]}
 

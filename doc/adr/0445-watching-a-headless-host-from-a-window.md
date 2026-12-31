@@ -87,8 +87,9 @@ The wire is unchanged.
 ## Deferred
 
 - Input: [ADR-0446](./0446-operating-a-headless-host-from-a-window.md).
-- Other machines, until a runtime service opens the connection under a
-  capability and with TLS. Until then an SSH tunnel brings a port here.
+- Other machines:
+  [ADR-0447](./0447-connections-to-named-endpoints-as-a-capability.md), which
+  also moves the connection out of the window.
 - An operations catalog, a launch configuration and a remembered address, until
   something besides a person opens the window on a host.
 

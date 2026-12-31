@@ -9,6 +9,8 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
@@ -35,7 +37,8 @@ func TestThePhaseFollowsTheWatcher(t *testing.T) {
 		{true, carrierwatch.Status{State: carrierwatch.StateWatching}, phaseWatching},
 		{true, carrierwatch.Status{State: carrierwatch.StateNoVideo}, phaseNoVideo},
 		{true, carrierwatch.Status{State: carrierwatch.StateLost, Err: lost}, phaseLost},
-		{true, carrierwatch.Status{State: carrierwatch.StateStopped, Err: lost}, phaseFailed},
+		{true, carrierwatch.Status{State: carrierwatch.StateStopped, Err: lost}, phaseRefused},
+		{true, carrierwatch.Status{State: carrierwatch.StateStopped, Err: errors.Join(carrierwatch.ErrNoDecoder, lost)}, phaseFailed},
 		{true, carrierwatch.Status{State: carrierwatch.StateStopped}, phaseIdle},
 	} {
 		assert.Equal(t, tc.want, observePhase(tc.watching, tc.st), "%v %v", tc.watching, tc.st.State)
@@ -52,11 +55,53 @@ func TestEveryPhaseIsReachable(t *testing.T) {
 
 func TestOwnScreenIsRefused(t *testing.T) {
 	const listen = "127.0.0.1:8089"
-	require.NoError(t, ownScreen("127.0.0.1:9000", listen))
-	require.NoError(t, ownScreen("127.0.0.1:8089", ""), "not served")
-	assert.Error(t, ownScreen("localhost:8089", listen))
-	assert.Error(t, ownScreen("127.0.0.1:8090", listen), "the carrier's second port")
-	assert.Error(t, ownScreen("192.0.2.1:9000", listen), "another machine")
+	require.NoError(t, ownScreen("tcp://127.0.0.1:9000", listen))
+	require.NoError(t, ownScreen("tcp://127.0.0.1:8089", ""), "not served")
+	require.NoError(t, ownScreen("ssh://lab/127.0.0.1:8089", listen), "the port of another machine")
+	assert.Error(t, ownScreen("tcp://localhost:8089", listen))
+	assert.Error(t, ownScreen("tcp://127.0.0.1:8090", listen), "the carrier's second port")
+}
+
+func TestSeed(t *testing.T) {
+	hosts := []streamegress.EndpointRecord{{Name: "local"}, {Name: "lab"}}
+	for seed, want := range map[string]target{
+		"lab":            {endpoint: "lab", port: defaultPort},
+		"127.0.0.1:9000": {endpoint: "local", port: "9000"},
+		"localhost:9000": {endpoint: "local", port: "9000"},
+	} {
+		got, err := parseSeed(seed, hosts)
+		require.NoError(t, err, seed)
+		assert.Equal(t, want, got)
+	}
+	for _, seed := range []string{"other", "local", "192.0.2.1:9000", "example.org:9000"} {
+		_, err := parseSeed(seed, hosts)
+		assert.Error(t, err, seed)
+	}
+}
+
+func TestPort(t *testing.T) {
+	port, err := target{port: " 8089 "}.parsePort()
+	require.NoError(t, err)
+	assert.EqualValues(t, 8089, port)
+	for _, p := range []string{"", "0", "-1", "65536", "x", "127.0.0.1:1"} {
+		_, err = target{port: p}.parsePort()
+		assert.Error(t, err, p)
+	}
+}
+
+// A refusal, a host key and a login are not tried again by themselves; a
+// network that is away or a host that has not started yet is.
+func TestFinal(t *testing.T) {
+	wrap := func(err error) error { return eh.Errorf("reading: %w", err) }
+	assert.True(t, final(wrap(&streamegress.RefusedError{Reason: "no"})))
+	for kind, want := range map[streamegress.SSHFailureE]bool{
+		streamegress.SSHFailureOther: false, streamegress.SSHFailureTarget: false,
+		streamegress.SSHFailureHostKeyUnknown: true, streamegress.SSHFailureHostKeyChanged: true,
+		streamegress.SSHFailureLogin: true, streamegress.SSHFailureForwardRefused: true,
+	} {
+		assert.Equal(t, want, final(wrap(&streamegress.SSHError{Kind: kind})), kind)
+	}
+	assert.False(t, final(errors.New("gone")))
 }
 
 func TestScreenSize(t *testing.T) {
@@ -87,7 +132,10 @@ func TestEveryPhaseDraws(t *testing.T) {
 	inst := newApp()
 	require.NoError(t, inst.Mount(apptest.MountContext(t, AppId)))
 	defer func() { _ = inst.Unmount(nil) }()
-	for _, ph := range allPhases {
+	for i, ph := range allPhases {
+		// With configured hosts, and with this machine alone.
+		inst.hosts = []streamegress.EndpointRecord{{Name: "local"}, {Name: "lab"}, {Name: "lab", Error: "given twice"}}[:1+2*(i%2)]
+		inst.target.endpoint = inst.hosts[min(1, len(inst.hosts)-1)].Name
 		inst.machine.Mirror(ph)
 		headline, body := inst.emptyText()
 		assert.NotEmpty(t, headline, ph.String())
@@ -112,7 +160,7 @@ func TestAPauseEndsTheSession(t *testing.T) {
 	inst.SetPaused(false)
 	assert.Nil(t, inst.session)
 
-	inst.address = "127.0.0.1:1" // nothing answers there
+	inst.target.port = "1" // nothing answers there
 	inst.connect()
 	require.NotNil(t, inst.session)
 	first := inst.session
@@ -123,16 +171,16 @@ func TestAPauseEndsTheSession(t *testing.T) {
 	assert.NotNil(t, inst.session)
 }
 
-func TestARefusedAddressIsAProblem(t *testing.T) {
+func TestARefusedPortIsAProblem(t *testing.T) {
 	defer egui2test.Install()()
 	inst := newApp()
 	require.NoError(t, inst.Mount(apptest.MountContext(t, AppId)))
 	defer func() { _ = inst.Unmount(nil) }()
-	inst.address = "example.org:8089"
+	inst.target.port = "example.org:8089"
 	inst.connect()
 	assert.Nil(t, inst.session)
 	require.Len(t, inst.problems.Snapshot().Entries, 1)
-	inst.address = "127.0.0.1:1"
+	inst.target.port = "1"
 	inst.connect()
 	assert.Empty(t, inst.problems.Snapshot().Entries)
 }

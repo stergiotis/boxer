@@ -14,7 +14,8 @@
 //     key leaves its zero value. Unknown keys are refused.
 //   - int8…int32, uint8…uint32 → integer within the type's range.
 //   - int, int64, uint, uint64 → a decimal string: a JSON number cannot
-//     carry 64 bits exactly.
+//     carry 64 bits exactly. Decoding also takes a whole number a JSON number
+//     does carry exactly, up to ±(2^53 − 1); models send small ones that way.
 //   - float32, float64 → number; NaN and infinities are refused.
 //   - []byte → a lowercase hex string.
 //   - other slices and arrays → array; a nil slice is written as [].
@@ -330,6 +331,16 @@ func pathErr(path string, problem string) (err error) {
 	return
 }
 
+// maxExactInteger is the largest whole number every JSON reader keeps exact
+// together with its neighbours, 2^53 − 1. The number above it is also what
+// 2^53 + 1 is read as, so it is not known to be the one sent.
+const maxExactInteger = 1<<53 - 1
+
+// exactInteger reports whether f is a whole number that was read exactly.
+func exactInteger(f float64) (exact bool) {
+	return f == math.Trunc(f) && math.Abs(f) <= maxExactInteger
+}
+
 func assign(v reflect.Value, raw any, path string) (err error) {
 	t := v.Type()
 	if names, ok := enumNames(t); ok {
@@ -399,6 +410,10 @@ func assign(v reflect.Value, raw any, path string) (err error) {
 		}
 		v.SetUint(uint64(f))
 	case reflect.Int, reflect.Int64:
+		if f, ok := raw.(float64); ok && exactInteger(f) && !v.OverflowInt(int64(f)) {
+			v.SetInt(int64(f))
+			return
+		}
 		s, ok := raw.(string)
 		if !ok {
 			return pathErr(path, "expected a 64-bit integer as a decimal string")
@@ -409,6 +424,10 @@ func assign(v reflect.Value, raw any, path string) (err error) {
 		}
 		v.SetInt(n)
 	case reflect.Uint, reflect.Uint64:
+		if f, ok := raw.(float64); ok && f >= 0 && exactInteger(f) && !v.OverflowUint(uint64(f)) {
+			v.SetUint(uint64(f))
+			return
+		}
 		s, ok := raw.(string)
 		if !ok {
 			return pathErr(path, "expected a 64-bit unsigned integer as a decimal string")

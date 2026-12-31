@@ -16,12 +16,12 @@ import (
 )
 
 func TestRegistry_HasAllShippedCaps(t *testing.T) {
-	wantIds := []CapId{CapRun, CapFacts, CapBus, CapFs, CapPersist, CapTask, CapWatchbill, CapAppState, CapKeelsonQuery, CapAdhoc, CapLLM, CapHTTP, CapAgent}
+	wantIds := []CapId{CapRun, CapFacts, CapBus, CapFs, CapPersist, CapTask, CapWatchbill, CapAppState, CapKeelsonQuery, CapAdhoc, CapLLM, CapHTTP, CapStream, CapAgent}
 	for _, id := range wantIds {
 		_, ok := Registry[id]
 		assert.True(t, ok, "Registry must contain %q", id)
 	}
-	assert.Len(t, Registry, 13, "exactly thirteen shipped caps; adding a cap means appending to caps.go")
+	assert.Len(t, Registry, 14, "exactly fourteen shipped caps; adding a cap means appending to caps.go")
 }
 
 func TestAllCapIdsOrdered_StableAcrossCalls(t *testing.T) {
