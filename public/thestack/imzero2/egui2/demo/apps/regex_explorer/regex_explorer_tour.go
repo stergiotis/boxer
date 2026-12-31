@@ -38,7 +38,7 @@ var regexScenes = []struct {
 	tab         resultTabE
 }{
 	{"regex-explorer-empty", icons.IconSearch + " Regex explorer — empty",
-		"The regex explorer with empty inputs — the pattern/haystack editors, cheatsheet panel, and result tabs in their initial state.", "", "", "", tabMatches},
+		"The regex explorer with empty inputs — the pattern and text editors and what the window says before anything is entered.", "", "", "", tabMatches},
 	{"regex-explorer-populated", icons.IconSearch + " Regex explorer — populated",
 		"The regex explorer evaluating \\w+ against \"hello world 123\" — highlighted matches.", `\w+`, "hello world 123", "", tabMatches},
 	// The ADR-0015 syntax-highlighting surface. The pattern nests three
@@ -84,7 +84,10 @@ func makeTourInit(pattern string, haystack string, patternList string, tab resul
 		inst.pattern = pattern
 		inst.haystack = haystack
 		inst.patternList = patternList
-		inst.tab = tab
+		inst.menusInBody = true
+		if tab != tabMatches {
+			inst.showTab(tab)
+		}
 		state = inst
 		return
 	}

@@ -21,6 +21,7 @@ package regex_explorer
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -35,10 +36,12 @@ const (
 	resPatternList = "pattern_list"
 	resFlags       = "flags"
 	resTab         = "tab"
+	resMode        = "mode"
 
 	opGetState       = "get_state"
 	opSetInputs      = "set_inputs"
 	opShowTab        = "show_tab"
+	opSetMode        = "set_mode"
 	opApplyShowcase  = "apply_showcase"
 	opGetMatches     = "get_matches"
 	opGetFunctions   = "get_functions"
@@ -47,7 +50,10 @@ const (
 )
 
 // tabNames spells the result tabs for operations, in resultTabE order.
-var tabNames = [...]string{tabMatches: "matches", tabFunctions: "functions", tabMulti: "multi"}
+var tabNames = [...]string{tabMatches: "matches", tabFunctions: "functions", tabMulti: "multi", tabSyntax: "syntax"}
+
+// modeNames spells the modes for operations, in modeE order.
+var modeNames = [...]string{modeRegex: "regex", modeAdvanced: "advanced"}
 
 // opsSnap is what the queries read: copies and immutable values taken on
 // the render goroutine after the command stage. The analysis' slices and
@@ -57,6 +63,7 @@ type opsSnap struct {
 	pattern, haystack, replacement, patternList string
 	caseInsensitive, multiline, dotAll          bool
 	tab                                         resultTabE
+	mode                                        modeE
 
 	analysis  patternAnalysis
 	fnView    laneView[fnOutcome]
@@ -72,6 +79,7 @@ func takeOpsSnap(inst *App) (s opsSnap) {
 		pattern: inst.pattern, haystack: inst.haystack, replacement: inst.replacement, patternList: inst.patternList,
 		caseInsensitive: inst.caseInsensitive, multiline: inst.multiline, dotAll: inst.dotAll,
 		tab:      inst.tab,
+		mode:     inst.mode,
 		analysis: *inst.analysis(),
 	}
 	if s.analysis.state == patternValid {
@@ -95,7 +103,8 @@ type State struct {
 	EffectivePattern string   `desc:"the pattern with the flags applied, as both engines receive it"`
 	CompileError     string   `desc:"why the pattern does not compile; empty when it does or is empty"`
 	Matches          int      `desc:"how many non-empty matches Go's regexp finds"`
-	Tab              string   `desc:"the result tab on screen: matches, functions or multi"`
+	Tab              string   `desc:"the result tab on screen: matches, functions, multi or syntax"`
+	Mode             string   `desc:"what the window offers: regex (one pattern, its matches and the syntax) or advanced (also the ClickHouse functions, a replacement and several patterns)"`
 	Showcases        []string `desc:"the showcase names apply_showcase accepts"`
 }
 
@@ -113,7 +122,12 @@ type SetInputsArgs struct {
 
 // ShowTabArgs is show_tab's argument.
 type ShowTabArgs struct {
-	Tab string `desc:"matches, functions or multi"`
+	Tab string `desc:"matches, functions, multi or syntax"`
+}
+
+// SetModeArgs is set_mode's argument.
+type SetModeArgs struct {
+	Mode string `desc:"regex or advanced"`
 }
 
 // ApplyShowcaseArgs is apply_showcase's argument.
@@ -210,13 +224,14 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	text(resReplacement, "the replacement", func(inst *App) *string { return &inst.replacement }, func(inst *App) *widgetEdit { return &inst.replacementEdit })
 	text(resPatternList, "the multi-pattern input", func(inst *App) *string { return &inst.patternList }, func(inst *App) *widgetEdit { return &inst.patternListEdit })
 	s.Resource(resFlags, "the case-insensitive, multiline and dot-all flags", func(inst *App) any { return inst.flagPrefix() })
+	s.Resource(resMode, "what the window offers: regex or advanced", func(inst *App) any { return inst.mode })
 	s.Resource(resTab, "the result tab on screen", func(inst *App) any { return inst.tab })
 
 	allInputs := []string{resPattern, resHaystack, resReplacement, resPatternList, resFlags}
 
 	appops.Query(s, app.OperationSpec{Name: opGetState, Version: 1, Fork: app.OperationForkReadShared,
 		Summary: "read the inputs, the flags, whether the pattern compiles and how many matches it has",
-		Reads:   append(allInputs, resTab), Agents: true, Untrusted: true},
+		Reads:   append(slices.Clone(allInputs), resTab, resMode), Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (out State, err error) {
 			out = State{
 				Pattern: sn.pattern, Haystack: sn.haystack, Replacement: sn.replacement, PatternList: sn.patternList,
@@ -224,6 +239,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 				EffectivePattern: sn.analysis.pattern,
 				Matches:          len(sn.analysis.matches),
 				Tab:              tabNames[sn.tab],
+				Mode:             modeNames[sn.mode],
 			}
 			if sn.analysis.err != nil {
 				out.CompileError = compileErrorText(sn.analysis.err)
@@ -258,22 +274,36 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opShowTab, Version: 1,
-		Summary: "bring a result tab on screen: matches, functions or multi",
-		Effect:  app.OperationEffectView, Writes: []string{resTab}, Agents: true, Gesture: "clicking a result tab"},
+		Summary: "bring a result tab on screen: matches, functions, multi or syntax; functions and multi also turn on the advanced mode",
+		Effect:  app.OperationEffectView, Writes: []string{resTab, resMode}, Agents: true, Gesture: "clicking a result tab"},
 		func(inst *App, call app.OperationCall, in ShowTabArgs) (out appops.None, err error) {
 			for t, name := range tabNames {
 				if strings.EqualFold(in.Tab, name) {
-					inst.tab = resultTabE(t)
+					inst.showTab(resultTabE(t))
 					return
 				}
 			}
-			err = app.RefuseOperation("the tab is one of matches, functions or multi")
+			err = app.RefuseOperation("the tab is one of matches, functions, multi or syntax")
+			return
+		})
+
+	appops.Command(s, app.OperationSpec{Name: opSetMode, Version: 1,
+		Summary: "offer the regex mode or the advanced mode; the inputs keep their values",
+		Effect:  app.OperationEffectView, Writes: []string{resTab, resMode}, Agents: true, Gesture: "choosing Regex or Advanced"},
+		func(inst *App, call app.OperationCall, in SetModeArgs) (out appops.None, err error) {
+			for m, name := range modeNames {
+				if strings.EqualFold(in.Mode, name) {
+					inst.setMode(modeE(m))
+					return
+				}
+			}
+			err = app.RefuseOperation("the mode is regex or advanced")
 			return
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opApplyShowcase, Version: 1,
 		Summary: "replace the pattern and haystack with a named showcase",
-		Effect:  app.OperationEffectDocument, Writes: []string{resPattern, resHaystack}, Agents: true, Gesture: "clicking a showcase"},
+		Effect:  app.OperationEffectDocument, Writes: []string{resPattern, resHaystack}, Agents: true, Gesture: "choosing an example"},
 		func(inst *App, call app.OperationCall, in ApplyShowcaseArgs) (out appops.None, err error) {
 			for _, sc := range showcaseCases {
 				if strings.EqualFold(in.Name, sc.Title) {

@@ -24,7 +24,7 @@ import (
 
 // EmbeddedApp wraps a per-host *App and an instance-unique salt for
 // rendering the regex explorer inside another widget's UI scope. The
-// salt feeds [c.IdScope] before each [RenderWindow] call so the
+// salt feeds [c.IdScope] before each [App.RenderWindow] call so the
 // explorer's derived widget ids cannot collide with the host's other
 // widgets or with another embedded regex_explorer in the same frame.
 //
@@ -51,7 +51,7 @@ type EmbeddedApp struct {
 // caller-supplied salt. The state starts with a [runtimeapp.NoopBus];
 // clickhouse-local queries return the noop's "no bus attached" error
 // until [EmbeddedApp.SetBus] is called. The Go-side highlight preview,
-// compile-error labels, and the cheatsheet panel all work without a bus.
+// compile-error labels and the syntax reference all work without a bus.
 //
 // seed must be stable across frames for a given host-widget instance —
 // typically the host derives it from its own scoped widget id (e.g.
@@ -62,6 +62,7 @@ func NewEmbedded(seed uint64) (inst *EmbeddedApp) {
 		state: newApp(),
 		seed:  seed,
 	}
+	inst.state.menusInBody = true
 	// An embedded explorer has no mount of its own, so no lifetime: its
 	// bus calls run under a root ctx and are bounded by the transport.
 	inst.state.setBus(context.Background(), &runtimeapp.NoopBus{}) //boxer:lint disable=CS020 reason="documented root: an embedded explorer has no mount, so no lifetime to take a ctx from"
@@ -130,10 +131,9 @@ func (inst *EmbeddedApp) Render() {
 // It does not retract what the explorer published: an embedded explorer
 // has no bus client of its own — it publishes over its host's — so its
 // datasets belong to the host's window and the runtime retracts them when
-// that window closes (ADR-0240 §SD5). In practice the embedded case never publishes
-// anyway — the host's bus client carries the *host app's* manifest caps,
-// which will not include runtime.adhoc.publish, so the publish is refused with a
-// reason in the status line rather than silently doing nothing.
+// that window closes (ADR-0240 §SD5). The publish carries the host app's
+// capabilities: play grants it, and a host that does not has the refusal said
+// beside the button.
 //
 // Safe to call more than once.
 func (inst *EmbeddedApp) Close() {

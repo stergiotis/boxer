@@ -38,6 +38,6 @@ lanes, as it does for a person; the agent only reads what they hold.
 {"do":"wait","valueContains":"⚙ get matches in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"⚙ get functions in window 2 · done","role":"label"}
 {"do":"wait","value":"(\\w+)@([\\w.]+)","role":"text_input","comment":"the agent's pattern, in the explorer"}
-{"do":"wait","valueContains":"✓ same","role":"label","nth":5,"comment":"the functions tab, on screen and answered"}
+{"do":"wait","contains":"same","role":"button","nth":5,"comment":"the functions tab, on screen and answered"}
 {"do":"capture","text":"chat-regex-explorer"}
 ```

@@ -1,23 +1,13 @@
 package regex_explorer
 
-// Cheatsheet + showcase panel content.
+// The syntax reference and the examples.
 //
-// Static reference material rendered in the left panel: RE2 syntax
-// tokens, ClickHouse regex function names, and a curated set of
-// showcase (pattern, haystack) pairs. Syntax and showcase rows are
-// clickable; the function rows are reference only:
-//   - syntax tokens go into the last-focused text input at its caret via
-//     [App.insertToken];
-//   - showcase rows replace both pattern and haystack via [applyShowcase]
-//     the query lanes pick the new inputs up on the same frame.
-//
-// Organised as CollapsingHeader sections so users can fold away the
-// topics they don't need; all start closed to keep the initial panel
-// compact.
-
-import (
-	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-)
+// Static material for the Syntax tab and the Examples and Insert menus: RE2
+// syntax tokens, ClickHouse regex function names, and a set of (pattern,
+// text) examples. A token goes into the last-focused input at its caret via
+// [App.insertToken]; an example replaces pattern and text via
+// [App.applyShowcase], and the query lanes pick the new inputs up on the same
+// frame. The function rows are for reading.
 
 // showcaseCase is a (pattern, haystack) pair plus a short label, offered
 // as a one-click seed example. International text is featured
@@ -31,12 +21,12 @@ type showcaseCase struct {
 
 var showcaseCases = []showcaseCase{
 	{
-		Title:    "digits",
+		Title:    "Digits",
 		Pattern:  `\d+`,
 		Haystack: "Order #123 shipped 2026-04-23 with 5 items at €19.95 each.",
 	},
 	{
-		Title:    "email addresses",
+		Title:    "Email addresses",
 		Pattern:  `[\w.+-]+@[\w-]+\.[\w.-]+`,
 		Haystack: "Contact alice@example.com or bob+filter@sub.example.co.uk for details.",
 	},
@@ -51,7 +41,7 @@ var showcaseCases = []showcaseCase{
 		Haystack: "Releases: 2026-04-23, 2026-05-01, 2026-05-15 (tentative).",
 	},
 	{
-		Title:    "capture groups (user@host)",
+		Title:    "Capture groups (user@host)",
 		Pattern:  `(\w+)@([\w.]+)`,
 		Haystack: "alice@example.com bob@test.org carol@sub.domain.net",
 	},
@@ -66,7 +56,7 @@ var showcaseCases = []showcaseCase{
 		Haystack: "Order from 東京 to 北京 via 上海 arrived.",
 	},
 	{
-		Title:    "hex colours",
+		Title:    "Hex colours",
 		Pattern:  `#[0-9a-fA-F]{6}`,
 		Haystack: "Palette: #ff6b35, #004e89, #1a936f, #ffcf56, plain red.",
 	},
@@ -85,7 +75,7 @@ type cheatToken struct {
 }
 
 // cheatSection is one collapsible block of the cheatsheet. Rows are data
-// rather than a run of hand-numbered calls: the sequence numbers that used
+// rather than a run of numbered calls: the sequence numbers that used
 // to be written out by hand at every call site are now the slice index, so
 // inserting a row in the middle can no longer silently collide two widget
 // ids with a mistyped number.
@@ -183,65 +173,4 @@ var cheatSections = []cheatSection{
 			{`multiFuzzyMatchAny(h, d, [p..])`, "fuzzy match with edit distance"},
 		},
 	},
-}
-
-// renderCheatsheet draws the left-panel cheatsheet: a Showcases section
-// on top followed by RE2 syntax and ClickHouse function references.
-// Clicking any row either inserts a token into the last-focused input
-// (syntax/function rows) or replaces pattern+haystack (showcase rows).
-func (inst *App) renderCheatsheet() {
-	for range c.ScrollArea().Vscroll(true).KeepIter() {
-		for range c.CollapsingHeader(inst.ids.PrepareStr("cs-showcases"), c.WidgetText().Text("Showcases").Keep()).DefaultOpen(true).KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("showcase-scope")) {
-				for i, sc := range showcaseCases {
-					for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-						btnAtoms := c.Atoms().Text(sc.Title).Keep()
-						if c.Button(inst.ids.PrepareStr("btn"), btnAtoms).Small().SendResp().HasPrimaryClicked() {
-							gesture(inst, opApplyShowcase, ApplyShowcaseArgs{Name: sc.Title}, func() { inst.applyShowcase(sc.Pattern, sc.Haystack) })
-						}
-					}
-				}
-			}
-		}
-
-		for si, sec := range cheatSections {
-			for range c.CollapsingHeader(inst.ids.PrepareStr(sec.Id), c.WidgetText().Text(sec.Title).Keep()).KeepIter() {
-				for range c.IdScope(inst.ids.PrepareSeq(uint64(si))) {
-					for i, row := range sec.Rows {
-						if sec.Reference {
-							referenceRow(row)
-							continue
-						}
-						inst.cheatRow(uint64(i), row.Token, row.Desc)
-					}
-				}
-			}
-		}
-	}
-}
-
-// referenceRow draws one function row: the signature in monospace and its
-// description beneath, nothing to click.
-func referenceRow(row cheatToken) {
-	for rt := range c.RichTextLabel(row.Token) {
-		rt.Monospace()
-	}
-	for rt := range c.RichTextLabel("    " + row.Desc) {
-		rt.Weak()
-	}
-}
-
-// cheatRow draws one clickable token row: a small button labelled with
-// the token text, followed by a plain description. Clicking the button
-// puts the token into the last-focused text input at its caret ([App.insertToken]).
-func (inst *App) cheatRow(seq uint64, token string, desc string) {
-	for range c.IdScope(inst.ids.PrepareSeq(seq)) {
-		for range c.Horizontal().KeepIter() {
-			btnAtoms := c.Atoms().Text(token).Keep()
-			if c.Button(inst.ids.PrepareStr("tok"), btnAtoms).Small().SendResp().HasPrimaryClicked() {
-				inst.insertToken(token)
-			}
-			c.Label(desc).Send()
-		}
-	}
 }
