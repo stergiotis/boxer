@@ -160,6 +160,31 @@ Accepted — 2026-06-21 (reviewed by @spx).
 
 Status lifecycle: `Proposed → Accepted → (Deprecated | Superseded by ADR-XXXX)`. ADRs are append-only; supersession is recorded, not deleted.
 
+## Updates
+
+### 2026-12-31 — two modes, a dock, and the matches marked in the text itself
+
+This changes point 4 of the 2026-10-08 amendment, the tab inventory. Who
+computes offsets, and how the model is checked, are unchanged.
+
+- **Two modes.** The window opens in *Regex*: one pattern, its flags, the text,
+  the matches with their groups, and the syntax, by ClickHouse's rules.
+  *Advanced* adds the ClickHouse functions, a replacement, several patterns, and
+  the way to the playground. The modes separate two jobs. They decide what is
+  drawn: every query lane converges in both, so an agent reads the functions
+  whichever is on, and changing the mode keeps every input.
+- **A dock in place of the selector.** The selector was chosen because the
+  dock's close control read as an action that loses the results. A dock tab now
+  has a close control only when it asks for one, so the reason is gone.
+- **The matches are marked in the text editor.** The text was drawn twice, once
+  to edit and once highlighted. It now has one pane that scrolls by itself, so a
+  long text no longer pushes the results out of the window.
+- **ClickHouse's count is beside the match count at all times.** The marks come
+  from Go, so the status row says whether `countMatches` finds as many, or that
+  ClickHouse did not answer. The startup check appears only when the model
+  missed.
+- The syntax reference is a tab and a menu in place of a side panel.
+
 ## References
 
 - [`0050-clickhouse-observability-pipeline.md`](0050-clickhouse-observability-pipeline.md), [`0051-query-categorization-provenance.md`](0051-query-categorization-provenance.md), [`0052-imzero2-unified-color-type.md`](0052-imzero2-unified-color-type.md), [`0053-retire-alpha-cbor-for-jsonv2.md`](0053-retire-alpha-cbor-for-jsonv2.md) — prior ADRs; template shape followed here.
