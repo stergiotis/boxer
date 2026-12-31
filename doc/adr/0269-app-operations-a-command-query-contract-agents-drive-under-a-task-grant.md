@@ -869,6 +869,13 @@ number of at most 2^53 − 1 in magnitude, which a JSON number does carry
 exactly. A larger one is refused as before. The schema and every result keep
 the string.
 
+### 2026-12-31 — a refused field comes with the ones that exist
+
+An argument the schema does not have was refused as "unknown field" and nothing
+more, so a model that had guessed `end_line` had to read the schema or guess
+again; 24 calls went that way in a further trial. The refusal now lists the
+fields of the object it was written in, 24 at most.
+
 ### 2026-12-14 — the badge is part of the window's Window menu
 
 §SD5's badge is no longer a control of its own: the mode, proposals, undo,

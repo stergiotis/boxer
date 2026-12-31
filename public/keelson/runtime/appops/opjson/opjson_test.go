@@ -3,6 +3,7 @@ package opjson
 import (
 	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +97,33 @@ func TestDecodeRefuses(t *testing.T) {
 	require.Error(t, err, "an operation without arguments takes an empty object")
 	_, err = Decode(nil, nil)
 	require.NoError(t, err)
+}
+
+// A refused name comes with the ones that exist, those of the object it was
+// written in and not the outer one's.
+func TestDecodeNamesTheFieldsOfAnUnknownOne(t *testing.T) {
+	type readArgs struct {
+		Path      string `json:"path"`
+		StartLine int    `json:"start_line,omitzero"`
+	}
+	type outer struct {
+		Reads []readArgs `json:"reads"`
+	}
+	_, err := Decode([]byte(`{"path":"a.go","end_line":3}`), reflect.TypeFor[readArgs]())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "$.end_line: unknown field; the fields are path, start_line")
+	_, err = Decode([]byte(`{"reads":[{"path":"a.go","from":3}]}`), reflect.TypeFor[outer]())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "$.reads[0].from: unknown field; the fields are path, start_line")
+	_, err = Decode([]byte(`{"a":1}`), reflect.TypeFor[struct{}]())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "it takes none")
+
+	many := make([]field, maxNamedFields+3)
+	for i := range many {
+		many[i].name = "f" + strconv.Itoa(i)
+	}
+	assert.True(t, strings.HasSuffix(fieldNames(many), "f23 and 3 more"), fieldNames(many))
 }
 
 func TestOptionalAndNull(t *testing.T) {

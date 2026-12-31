@@ -331,6 +331,28 @@ func pathErr(path string, problem string) (err error) {
 	return
 }
 
+// maxNamedFields bounds how many fields a refusal lists; describe_app has the
+// schema of a larger object.
+const maxNamedFields = 24
+
+// fieldNames says which fields an object takes, for the refusal of one it
+// does not: a caller that guessed a name can then call again without reading
+// the schema.
+func fieldNames(fs []field) (text string) {
+	if len(fs) == 0 {
+		return "it takes none"
+	}
+	names := make([]string, 0, min(len(fs), maxNamedFields))
+	for _, f := range fs[:min(len(fs), maxNamedFields)] {
+		names = append(names, f.name)
+	}
+	text = "the fields are " + strings.Join(names, ", ")
+	if more := len(fs) - len(names); more > 0 {
+		text += " and " + strconv.Itoa(more) + " more"
+	}
+	return text
+}
+
 // maxExactInteger is the largest whole number every JSON reader keeps exact
 // together with its neighbours, 2^53 − 1. The number above it is also what
 // 2^53 + 1 is read as, so it is not known to be the one sent.
@@ -535,7 +557,7 @@ func assign(v reflect.Value, raw any, path string) (err error) {
 		}
 		for k := range obj {
 			if !known[k] {
-				return pathErr(path+"."+k, "unknown field")
+				return pathErr(path+"."+k, "unknown field; "+fieldNames(fs))
 			}
 		}
 	default:
