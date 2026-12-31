@@ -8,16 +8,16 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 )
 
-// toolKind discriminates the M5 tool declarations.
-type toolKind uint8
+// toolKindE discriminates the M5 tool declarations.
+type toolKindE uint8
 
 const (
-	toolDragLineX toolKind = iota
-	toolDragLineY
-	toolDragPoint
-	toolAnnotation
-	toolTagX
-	toolTagY
+	toolKindDragLineX toolKindE = iota
+	toolKindDragLineY
+	toolKindDragPoint
+	toolKindAnnotation
+	toolKindTagX
+	toolKindTagY
 )
 
 // toolFrame records one tool declaration for End's render pass, with the
@@ -25,7 +25,7 @@ const (
 // contract: Drag* return this frame's result and mutate the caller-held
 // value in place).
 type toolFrame struct {
-	kind       toolKind
+	kind       toolKindE
 	key        string
 	x, y       float64
 	colHex     uint32
@@ -55,7 +55,7 @@ func (p *Plot) DragLineX(key string, x *float64, colHex uint32) (dragged bool) {
 		*x = p.st.prev.plotX(p.toolPos[0])
 		dragged = true
 	}
-	p.tools = append(p.tools, toolFrame{kind: toolDragLineX, key: key, x: *x,
+	p.tools = append(p.tools, toolFrame{kind: toolKindDragLineX, key: key, x: *x,
 		colHex: colHex, active: fl.HasHovered() || dragged})
 	return
 }
@@ -69,7 +69,7 @@ func (p *Plot) DragLineY(key string, y *float64, colHex uint32) (dragged bool) {
 		*y = p.st.prev.plotY(p.toolPos[1])
 		dragged = true
 	}
-	p.tools = append(p.tools, toolFrame{kind: toolDragLineY, key: key, y: *y,
+	p.tools = append(p.tools, toolFrame{kind: toolKindDragLineY, key: key, y: *y,
 		colHex: colHex, active: fl.HasHovered() || dragged})
 	return
 }
@@ -84,7 +84,7 @@ func (p *Plot) DragPoint(key string, x *float64, y *float64, colHex uint32) (dra
 		*y = p.st.prev.plotY(p.toolPos[1])
 		dragged = true
 	}
-	p.tools = append(p.tools, toolFrame{kind: toolDragPoint, key: key, x: *x, y: *y,
+	p.tools = append(p.tools, toolFrame{kind: toolKindDragPoint, key: key, x: *x, y: *y,
 		colHex: colHex, active: fl.HasHovered() || dragged})
 	return
 }
@@ -94,7 +94,7 @@ func (p *Plot) DragPoint(key string, x *float64, y *float64, colHex uint32) (dra
 // when the point pans out (ImPlot's annotation contract).
 func (p *Plot) Annotation(x float64, y float64, dxPx float32, dyPx float32, colHex uint32, clamp bool, text string) *Plot {
 	p.setupLocked = true
-	p.tools = append(p.tools, toolFrame{kind: toolAnnotation, x: x, y: y,
+	p.tools = append(p.tools, toolFrame{kind: toolKindAnnotation, x: x, y: y,
 		dxPx: dxPx, dyPx: dyPx, colHex: colHex, clamp: clamp, text: text})
 	return p
 }
@@ -103,13 +103,13 @@ func (p *Plot) Annotation(x float64, y float64, dxPx float32, dyPx float32, colH
 // on the primary y axis (AxisY1).
 func (p *Plot) TagX(x float64, colHex uint32) *Plot {
 	p.setupLocked = true
-	p.tools = append(p.tools, toolFrame{kind: toolTagX, x: x, colHex: colHex})
+	p.tools = append(p.tools, toolFrame{kind: toolKindTagX, x: x, colHex: colHex})
 	return p
 }
 
 func (p *Plot) TagY(y float64, colHex uint32) *Plot {
 	p.setupLocked = true
-	p.tools = append(p.tools, toolFrame{kind: toolTagY, y: y, colHex: colHex})
+	p.tools = append(p.tools, toolFrame{kind: toolKindTagY, y: y, colHex: colHex})
 	return p
 }
 
@@ -123,19 +123,19 @@ func (p *Plot) emitToolsClipped(tr transform, areaX, areaY, areaW, areaH float32
 			w = 2.5
 		}
 		switch t.kind {
-		case toolDragLineX:
+		case toolKindDragLineX:
 			if !tr.validX(t.x) {
 				continue
 			}
 			px := tr.pxX(t.x)
 			c.PaintLine(px, areaY, px, areaY+areaH, color.Hex(t.colHex), w).Send()
-		case toolDragLineY:
+		case toolKindDragLineY:
 			if !tr.validY(t.y) {
 				continue
 			}
 			py := tr.pxY(t.y)
 			c.PaintLine(areaX, py, areaX+areaW, py, color.Hex(t.colHex), w).Send()
-		case toolDragPoint:
+		case toolKindDragPoint:
 			if !tr.validPoint(t.x, t.y) {
 				continue
 			}
@@ -144,7 +144,7 @@ func (p *Plot) emitToolsClipped(tr transform, areaX, areaY, areaW, areaH float32
 				r = 6.0
 			}
 			c.PaintCircleFilled(tr.pxX(t.x), tr.pxY(t.y), r, color.Hex(t.colHex)).Send()
-		case toolAnnotation:
+		case toolKindAnnotation:
 			if !tr.validPoint(t.x, t.y) {
 				continue
 			}
@@ -171,25 +171,25 @@ func (p *Plot) emitToolChrome(tr transform, areaX, areaY, areaW, areaH float32, 
 	for ti := range p.tools {
 		t := &p.tools[ti]
 		switch t.kind {
-		case toolDragLineX:
+		case toolKindDragLineX:
 			if !regions || !tr.validX(t.x) {
 				continue
 			}
 			px := tr.pxX(t.x)
 			c.PaintSenseRegion(p.ids.PrepareStr("tool-"+t.key), px-grabPx, areaY, 2*grabPx, areaH).Send()
-		case toolDragLineY:
+		case toolKindDragLineY:
 			if !regions || !tr.validY(t.y) {
 				continue
 			}
 			py := tr.pxY(t.y)
 			c.PaintSenseRegion(p.ids.PrepareStr("tool-"+t.key), areaX, py-grabPx, areaW, 2*grabPx).Send()
-		case toolDragPoint:
+		case toolKindDragPoint:
 			if !regions || !tr.validPoint(t.x, t.y) {
 				continue
 			}
 			px, py := tr.pxX(t.x), tr.pxY(t.y)
 			c.PaintSenseRegion(p.ids.PrepareStr("tool-"+t.key), px-7, py-7, 14, 14).Send()
-		case toolTagX:
+		case toolKindTagX:
 			if !tr.validX(t.x) {
 				continue
 			}
@@ -198,7 +198,7 @@ func (p *Plot) emitToolChrome(tr transform, areaX, areaY, areaW, areaH float32, 
 			bw := monoTextWidth(lbl, tickFontSize) + 6
 			c.PaintRectFilled(px-bw/2, areaY+areaH+1, px+bw/2, areaY+areaH+tickLen+13, 2.0, color.Hex(t.colHex)).Send()
 			c.PaintText(px, areaY+areaH+tickLen+3, 1, 0, lbl, tickFontSize, color.Hex(contrastText(t.colHex))).Monospace().Send()
-		case toolTagY:
+		case toolKindTagY:
 			if !tr.validY(t.y) {
 				continue
 			}

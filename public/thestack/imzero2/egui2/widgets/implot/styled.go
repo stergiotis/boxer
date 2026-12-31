@@ -291,7 +291,7 @@ func (p *Plot) ScatterStyled(label string, xs []float64, ys []float64, opts Scat
 	}
 	optsCopy := opts
 	p.series = append(p.series, seriesFrame{
-		kind:      kindScatterStyled,
+		kind:      seriesKindScatterStyled,
 		label:     label,
 		xs:        xs[:n],
 		ys:        ys[:n],
@@ -587,7 +587,7 @@ func (p *Plot) ErrorBarsXY(label string, xs, ys, xNeg, xPos, yNeg, yPos []float6
 	}
 	n := min(len(xs), len(ys))
 	p.addSeries(seriesFrame{
-		kind:  kindErrXY,
+		kind:  seriesKindErrXY,
 		label: label,
 		xs:    xs[:n],
 		ys:    ys[:n],
@@ -804,7 +804,7 @@ func (p *Plot) CovarianceEllipses(label string, specs []EllipseSpec) *Plot {
 		return p
 	}
 	p.addSeries(seriesFrame{
-		kind:     kindEllipses,
+		kind:     seriesKindEllipses,
 		label:    label,
 		ellipses: specs,
 	}, false, false)

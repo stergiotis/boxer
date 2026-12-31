@@ -51,7 +51,7 @@ type navNode struct {
 	// section row. It rides here rather than in the label so the row can draw
 	// it in its own weight without the name having to be re-split.
 	typ string
-	// sel is what clicking this row selects. A zero value (selNone) marks a
+	// sel is what clicking this row selects. A zero value (selKindNone) marks a
 	// row that names a grouping rather than a schema object — a plain
 	// item-type header — and clicking it changes nothing.
 	sel selection
@@ -112,7 +112,7 @@ func (m *view) buildNav() {
 			col := t.PlainColumns[i]
 			name := col.Name.String()
 			add(head, base+":"+name, "", name, typeChip(col.CanonicalType),
-				selection{kind: selPlainColumn, plainCol: i})
+				selection{kind: selKindPlainColumn, plainCol: i})
 		}
 	}
 
@@ -136,11 +136,11 @@ func (m *view) buildNav() {
 			label += " ·∅"
 		}
 		base := idp + sec.Name.String()
-		head := add(-1, base, glyph, label, "", selection{kind: selSection, section: i})
+		head := add(-1, base, glyph, label, "", selection{kind: selKindSection, section: i})
 		for ci, col := range sec.Columns {
 			name := col.Name.String()
 			add(head, base+":"+name, "", name, typeChip(col.CanonicalType),
-				selection{kind: selSectionColumn, section: i, col: ci})
+				selection{kind: selKindSectionColumn, section: i, col: ci})
 		}
 	}
 
@@ -178,7 +178,7 @@ func (m *view) syncNav() {
 	m.navState.SetDefaultExpanded(true)
 	sel := int32(-1)
 	for i := range m.navNodes {
-		if m.navNodes[i].sel.kind != selNone && m.navNodes[i].sel == m.sel {
+		if m.navNodes[i].sel.kind != selKindNone && m.navNodes[i].sel == m.sel {
 			sel = int32(i)
 			break
 		}
@@ -197,7 +197,7 @@ func (m *view) applyNav(res tree.Result) {
 	if n < 0 || int(n) >= len(m.navNodes) {
 		return
 	}
-	if s := m.navNodes[n].sel; s.kind != selNone {
+	if s := m.navNodes[n].sel; s.kind != selKindNone {
 		m.sel = s
 		return
 	}

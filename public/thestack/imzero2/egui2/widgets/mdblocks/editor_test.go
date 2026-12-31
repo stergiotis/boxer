@@ -204,7 +204,7 @@ func TestUnparsedSourceIsARawBlockAndNeverMergedInto(t *testing.T) {
 			t.Fatalf("block %d: %q want %q", i, texts[i], want[i])
 		}
 	}
-	if e.blocks[1].kind != kindRaw || e.blocks[2].kind != kindRaw {
+	if e.blocks[1].kind != blockKindRaw || e.blocks[2].kind != blockKindRaw {
 		t.Fatalf("kinds: %+v", e.blocks)
 	}
 	e.FocusAt(e.blocks[3].start)

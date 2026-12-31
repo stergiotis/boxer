@@ -18,7 +18,7 @@ func TestRenderHeadless(t *testing.T) {
 	if res := Render(Input{Ids: ids, ScopeKey: "t", Table: detailFixture(), State: &st}); res.Err != nil {
 		t.Fatalf("render: %v", res.Err)
 	}
-	if st.sel.kind == selNone {
+	if st.sel.kind == selKindNone {
 		t.Fatal("the first frame selects a default node")
 	}
 	if Render(Input{Ids: ids, ScopeKey: "t", Table: detailFixture()}).Err == nil {
@@ -26,7 +26,7 @@ func TestRenderHeadless(t *testing.T) {
 	}
 	// A different table resets the selection and keeps the filter.
 	st.filter = "cel"
-	st.sel = selection{kind: selSection, section: 1}
+	st.sel = selection{kind: selKindSection, section: 1}
 	other := detailFixture()
 	Render(Input{Ids: ids, ScopeKey: "t", Table: other, State: &st})
 	if st.sel != defaultSelection(other) || st.filter != "cel" {

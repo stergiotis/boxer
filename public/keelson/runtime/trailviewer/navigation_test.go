@@ -119,14 +119,14 @@ func TestStepsAndTheWindowMapBothWays(t *testing.T) {
 func TestTheBandCommitsOnceAndNeverWhileDragging(t *testing.T) {
 	mirrored := bandRange{on: true, lo: 2, hi: 6}
 	moved := bandRange{on: true, lo: 3, hi: 7}
-	assert.Equal(t, bandNothing, decideBand(true, moved, mirrored, false), "dragging")
-	assert.Equal(t, bandNothing, decideBand(true, bandRange{}, mirrored, false), "dragging, even cleared")
-	assert.Equal(t, bandCommitRange, decideBand(false, moved, mirrored, false))
-	assert.Equal(t, bandNothing, decideBand(false, moved, moved, false), "after the commit the range is what was mirrored: once")
-	assert.Equal(t, bandCommitContext, decideBand(false, bandRange{}, mirrored, false), "a cleared range zooms out to the context")
-	assert.Equal(t, bandNothing, decideBand(false, bandRange{}, bandRange{}, false), "off stays off")
-	assert.Equal(t, bandMirror, decideBand(false, moved, mirrored, true), "the window or the steps changed: the host's turn, no commit")
-	assert.Equal(t, bandMirror, decideBand(false, mirrored, mirrored, true))
+	assert.Equal(t, bandActionNothing, decideBand(true, moved, mirrored, false), "dragging")
+	assert.Equal(t, bandActionNothing, decideBand(true, bandRange{}, mirrored, false), "dragging, even cleared")
+	assert.Equal(t, bandActionCommitRange, decideBand(false, moved, mirrored, false))
+	assert.Equal(t, bandActionNothing, decideBand(false, moved, moved, false), "after the commit the range is what was mirrored: once")
+	assert.Equal(t, bandActionCommitContext, decideBand(false, bandRange{}, mirrored, false), "a cleared range zooms out to the context")
+	assert.Equal(t, bandActionNothing, decideBand(false, bandRange{}, bandRange{}, false), "off stays off")
+	assert.Equal(t, bandActionMirror, decideBand(false, moved, mirrored, true), "the window or the steps changed: the host's turn, no commit")
+	assert.Equal(t, bandActionMirror, decideBand(false, mirrored, mirrored, true))
 
 	var tr timescrubber.Transport
 	assert.Equal(t, bandRange{}, rangeOf(&tr, 10))

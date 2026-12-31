@@ -23,44 +23,44 @@ import (
 func TestModesKeepTheInputs(t *testing.T) {
 	inst := newTestApp(t)
 	assert.Equal(t, modeRegex, inst.mode, "a window opens on the pattern alone")
-	assert.False(t, inst.offers(tabFunctions))
-	assert.True(t, inst.offers(tabSyntax))
+	assert.False(t, inst.offers(resultTabFunctions))
+	assert.True(t, inst.offers(resultTabSyntax))
 
 	inst.pattern, inst.haystack, inst.replacement, inst.patternList = `\d`, "a1", `\0`, "a\nb"
 	inst.setMode(modeAdvanced)
-	assert.Equal(t, tabFunctions, inst.tab, "the advanced mode opens on its first tab")
-	inst.lastFocusedInput = inputReplacement
+	assert.Equal(t, resultTabFunctions, inst.tab, "the advanced mode opens on its first tab")
+	inst.lastFocusedInput = inputFieldReplacement
 	inst.setMode(modeRegex)
-	assert.Equal(t, tabMatches, inst.tab, "the tab that went is replaced")
-	assert.Equal(t, inputPattern, inst.lastFocusedInput, "a token goes to a field that is shown")
+	assert.Equal(t, resultTabMatches, inst.tab, "the tab that went is replaced")
+	assert.Equal(t, inputFieldPattern, inst.lastFocusedInput, "a token goes to a field that is shown")
 	assert.Equal(t, []string{`\d`, "a1", `\0`, "a\nb"}, []string{inst.pattern, inst.haystack, inst.replacement, inst.patternList})
 
-	inst.showTab(tabMulti)
+	inst.showTab(resultTabMulti)
 	assert.Equal(t, modeAdvanced, inst.mode, "a tab of the advanced mode turns it on")
-	inst.showTab(tabSyntax)
+	inst.showTab(resultTabSyntax)
 	inst.setMode(modeRegex)
-	assert.Equal(t, tabSyntax, inst.tab, "a tab both modes have stays")
+	assert.Equal(t, resultTabSyntax, inst.tab, "a tab both modes have stays")
 }
 
 // The dock says which tab the person chose; a request to change it is not
 // undone by the dock's report from before the change.
 func TestTheTabIsReadBackFromTheDock(t *testing.T) {
 	inst := newTestApp(t)
-	inst.layout.seen[tabSyntax] = true
+	inst.layout.seen[resultTabSyntax] = true
 	inst.readTab()
-	assert.Equal(t, tabSyntax, inst.tab)
+	assert.Equal(t, resultTabSyntax, inst.tab)
 
-	inst.showTab(tabFunctions)
-	inst.layout.seen[tabSyntax] = true
+	inst.showTab(resultTabFunctions)
+	inst.layout.seen[resultTabSyntax] = true
 	inst.readTab()
-	assert.Equal(t, tabFunctions, inst.tab, "last frame's tab does not win over the request")
-	inst.layout.seen[tabFunctions] = true
+	assert.Equal(t, resultTabFunctions, inst.tab, "last frame's tab does not win over the request")
+	inst.layout.seen[resultTabFunctions] = true
 	inst.readTab()
 	assert.Zero(t, inst.layout.waiting)
 
-	inst.layout.seen[tabMatches], inst.layout.seen[tabFunctions] = true, true
+	inst.layout.seen[resultTabMatches], inst.layout.seen[resultTabFunctions] = true, true
 	inst.readTab()
-	assert.Equal(t, tabFunctions, inst.tab, "of two tabs side by side the one shown before stays")
+	assert.Equal(t, resultTabFunctions, inst.tab, "of two tabs side by side the one shown before stays")
 }
 
 func TestSetModeOperation(t *testing.T) {

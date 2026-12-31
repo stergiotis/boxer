@@ -238,7 +238,7 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 	for s, n := range labelObstacles(p) {
 		sTr := p.seriesTransform(s, tr, areaX, areaY, areaW, areaH)
 		switch s.kind {
-		case kindScatter:
+		case seriesKindScatter:
 			ra := s.radius
 			if ra <= 0 {
 				ra = 2.5
@@ -251,7 +251,7 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 				}
 				l.Mark(sTr.pxX(s.xs[i]), sTr.pxY(s.ys[i]), ra)
 			}
-		case kindScatterStyled:
+		case seriesKindScatterStyled:
 			if s.scatter == nil {
 				continue
 			}
@@ -268,14 +268,14 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 				}
 				l.Mark(sTr.pxX(s.xs[i]), sTr.pxY(s.ys[i]), ra)
 			}
-		case kindLine:
+		case seriesKindLine:
 			for i := 1; i < n; i++ {
 				if !sTr.validPoint(s.xs[i-1], s.ys[i-1]) || !sTr.validPoint(s.xs[i], s.ys[i]) {
 					continue
 				}
 				l.Segment(sTr.pxX(s.xs[i-1]), sTr.pxY(s.ys[i-1]), sTr.pxX(s.xs[i]), sTr.pxY(s.ys[i]))
 			}
-		case kindStairs:
+		case seriesKindStairs:
 			for i := 1; i < n; i++ {
 				if !sTr.validPoint(s.xs[i-1], s.ys[i-1]) || !sTr.validPoint(s.xs[i], s.ys[i]) {
 					continue
@@ -285,7 +285,7 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 				l.Segment(x0, y0, x1, y0)
 				l.Segment(x1, y0, x1, y1)
 			}
-		case kindErrV:
+		case seriesKindErrV:
 			for i := range n {
 				if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) || !sTr.validPoint(s.xs[i], s.ys[i]) {
 					continue
@@ -300,7 +300,7 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 				px := sTr.pxX(s.xs[i])
 				l.Segment(px, sTr.pxY(lo), px, sTr.pxY(hi))
 			}
-		case kindErrH:
+		case seriesKindErrH:
 			for i := range n {
 				if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) || !sTr.validPoint(s.xs[i], s.ys[i]) {
 					continue
@@ -315,7 +315,7 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 				py := sTr.pxY(s.ys[i])
 				l.Segment(sTr.pxX(lo), py, sTr.pxX(hi), py)
 			}
-		case kindErrXY:
+		case seriesKindErrXY:
 			if s.errXY == nil {
 				continue
 			}
@@ -393,13 +393,13 @@ func labelObstacles(p *Plot) iter.Seq2[*seriesFrame, int] {
 			}
 			n := min(len(s.xs), len(s.ys))
 			switch s.kind {
-			case kindScatter, kindScatterStyled:
+			case seriesKindScatter, seriesKindScatterStyled:
 				if marks+n > pointLabelMarkCap {
 					continue
 				}
 				marks += n
-			case kindLine, kindStairs, kindErrXY:
-			case kindErrV, kindErrH:
+			case seriesKindLine, seriesKindStairs, seriesKindErrXY:
+			case seriesKindErrV, seriesKindErrH:
 				n = min(n, len(s.neg), len(s.pos))
 			default:
 				continue
@@ -431,16 +431,16 @@ func (p *Plot) pointLabelSig() (sig uint64) {
 		sig = mix64(sig, uint64(s.effectiveXAxis())<<8|uint64(s.effectiveYAxis()))
 		sig = mixFloats(mixFloats(sig, s.xs[:n]), s.ys[:n])
 		switch s.kind {
-		case kindErrV, kindErrH:
+		case seriesKindErrV, seriesKindErrH:
 			sig = mixFloats(mixFloats(sig, s.neg[:n]), s.pos[:n])
-		case kindErrXY:
+		case seriesKindErrXY:
 			if e := s.errXY; e != nil {
 				nx := min(n, len(e.xNeg), len(e.xPos))
 				sig = mixFloats(mixFloats(sig, e.xNeg[:nx]), e.xPos[:nx])
 				ny := min(n, len(e.yNeg), len(e.yPos))
 				sig = mixFloats(mixFloats(sig, e.yNeg[:ny]), e.yPos[:ny])
 			}
-		case kindScatterStyled:
+		case seriesKindScatterStyled:
 			if sc := s.scatter; sc != nil {
 				sig = mix64(sig, uint64(math.Float32bits(sc.Radius))<<32|uint64(math.Float32bits(sc.MinRadius)))
 				sig = mix64(sig, uint64(math.Float32bits(sc.MaxRadius))<<32|uint64(len(sc.Radii)))

@@ -94,7 +94,7 @@ func (p *Plot) Custom(label string, fn func(DrawCtx)) *Plot {
 	if fn == nil {
 		return p
 	}
-	p.addSeries(seriesFrame{kind: kindCustom, label: label, custom: fn}, false, false)
+	p.addSeries(seriesFrame{kind: seriesKindCustom, label: label, custom: fn}, false, false)
 	return p
 }
 
@@ -111,7 +111,7 @@ func (p *Plot) CustomUnclipped(label string, fn func(DrawCtx)) *Plot {
 	if fn == nil {
 		return p
 	}
-	p.addSeries(seriesFrame{kind: kindCustom, label: label, custom: fn, unclipped: true}, false, false)
+	p.addSeries(seriesFrame{kind: seriesKindCustom, label: label, custom: fn, unclipped: true}, false, false)
 	return p
 }
 

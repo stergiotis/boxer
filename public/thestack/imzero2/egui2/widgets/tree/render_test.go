@@ -51,12 +51,12 @@ func selected(st *State) []int32 {
 func TestApplySelectionReplace(t *testing.T) {
 	_, rows, st := selTree(t)
 
-	applySelection(st, rows, 1, selectReplace)
+	applySelection(st, rows, 1, selectModeReplace)
 	assert.Equal(t, []int32{1}, selected(st))
 	assert.Equal(t, int32(1), st.Cursor())
 
 	// A second plain click replaces rather than accumulates.
-	applySelection(st, rows, 4, selectReplace)
+	applySelection(st, rows, 4, selectModeReplace)
 	assert.Equal(t, []int32{4}, selected(st))
 	assert.Equal(t, int32(4), st.Cursor())
 }
@@ -64,12 +64,12 @@ func TestApplySelectionReplace(t *testing.T) {
 func TestApplySelectionToggle(t *testing.T) {
 	_, rows, st := selTree(t)
 
-	applySelection(st, rows, 1, selectReplace)
-	applySelection(st, rows, 4, selectToggle)
+	applySelection(st, rows, 1, selectModeReplace)
+	applySelection(st, rows, 4, selectModeToggle)
 	assert.Equal(t, []int32{1, 4}, selected(st), "ctrl-click adds to the selection")
 	assert.Equal(t, int32(4), st.Cursor())
 
-	applySelection(st, rows, 4, selectToggle)
+	applySelection(st, rows, 4, selectModeToggle)
 	assert.Equal(t, []int32{1}, selected(st), "ctrl-clicking a selected row removes it")
 	assert.Equal(t, int32(4), st.Cursor(), "the cursor stays on the row clicked, selected or not")
 }
@@ -77,15 +77,15 @@ func TestApplySelectionToggle(t *testing.T) {
 func TestApplySelectionExtend(t *testing.T) {
 	_, rows, st := selTree(t)
 
-	applySelection(st, rows, 1, selectReplace)
-	applySelection(st, rows, 3, selectExtend)
+	applySelection(st, rows, 1, selectModeReplace)
+	applySelection(st, rows, 3, selectModeExtend)
 	assert.Equal(t, []int32{1, 2, 3}, selected(st), "shift-click covers the rows between")
 	assert.Equal(t, int32(1), st.Cursor(),
 		"the cursor stays on the anchor so the next shift-click re-extends from it")
 
 	// Re-extending from the same anchor, this time upward, replaces the range
 	// rather than adding to it.
-	applySelection(st, rows, 0, selectExtend)
+	applySelection(st, rows, 0, selectModeExtend)
 	assert.Equal(t, []int32{0, 1}, selected(st))
 	assert.Equal(t, int32(1), st.Cursor())
 }
@@ -94,7 +94,7 @@ func TestApplySelectionExtendWithoutAnchorIsAPlainClick(t *testing.T) {
 	_, rows, st := selTree(t)
 
 	// No cursor at all — nothing has been clicked yet.
-	applySelection(st, rows, 2, selectExtend)
+	applySelection(st, rows, 2, selectModeExtend)
 	assert.Equal(t, []int32{2}, selected(st))
 	assert.Equal(t, int32(2), st.Cursor())
 }
@@ -110,7 +110,7 @@ func TestApplySelectionExtendFromACollapsedAwayCursor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, -1, RowOf(rows, st.Cursor()), "the cursor's row really is gone")
 
-	applySelection(st, rows, 1, selectExtend) // row 1 is now b
+	applySelection(st, rows, 1, selectModeExtend) // row 1 is now b
 	assert.Equal(t, []int32{3}, selected(st))
 	assert.Equal(t, int32(3), st.Cursor())
 }

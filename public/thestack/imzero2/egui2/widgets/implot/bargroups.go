@@ -40,9 +40,9 @@ const (
 // calls with the offsets or bases worked out; a SetNextStyle before it
 // styles the first series only.
 func (p *Plot) BarGroups(labels []string, values [][]float64, positions []float64, groupSize float64, flags BarGroupsFlags) *Plot {
-	kind := kindBars
+	kind := seriesKindBars
 	if flags&BarGroupsHorizontal != 0 {
-		kind = kindBarsH
+		kind = seriesKindBarsH
 	}
 	items := min(len(labels), len(values))
 	if items == 0 {
@@ -90,9 +90,9 @@ func (p *Plot) BarGroups(labels []string, values [][]float64, positions []float6
 
 // barGroupSeries builds one BarGroups series in the (xs, ys) order of the
 // orientation: values on y for vertical bars, on x for horizontal ones.
-func barGroupSeries(kind seriesKind, label string, pos, vals []float64, size float64, refs []float64) seriesFrame {
+func barGroupSeries(kind seriesKindE, label string, pos, vals []float64, size float64, refs []float64) seriesFrame {
 	s := seriesFrame{kind: kind, label: label, xs: pos, ys: vals, width: size, refs: refs}
-	if kind == kindBarsH {
+	if kind == seriesKindBarsH {
 		s.xs, s.ys = vals, pos
 	}
 	return s

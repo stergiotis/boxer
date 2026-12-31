@@ -244,7 +244,7 @@ func TestLineEndIsWhereTheLineIsLastSeen(t *testing.T) {
 		x, y, how = lineEnd(&s, tr, 0, 0, 100, 100)
 		return x, y, how != lineEndNone
 	}
-	line := func(xs, ys []float64) seriesFrame { return seriesFrame{kind: kindLine, xs: xs, ys: ys} }
+	line := func(xs, ys []float64) seriesFrame { return seriesFrame{kind: seriesKindLine, xs: xs, ys: ys} }
 
 	x, y, ok := end(line([]float64{0, 4}, []float64{0, 4}))
 	require.True(t, ok)
@@ -273,7 +273,7 @@ func TestLineEndIsWhereTheLineIsLastSeen(t *testing.T) {
 
 	// A step holds its value to the next x: the last piece in a view cut
 	// at x = 10 is the flat run, at the earlier value.
-	x, y, ok = end(seriesFrame{kind: kindStairs, xs: []float64{0, 20}, ys: []float64{2, 9}})
+	x, y, ok = end(seriesFrame{kind: seriesKindStairs, xs: []float64{0, 20}, ys: []float64{2, 9}})
 	require.True(t, ok)
 	require.InDelta(t, 100, x, 0.01)
 	require.InDelta(t, 80, y, 0.01)

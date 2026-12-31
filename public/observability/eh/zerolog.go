@@ -273,7 +273,7 @@ func (inst *gatherFactsAndStacks) addError(err error, parentId uint64) error {
 	inStackPos := uint32(0)
 
 	var framePC uintptr
-	if et, ok := err.(stackTracer); ok {
+	if et, ok := err.(stackTracerI); ok {
 		st := et.StackTrace()
 		if len(st) > 0 {
 			stackIndex, inStackPos = inst.findStack(st)

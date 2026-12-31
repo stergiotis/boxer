@@ -167,13 +167,13 @@ func estimateText(text string, fontSize float64) (w, h float64) {
 	return 0.60 * fontSize * float64(n), 1.45 * fontSize
 }
 
-type homeSide uint8
+type homeSideE uint8
 
 const (
-	homeSouth homeSide = iota
-	homeNorth
-	homeEast
-	homeWest
+	homeSideSouth homeSideE = iota
+	homeSideNorth
+	homeSideEast
+	homeSideWest
 )
 
 type stageInfo struct {
@@ -192,7 +192,7 @@ type epInfo struct {
 	ep               Endpoint
 	w, h             float64
 	homed            bool
-	side             homeSide
+	side             homeSideE
 	stage            string // home stage
 	port             string // home pin name ("" for east/west axial homes)
 	centerX, centerY float64
@@ -336,9 +336,9 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 			ei.homed = true
 			ei.stage = e.From.Stage
 			if e.From.Port == "" {
-				ei.side = homeEast
+				ei.side = homeSideEast
 			} else {
-				ei.side = homeSouth
+				ei.side = homeSideSouth
 				ei.port = e.From.Port
 			}
 		case e.From.IsEndpoint() && !e.To.IsEndpoint():
@@ -349,9 +349,9 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 			ei.homed = true
 			ei.stage = e.To.Stage
 			if e.To.Port == "" {
-				ei.side = homeWest
+				ei.side = homeSideWest
 			} else {
-				ei.side = homeNorth
+				ei.side = homeSideNorth
 				ei.port = e.To.Port
 			}
 		}
@@ -363,11 +363,11 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 		}
 		si := byID[ei.stage]
 		switch ei.side {
-		case homeSouth:
+		case homeSideSouth:
 			if ei.h > si.maxSouthEndH {
 				si.maxSouthEndH = ei.h
 			}
-		case homeNorth:
+		case homeSideNorth:
 			if ei.h > si.maxNorthEndH {
 				si.maxNorthEndH = ei.h
 			}
@@ -448,9 +448,9 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 	for _, id := range epOrder {
 		ei := eps[id]
 		switch ei.side {
-		case homeSouth:
+		case homeSideSouth:
 			southRow[ei.stage] = append(southRow[ei.stage], id)
-		case homeNorth:
+		case homeSideNorth:
 			northRow[ei.stage] = append(northRow[ei.stage], id)
 		}
 	}
@@ -482,9 +482,9 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 		ei := eps[id]
 		col := byID[ei.stage].col
 		switch ei.side {
-		case homeWest:
+		case homeSideWest:
 			westOf[col] = math.Max(westOf[col], axialGap+ei.w)
-		case homeEast:
+		case homeSideEast:
 			eastOf[col] = math.Max(eastOf[col], axialGap+ei.w)
 		}
 	}
@@ -584,12 +584,12 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 		ei := eps[id]
 		si := byID[ei.stage]
 		switch ei.side {
-		case homeEast:
+		case homeSideEast:
 			k := ei.stage + "\x01east"
 			ei.centerX = colX[si.col] + colW[si.col] + axialGap + ei.w/2
 			ei.centerY = si.centerY + float64(stacked[k])*(ei.h+epStackGap)
 			stacked[k]++
-		case homeWest:
+		case homeSideWest:
 			k := ei.stage + "\x01west"
 			ei.centerX = colX[si.col] - axialGap - ei.w/2
 			ei.centerY = si.centerY + float64(stacked[k])*(ei.h+epStackGap)

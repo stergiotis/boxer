@@ -42,7 +42,7 @@ func TestInvertedBarRectsStayOrdered(t *testing.T) {
 	x := axisState{rng: Range{0, 10}, scale: ScaleLinear, flags: AxisFlagsInvert}
 	y := axisState{rng: Range{0, 10}, scale: ScaleLinear, flags: AxisFlagsInvert}
 	tr := newAxisTransform(&x, &y, 0, 0, 100, 100)
-	s := seriesFrame{kind: kindBars, xs: []float64{2, 5, math.Inf(1)}, ys: []float64{4, 1, 3}, width: 1, yref: 0}
+	s := seriesFrame{kind: seriesKindBars, xs: []float64{2, 5, math.Inf(1)}, ys: []float64{4, 1, 3}, width: 1, yref: 0}
 	minXs, minYs, maxXs, maxYs, _ := barRects(&s, tr, 0xffffffff)
 	require.Len(t, minXs, 2, "+Inf sample must be dropped")
 	for i := range minXs {
@@ -132,7 +132,7 @@ func TestNonFiniteAndLogDomainHygiene(t *testing.T) {
 	x := axisState{rng: Range{0, 10}, scale: ScaleLinear}
 	y := axisState{rng: Range{1, 100}, scale: ScaleLog10}
 	tr := newAxisTransform(&x, &y, 0, 0, 100, 100)
-	s := seriesFrame{kind: kindBars, xs: []float64{1, 2, 3, 4}, ys: []float64{-5, 0, 10, math.Inf(1)}, width: 0.5, yref: 0}
+	s := seriesFrame{kind: seriesKindBars, xs: []float64{1, 2, 3, 4}, ys: []float64{-5, 0, 10, math.Inf(1)}, width: 0.5, yref: 0}
 	minXs, minYs, maxXs, maxYs, _ := barRects(&s, tr, 0xffffffff)
 	require.Len(t, minXs, 1)
 	require.InDelta(t, 50.0, float64(minYs[0]), 1e-3, "y=10 sits halfway up log10([1,100])")
@@ -173,7 +173,7 @@ func TestDensityScatterDeclarationAutoFitAndSignature(t *testing.T) {
 	require.True(t, isFinite(p.dataXMin) && isFinite(p.dataXMax))
 	require.True(t, isFinite(p.dataYMin) && isFinite(p.dataYMax))
 	require.Len(t, p.series, 1)
-	require.Equal(t, kindDensity, p.series[0].kind)
+	require.Equal(t, seriesKindDensity, p.series[0].kind)
 
 	// Signature invalidates when DataVersion, transfer, or viewport moves.
 	p.st.x.rng = Range{p.dataXMin, p.dataXMax}
@@ -231,8 +231,8 @@ func TestM4ScratchBufferNeverAliasesCallerSlice(t *testing.T) {
 	p.st.y.rng = Range{-2, 25}
 	tr := newAxisTransform(&p.st.x, &p.st.y, 0, 0, 100, 100)
 
-	sParam := seriesFrame{kind: kindLine, xs: paramX, ys: paramY}
-	sMono := seriesFrame{kind: kindLine, xs: monoX, ys: monoY}
+	sParam := seriesFrame{kind: seriesKindLine, xs: paramX, ys: paramY}
+	sMono := seriesFrame{kind: seriesKindLine, xs: monoX, ys: monoY}
 	// Run resampling helper directly (avoiding nil paint-stream calls).
 	rx := sanitizeScaled(p.st.x.rng, p.st.x.scale)
 	outX, outY := p.resampledLine(&sParam, tr, rx)
@@ -306,7 +306,7 @@ func TestPrepareDensityScalarCategoricalCacheEvictionAndAnonIsolation(t *testing
 		p.st.begins = uint64(10 + i)
 		lbl := "s-" + string(rune('a'+i))
 		s := seriesFrame{
-			kind: kindDensity, label: lbl, xs: xs[2:], ys: ys[2:],
+			kind: seriesKindDensity, label: lbl, xs: xs[2:], ys: ys[2:],
 			dens: &densityFrame{xs: xs[2:], ys: ys[2:], opts: DensityOptions{NoSpread: true}},
 		}
 		_, _, _, _, okEv := p.prepareDensity(&s, 0, tr, 16, 16)
@@ -321,7 +321,7 @@ func TestLogAxisBarEdgeClampingAndSeriesLabelBreaks(t *testing.T) {
 	xLog := axisState{rng: Range{0.5, 100}, scale: ScaleLog10}
 	yLin := axisState{rng: Range{0, 10}, scale: ScaleLinear}
 	trX := newAxisTransform(&xLog, &yLin, 0, 0, 100, 100)
-	sV := seriesFrame{kind: kindBars, xs: []float64{1}, ys: []float64{5}, width: 4, yref: 0}
+	sV := seriesFrame{kind: seriesKindBars, xs: []float64{1}, ys: []float64{5}, width: 4, yref: 0}
 	minXs, _, maxXs, _, _ := barRects(&sV, trX, 0xffffffff)
 	require.Len(t, minXs, 1)
 	require.InDelta(t, 0.0, float64(minXs[0]), 1e-3, "clamped log-X left edge sits at tr.xMin (px 0)")
@@ -331,7 +331,7 @@ func TestLogAxisBarEdgeClampingAndSeriesLabelBreaks(t *testing.T) {
 	xLin := axisState{rng: Range{0, 10}, scale: ScaleLinear}
 	yLog := axisState{rng: Range{0.5, 100}, scale: ScaleLog10}
 	trY := newAxisTransform(&xLin, &yLog, 0, 0, 100, 100)
-	sH := seriesFrame{kind: kindBarsH, xs: []float64{5}, ys: []float64{1}, width: 4, yref: 0}
+	sH := seriesFrame{kind: seriesKindBarsH, xs: []float64{5}, ys: []float64{1}, width: 4, yref: 0}
 	_, minYs, _, maxYs, _ := barRects(&sH, trY, 0xffffffff)
 	require.Len(t, minYs, 1)
 	require.InDelta(t, 100.0, float64(maxYs[0]), 1e-3, "clamped log-Y bottom edge sits at tr.yMin (px 100)")
@@ -339,7 +339,7 @@ func TestLogAxisBarEdgeClampingAndSeriesLabelBreaks(t *testing.T) {
 
 	// lineCrossesRect and lineEnd ignore non-positive Y points on ScaleLog10 Y.
 	sLine := seriesFrame{
-		kind: kindLine,
+		kind: seriesKindLine,
 		xs:   []float64{1, 2, 3},
 		ys:   []float64{-10, 0, -5},
 	}

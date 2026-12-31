@@ -101,7 +101,7 @@ func buildErrorTreeSeen(err error, seen *errorSet) *errNode {
 		fullMessage: err.Error(),
 	}
 
-	if st, ok := err.(stackTracer); ok {
+	if st, ok := err.(stackTracerI); ok {
 		trace := st.StackTrace()
 		if len(trace) > 0 {
 			node.trace = trace

@@ -131,7 +131,7 @@ const (
 	AllParts = PartStepping | PartPlay | PartRate | PartMode | PartRange | PartNow | PartTimeField | PartReadout
 	// transportParts are the parts of the transport row; the readout row
 	// holds the other two.
-	transportParts = PartStepping | PartPlay | PartRate | PartMode | PartRange | PartNow
+	transportParts = PartStepping | PartPlay | PartRate | PartMode | PartRange | PartNow //boxer:lint disable=CS007 reason="unexported bitmask shorthand for transport row parts"
 )
 
 // shows says whether any of parts is drawn.

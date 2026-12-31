@@ -25,9 +25,9 @@ import (
 type tableMenuE uint8
 
 const (
-	menuRow tableMenuE = iota
-	menuColumn
-	menuCell
+	tableMenuRow tableMenuE = iota
+	tableMenuColumn
+	tableMenuCell
 )
 
 // tableMenu is the open menu and its highlighted item.
@@ -87,10 +87,10 @@ const (
 // tableMenuItems lists the menu of the current cell's row, column or both.
 // Every item is listed in every state.
 func (e *Editor) tableMenuItems(kind tableMenuE) (items []tableMenuItem) {
-	if kind != menuColumn {
+	if kind != tableMenuColumn {
 		items = e.rowMenuItems()
 	}
-	if kind != menuRow {
+	if kind != tableMenuRow {
 		cols := e.columnMenuItems()
 		cols[0].section = len(items) > 0
 		items = append(items, cols...)
@@ -271,7 +271,7 @@ const (
 // renderTableHandles draws the handles, the pluses and the open menu for the
 // open table. origin is the probe of the Ui it is called in.
 func (e *Editor) renderTableHandles(origin uint64) {
-	if e.sub.kind != subTable || !e.editing {
+	if e.sub.kind != subKindTable || !e.editing {
 		e.menu.close()
 		return
 	}
@@ -300,10 +300,10 @@ func (e *Editor) renderTableHandles(origin uint64) {
 		col := e.columnHandle(o, midX-handleLength/2, top)
 
 		switch {
-		case row.HasPrimaryClicked() && !(wasOpen && kind == menuRow):
-			e.openTableMenu(menuRow, left, midY+handleLength/2+linkDrop)
-		case col.HasPrimaryClicked() && !(wasOpen && kind == menuColumn):
-			e.openTableMenu(menuColumn, midX-handleLength/2, first.MinY+colHandleOverlap+linkDrop)
+		case row.HasPrimaryClicked() && !(wasOpen && kind == tableMenuRow):
+			e.openTableMenu(tableMenuRow, left, midY+handleLength/2+linkDrop)
+		case col.HasPrimaryClicked() && !(wasOpen && kind == tableMenuColumn):
+			e.openTableMenu(tableMenuColumn, midX-handleLength/2, first.MinY+colHandleOverlap+linkDrop)
 		case addRow.HasPrimaryClicked():
 			t.op = func() bool { t.insertRow(len(t.rows)); t.setFocus(len(t.rows)-1, 0, -1); return true }
 		case addCol.HasPrimaryClicked():
@@ -315,7 +315,7 @@ func (e *Editor) renderTableHandles(origin uint64) {
 
 // handlesBelow is how far the handles drawn this frame reach below the blocks.
 func (e *Editor) handlesBelow(origin uint64) float32 {
-	if e.sub.kind != subTable || !e.editing {
+	if e.sub.kind != subKindTable || !e.editing {
 		return 0
 	}
 	o, ok := c.CurrentApplicationState.StateManager.GetUiRect(origin)

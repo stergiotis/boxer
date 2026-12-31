@@ -105,15 +105,15 @@ type literalCandidate struct {
 	whitelisted bool
 }
 
-type compositeKind int
+type compositeKindE int
 
 const (
-	compositeKindINTuple compositeKind = iota
+	compositeKindINTuple compositeKindE = iota
 	compositeKindArray
 	compositeKindTuple
 )
 
-func (k compositeKind) contextName() string {
+func (k compositeKindE) contextName() string {
 	switch k {
 	case compositeKindINTuple:
 		return "in"
@@ -127,7 +127,7 @@ func (k compositeKind) contextName() string {
 }
 
 type compositeCandidate struct {
-	kind            compositeKind
+	kind            compositeKindE
 	containerNode   antlr.ParserRuleContext
 	castNode        *grammar1.ColumnExprCastContext
 	castTypeText    string
@@ -342,7 +342,7 @@ func isINList(fn *grammar1.ColumnExprFunctionContext) bool {
 
 // classifyCompositeFunction returns the composite kind for `array(...)` and
 // `tuple(...)` function calls.
-func classifyCompositeFunction(funcCtx *grammar1.ColumnExprFunctionContext) (kind compositeKind, ok bool) {
+func classifyCompositeFunction(funcCtx *grammar1.ColumnExprFunctionContext) (kind compositeKindE, ok bool) {
 	ident := funcCtx.Identifier()
 	if ident == nil || funcCtx.FilterClause() != nil || funcCtx.DISTINCT() != nil || funcCtx.ColumnExprList() != nil {
 		return
@@ -356,7 +356,7 @@ func classifyCompositeFunction(funcCtx *grammar1.ColumnExprFunctionContext) (kin
 	return
 }
 
-func buildCompositeCandidate(pr *nanopass.ParseResult, container antlr.ParserRuleContext, kind compositeKind, config *ExtractLiteralsConfig) (cand compositeCandidate, ok bool) {
+func buildCompositeCandidate(pr *nanopass.ParseResult, container antlr.ParserRuleContext, kind compositeKindE, config *ExtractLiteralsConfig) (cand compositeCandidate, ok bool) {
 	contextName := kind.contextName()
 	if config.IsBlacklisted(contextName) {
 		return

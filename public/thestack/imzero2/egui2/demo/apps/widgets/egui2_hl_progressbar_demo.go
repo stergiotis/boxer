@@ -26,13 +26,13 @@ import (
 //   - spiky:        rate jitter         → damping suppresses small ETA jumps
 // =============================================================================
 
-type pbRateMode int
+type pbRateModeE int
 
 const (
-	pbRateSteady pbRateMode = iota
-	pbRateAccel
-	pbRateDecel
-	pbRateSpiky
+	pbRateModeSteady pbRateModeE = iota
+	pbRateModeAccel
+	pbRateModeDecel
+	pbRateModeSpiky
 )
 
 // progressBarDemoState carries the per-window simulation state for
@@ -46,7 +46,7 @@ type progressBarDemoState struct {
 	running    bool
 	baseRate   float64 // items/sec
 	rateMult   float64
-	rateMode   pbRateMode
+	rateMode   pbRateModeE
 	lastTick   time.Time
 	startTime  time.Time
 	estimator  *progressest.Estimator
@@ -69,7 +69,7 @@ func init() {
 				total:      10000,
 				baseRate:   80.0,
 				rateMult:   1.0,
-				rateMode:   pbRateSteady,
+				rateMode:   pbRateModeSteady,
 				estimator:  est,
 				showRawETA: true,
 			}
@@ -91,21 +91,21 @@ func (st *progressBarDemoState) currentRate(now time.Time) float64 {
 	}
 	t := now.Sub(st.startTime).Seconds()
 	switch st.rateMode {
-	case pbRateAccel:
+	case pbRateModeAccel:
 		// 0.3x → 2.0x over 20 s, clamped
 		k := t / 20.0
 		if k > 1 {
 			k = 1
 		}
 		return base * (0.3 + 1.7*k)
-	case pbRateDecel:
+	case pbRateModeDecel:
 		// 2.0x → 0.3x over 20 s
 		k := t / 20.0
 		if k > 1 {
 			k = 1
 		}
 		return base * (2.0 - 1.7*k)
-	case pbRateSpiky:
+	case pbRateModeSpiky:
 		// sinusoidal swing 0.4x..1.6x on a ~5 s period
 		return base * (1.0 + 0.6*math.Sin(t*(2*math.Pi/5.0)))
 	default:
@@ -236,12 +236,12 @@ func demoProgressBar(ids *c.WidgetIdStack, st *progressBarDemoState) {
 		modes := []struct {
 			id    uint64
 			label string
-			mode  pbRateMode
+			mode  pbRateModeE
 		}{
-			{0xb0a05200, "steady", pbRateSteady},
-			{0xb0a05201, "accel", pbRateAccel},
-			{0xb0a05202, "decel", pbRateDecel},
-			{0xb0a05203, "spiky", pbRateSpiky},
+			{0xb0a05200, "steady", pbRateModeSteady},
+			{0xb0a05201, "accel", pbRateModeAccel},
+			{0xb0a05202, "decel", pbRateModeDecel},
+			{0xb0a05203, "spiky", pbRateModeSpiky},
 		}
 		for _, m := range modes {
 			sel := st.rateMode == m.mode

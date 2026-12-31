@@ -413,7 +413,7 @@ func (e *Editor) renderTableSub(blk block) {
 		c.RequestRepaint()
 	}
 	if p := c.CurrentApplicationState.StateManager.GetPointer(); menu && p.Valid {
-		e.openTableMenu(menuCell, p.X, p.Y)
+		e.openTableMenu(tableMenuCell, p.X, p.Y)
 	}
 }
 

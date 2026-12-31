@@ -38,9 +38,9 @@ var regexScenes = []struct {
 	tab         resultTabE
 }{
 	{"regex-explorer-empty", icons.IconSearch + " Regex explorer — empty",
-		"The regex explorer with empty inputs — the pattern and text editors and what the window says before anything is entered.", "", "", "", tabMatches},
+		"The regex explorer with empty inputs — the pattern and text editors and what the window says before anything is entered.", "", "", "", resultTabMatches},
 	{"regex-explorer-populated", icons.IconSearch + " Regex explorer — populated",
-		"The regex explorer evaluating \\w+ against \"hello world 123\" — highlighted matches.", `\w+`, "hello world 123", "", tabMatches},
+		"The regex explorer evaluating \\w+ against \"hello world 123\" — highlighted matches.", `\w+`, "hello world 123", "", resultTabMatches},
 	// The ADR-0015 syntax-highlighting surface. The pattern nests three
 	// group levels so the depth-cycled parens are visible, and mixes a
 	// named group, a character class, a Perl class, an escape and a
@@ -52,7 +52,7 @@ var regexScenes = []struct {
 		"The regex explorer's syntax-highlighted pattern editors (ADR-0015) — depth-cycled group parens, character classes, escapes and inline flags.",
 		`(?i)(?P<host>[a-z0-9\-]+)\.((com|org)\.?)+\b`,
 		"visit Example.COM or lists.example.org. now",
-		"^\\d{3}-\\d{4}$\n(unclosed[a-z\n[[:alpha:]]+", tabMulti},
+		"^\\d{3}-\\d{4}$\n(unclosed[a-z\n[[:alpha:]]+", resultTabMulti},
 }
 
 func init() {
@@ -85,7 +85,7 @@ func makeTourInit(pattern string, haystack string, patternList string, tab resul
 		inst.haystack = haystack
 		inst.patternList = patternList
 		inst.menusInBody = true
-		if tab != tabMatches {
+		if tab != resultTabMatches {
 			inst.showTab(tab)
 		}
 		state = inst

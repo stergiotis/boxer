@@ -28,11 +28,11 @@ import (
 type subKindE uint8
 
 const (
-	subNone subKindE = iota
-	subCode
-	subTable
-	subCallout
-	subImage
+	subKindNone subKindE = iota
+	subKindCode
+	subKindTable
+	subKindCallout
+	subKindImage
 )
 
 // subState is the open sub-editor: the block it is over and its fields,
@@ -87,25 +87,25 @@ var (
 // text field.
 func subKindOf(text string, kind blockKindE) subKindE {
 	switch kind {
-	case kindCode:
+	case blockKindCode:
 		if _, n := fenceRunOf(text); n > 0 {
-			return subCode
+			return subKindCode
 		}
-	case kindTable:
+	case blockKindTable:
 		lines := strings.Split(text, "\n")
 		if len(lines) >= 2 && tableDelimRe.MatchString(lines[1]) {
-			return subTable
+			return subKindTable
 		}
-	case kindCallout:
+	case blockKindCallout:
 		if calloutHeaderRe.MatchString(firstLine(text)) {
-			return subCallout
+			return subKindCallout
 		}
-	case kindParagraph:
+	case blockKindParagraph:
 		if imageMdRe.MatchString(text) || imageWikiRe.MatchString(text) {
-			return subImage
+			return subKindImage
 		}
 	}
-	return subNone
+	return subKindNone
 }
 
 func firstLine(s string) string {
@@ -141,7 +141,7 @@ func fenceRunOf(line string) (prefix string, n int) {
 func (s *subState) load(text string, kind subKindE, start int) {
 	*s = subState{kind: kind, start: start, loadedText: text, rebind: true}
 	switch kind {
-	case subCode:
+	case subKindCode:
 		lines := strings.Split(text, "\n")
 		run, n := fenceRunOf(lines[0])
 		s.codeOpenRun = run
@@ -155,7 +155,7 @@ func (s *subState) load(text string, kind subKindE, start int) {
 		}
 		s.codeBody = strings.Join(body, "\n")
 		s.codeHasBody = len(body) > 0
-	case subCallout:
+	case subKindCallout:
 		lines := strings.Split(text, "\n")
 		m := calloutHeaderRe.FindStringSubmatch(lines[0])
 		s.calType, s.calFold, s.calTitle = m[1], m[2], m[3]
@@ -166,14 +166,14 @@ func (s *subState) load(text string, kind subKindE, start int) {
 			body = append(body, l)
 		}
 		s.calBody = strings.Join(body, "\n")
-	case subImage:
+	case subKindImage:
 		if m := imageMdRe.FindStringSubmatch(text); m != nil {
 			s.imgAlt, s.imgTarget, s.imgTit = m[1], m[2], m[3]
 		} else if m := imageWikiRe.FindStringSubmatch(text); m != nil {
 			s.imgWiki = true
 			s.imgTarget, s.imgSize = m[1], m[2]
 		}
-	case subTable:
+	case subKindTable:
 		s.tbl.load(text)
 	}
 	s.composed = s.compose()
@@ -182,7 +182,7 @@ func (s *subState) load(text string, kind subKindE, start int) {
 // compose is the block's text as the fields now say it.
 func (s *subState) compose() string {
 	switch s.kind {
-	case subCode:
+	case subKindCode:
 		out := s.codeOpenRun + s.codeLang
 		if s.codeHasBody || s.codeBody != "" {
 			out += "\n" + s.codeBody
@@ -191,7 +191,7 @@ func (s *subState) compose() string {
 			out += "\n" + s.codeClose
 		}
 		return out
-	case subCallout:
+	case subKindCallout:
 		var b strings.Builder
 		b.WriteString("> [!" + s.calType + "]" + s.calFold)
 		if s.calTitle != "" {
@@ -205,7 +205,7 @@ func (s *subState) compose() string {
 			}
 		}
 		return b.String()
-	case subImage:
+	case subKindImage:
 		if s.imgWiki {
 			if s.imgSize != "" {
 				return "![[" + s.imgTarget + "|" + s.imgSize + "]]"
@@ -217,7 +217,7 @@ func (s *subState) compose() string {
 			out += ` "` + s.imgTit + `"`
 		}
 		return out + ")"
-	case subTable:
+	case subKindTable:
 		return s.tbl.compose()
 	}
 	return ""
@@ -234,7 +234,7 @@ func (e *Editor) openSub(blk block) {
 	// it would place the caret in a table the keyboard enters later.
 	click := e.openAt
 	e.openAt = c.PointerValue{}
-	if kind == subNone {
+	if kind == subKindNone {
 		e.sub = subState{}
 		return
 	}
@@ -272,7 +272,7 @@ func (e *Editor) openSub(blk block) {
 	e.menu.close()
 	e.drag, e.grid = tableDrag{}, tableGeometry{}
 	switch {
-	case ask && kind == subTable && click.Valid:
+	case ask && kind == subKindTable && click.Valid:
 		e.sub.tbl.place = clickPlace{x: click.X, y: click.Y, ok: true}
 	case ask:
 		e.sub.focusAt(text, at)
@@ -283,7 +283,7 @@ func (e *Editor) openSub(blk block) {
 // differs.
 func (e *Editor) applySubWriteBack() {
 	f := blockAt(e.blocks, e.caret)
-	if f < 0 || e.sub.kind == subNone {
+	if f < 0 || e.sub.kind == subKindNone {
 		return
 	}
 	blk := e.blocks[f]
@@ -295,7 +295,7 @@ func (e *Editor) applySubWriteBack() {
 	}
 	sealed := e.sealNext
 	e.sealNext = false
-	if e.sub.kind == subTable && e.sub.tbl.expandPasted() {
+	if e.sub.kind == subKindTable && e.sub.tbl.expandPasted() {
 		// A pasted block of cells is its own undo entry and reshaped the
 		// rows, so every cell rebinds.
 		sealed = true
@@ -315,13 +315,13 @@ func (e *Editor) applySubWriteBack() {
 // subFieldIds lists the sub-editor's bound fields, for reading captures.
 func (s *subState) fieldIds() (ids []uint64) {
 	switch s.kind {
-	case subCode:
+	case subKindCode:
 		ids = append(ids, s.codeLangId, s.codeBodyId)
-	case subCallout:
+	case subKindCallout:
 		ids = append(ids, s.calTypeId, s.calTitleId, s.calBodyId)
-	case subImage:
+	case subKindImage:
 		ids = append(ids, s.imgIds[:]...)
-	case subTable:
+	case subKindTable:
 		ids = append(ids, s.tbl.field.id)
 	}
 	return
@@ -332,14 +332,14 @@ func (s *subState) fieldIds() (ids []uint64) {
 // tab; a table's current cell has the keys of table_grid.go, and a menu's
 // operation lands first.
 func (e *Editor) applySubKeys() {
-	if e.sub.kind == subNone {
+	if e.sub.kind == subKindNone {
 		return
 	}
-	if e.sub.kind == subTable && e.applyTableOp() {
+	if e.sub.kind == subKindTable && e.applyTableOp() {
 		return
 	}
 	sm := c.CurrentApplicationState.StateManager
-	if id := e.sub.tbl.field.id; e.sub.kind == subTable {
+	if id := e.sub.tbl.field.id; e.sub.kind == subKindTable {
 		if id != 0 {
 			e.applyTableKeys(sm.GetCapturedKeys(widgethandle.Make(id)))
 		}
@@ -354,7 +354,7 @@ func (e *Editor) applySubKeys() {
 			case k.Code == keycodes.Escape:
 				e.selectCurrent()
 				return
-			case e.sub.kind == subCode && k.Code == keycodes.Tab && id == e.sub.codeBodyId:
+			case e.sub.kind == subKindCode && k.Code == keycodes.Tab && id == e.sub.codeBodyId:
 				e.sub.codeInsert = "\t"
 			}
 		}
@@ -370,7 +370,7 @@ var (
 func (e *Editor) renderSub(f int) {
 	blk := e.blocks[f]
 	e.editorId = 0
-	if e.sub.kind == subTable {
+	if e.sub.kind == subKindTable {
 		// Framed as the rendered block is, so the table stays where it was.
 		for range c.IdScope(e.ids.PrepareStr("sub")) {
 			for range c.Frame(e.ids.PrepareStr("table")).InnerMargin(e.blockMargin()).OuterMargin(0).KeepIter() {
@@ -385,11 +385,11 @@ func (e *Editor) renderSub(f int) {
 	for range fr.KeepIter() {
 		c.UiSetMinWidthAvailable()
 		switch e.sub.kind {
-		case subCode:
+		case subKindCode:
 			e.renderCodeSub()
-		case subCallout:
+		case subKindCallout:
 			e.renderCalloutSub(blk)
-		case subImage:
+		case subKindImage:
 			e.renderImageSub(blk)
 		}
 	}

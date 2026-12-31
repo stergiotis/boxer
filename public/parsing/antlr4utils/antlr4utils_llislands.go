@@ -58,9 +58,9 @@ func (inst *llIslands) EnterEveryRule(ctx antlr.ParserRuleContext) { inst.follow
 // ExitEveryRule runs before the parser returns to the context's parent.
 func (inst *llIslands) ExitEveryRule(ctx antlr.ParserRuleContext) { inst.follow(ctx.GetParent()) }
 
-// parseListenerAdder is implemented by every generated parser (through the
+// parseListenerAdderI is implemented by every generated parser (through the
 // embedded BaseParser) but is not part of antlr.Parser.
-type parseListenerAdder interface {
+type parseListenerAdderI interface {
 	AddParseListener(listener antlr.ParseTreeListener)
 }
 
@@ -79,7 +79,7 @@ func (inst *DFACache) AcquireMode(p antlr.Parser, predictionMode int) (sim *antl
 	sim, release = inst.Acquire(p)
 	sim.SetPredictionMode(predictionMode)
 	if inst.islands != nil && predictionMode == antlr.PredictionModeSLL {
-		if a, ok := p.(parseListenerAdder); ok {
+		if a, ok := p.(parseListenerAdderI); ok {
 			a.AddParseListener(&llIslands{sim: sim, isIsland: inst.islands, base: predictionMode, mode: predictionMode})
 		}
 	}

@@ -14,7 +14,7 @@ func parseBlocks(src string) []block {
 func TestBlocksOfListsFrontmatterFirstAndKeysStably(t *testing.T) {
 	src := "---\na: 1\n---\n\n# H\n\npara\n\npara\n"
 	bs := parseBlocks(src)
-	if len(bs) != 4 || bs[0].kind != kindFrontmatter || bs[1].kind != kindHeading || bs[2].kind != kindParagraph {
+	if len(bs) != 4 || bs[0].kind != blockKindFrontmatter || bs[1].kind != blockKindHeading || bs[2].kind != blockKindParagraph {
 		t.Fatalf("got %+v", bs)
 	}
 	if bs[2].key == bs[3].key {
@@ -127,7 +127,7 @@ func TestApplyAndInvertRoundTrip(t *testing.T) {
 }
 
 func TestMarkerLen(t *testing.T) {
-	if markerLen("## Title", kindHeading) != 3 || markerLen("#tag", kindHeading) != 1 || markerLen("- item", kindList) != 2 || markerLen("> q", kindQuote) != 2 || markerLen("para", kindParagraph) != 0 {
+	if markerLen("## Title", blockKindHeading) != 3 || markerLen("#tag", blockKindHeading) != 1 || markerLen("- item", blockKindList) != 2 || markerLen("> q", blockKindQuote) != 2 || markerLen("para", blockKindParagraph) != 0 {
 		t.Fatal("marker lengths")
 	}
 }

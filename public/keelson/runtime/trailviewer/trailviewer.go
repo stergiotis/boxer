@@ -557,7 +557,7 @@ func (inst *App) renderReadState() {
 // the step's note. drawn says a read runs.
 func (inst *App) renderReadProgress() (drawn bool) {
 	switch inst.readFSM.Current() {
-	case readReading, readRefreshing:
+	case readStateReading, readStateRefreshing:
 		drawn = true
 		snap := inst.cache.runner.Snapshot()
 		res := jobprogress.Render(jobprogress.Input{Ids: inst.ids, ScopeKey: "read-progress", Inline: true, BarWidth: 100, Cancel: true,
@@ -698,7 +698,7 @@ func (inst *App) renderBand(now time.Time) {
 	cur := rangeOf(t, n)
 	changed := stepsChanged || !sameWindow(inst.window, inst.bandWindow)
 	switch decideBand(ev.Dragging, cur, inst.bandMirror, changed) {
-	case bandMirror:
+	case bandActionMirror:
 		t.ClearRange()
 		if n > 1 {
 			if lo, hi := windowToRange(steps, wantFrom, wantTo); lo < hi {
@@ -706,10 +706,10 @@ func (inst *App) renderBand(now time.Time) {
 			}
 		}
 		inst.bandMirror, inst.bandWindow, inst.bandGen = rangeOf(t, n), inst.window, ch.gen
-	case bandCommitRange:
+	case bandActionCommitRange:
 		inst.bandMirror = cur
 		inst.setWindowGesture(rangeToWindow(steps, cur.lo, cur.hi, ch.ctxStep))
-	case bandCommitContext:
+	case bandActionCommitContext:
 		inst.bandMirror = cur
 		to := ch.ctxTo
 		if to.After(now) {

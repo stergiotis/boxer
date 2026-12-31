@@ -8,9 +8,9 @@ const (
 var AllSerializationFormats = []SerializationFormatE{SerializationFormatCbor, SerializationFormatJson}
 
 const (
-	encoderStateInitial naturalKeyEncoderStateE = 0
-	encoderStateBegun   naturalKeyEncoderStateE = 1
-	encoderStateEnded   naturalKeyEncoderStateE = 2
+	naturalKeyEncoderStateInitial naturalKeyEncoderStateE = 0
+	naturalKeyEncoderStateBegun   naturalKeyEncoderStateE = 1
+	naturalKeyEncoderStateEnded   naturalKeyEncoderStateE = 2
 )
 const JsonSpecialValuePrefix = "3952d183f4183ad6:"
 const taggedIdJsonValuePrefix = "TaggedId:0x"

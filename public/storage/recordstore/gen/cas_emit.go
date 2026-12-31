@@ -116,7 +116,7 @@ type casPlainField struct {
 func (inst Input) casPlainFields(m plainModel) (fields []casPlainField, err error) {
 	for _, g := range m.groups {
 		for _, c := range g.cols {
-			if c.role == roleKey {
+			if c.role == plainRoleKey {
 				continue
 			}
 			if c.isArray {
@@ -131,10 +131,10 @@ func (inst Input) casPlainFields(m plainModel) (fields []casPlainField, err erro
 				goType: c.goType,
 			}
 			switch c.role {
-			case roleOrder:
+			case plainRoleOrder:
 				f.colConst = inst.StoreName + "ColOrder"
 				f.fieldName = "Order"
-			case roleLifecycle:
+			case plainRoleLifecycle:
 				f.colConst = inst.StoreName + "ColLifecycle"
 				f.fieldName = "Lifecycle"
 			default:

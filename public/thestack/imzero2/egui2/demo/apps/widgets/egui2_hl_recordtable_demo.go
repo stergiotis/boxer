@@ -210,9 +210,9 @@ func readingsVesselKey(row int64) recordtable.Key {
 type rtGroupModeE uint8
 
 const (
-	rtUngrouped rtGroupModeE = iota
-	rtBySectionThenPath
-	rtByVesselThenPath
+	rtGroupModeUngrouped rtGroupModeE = iota
+	rtGroupModeBySectionThenPath
+	rtGroupModeByVesselThenPath
 )
 
 // recordTableDemoState is the per-window view state: the three things the
@@ -245,7 +245,7 @@ func newRecordTableDemoState() (st *recordTableDemoState) {
 		revealTarget:   readingRowOf("Calypso", "/engines/0/temp"),
 		lastAction:     "(nothing yet)",
 	}
-	st.setMode(rtBySectionThenPath)
+	st.setMode(rtGroupModeBySectionThenPath)
 	return
 }
 
@@ -256,14 +256,14 @@ func (st *recordTableDemoState) setMode(mode rtGroupModeE) {
 	st.mode = mode
 	st.refit = true
 	switch mode {
-	case rtUngrouped:
+	case rtGroupModeUngrouped:
 		st.groups.SetLevels(nil)
-	case rtBySectionThenPath:
+	case rtGroupModeBySectionThenPath:
 		st.groups.SetLevels([]recordtable.GroupLevel{
 			{Arrow: rtColSection},
 			{Segments: readingsSegments},
 		})
-	case rtByVesselThenPath:
+	case rtGroupModeByVesselThenPath:
 		st.groups.SetLevels([]recordtable.GroupLevel{
 			{Arrow: rtColSrc, Key: readingsVesselKey, KeyIsRow: true},
 			{Segments: readingsSegments},
@@ -292,9 +292,9 @@ func recordTableControlsSection(ids *c.WidgetIdStack, st *recordTableDemoState) 
 	for range c.Horizontal().KeepIter() {
 		c.Label("Group by").Send()
 		if selector.Segmented(ids, "rt-mode", &st.mode).
-			Option(rtUngrouped, "Nothing").
-			Option(rtBySectionThenPath, "Section › path").
-			Option(rtByVesselThenPath, "Vessel › path").
+			Option(rtGroupModeUngrouped, "Nothing").
+			Option(rtGroupModeBySectionThenPath, "Section › path").
+			Option(rtGroupModeByVesselThenPath, "Vessel › path").
 			SendResp() {
 			st.setMode(st.mode)
 			st.lastAction = "grouping changed"

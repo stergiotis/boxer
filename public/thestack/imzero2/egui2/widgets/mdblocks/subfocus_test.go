@@ -59,7 +59,7 @@ func TestOpeningATableFocusesACell(t *testing.T) {
 			tc.enter(e)
 			e.deriveBuffer()
 			tbl := &e.sub.tbl
-			if e.sub.kind != subTable || !tbl.focus || tbl.focusR != tc.r || tbl.focusC != tc.col {
+			if e.sub.kind != subKindTable || !tbl.focus || tbl.focusR != tc.r || tbl.focusC != tc.col {
 				t.Fatalf("kind %v focus %v at (%d, %d)", e.sub.kind, tbl.focus, tbl.focusR, tbl.focusC)
 			}
 			frame(e)

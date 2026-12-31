@@ -16,7 +16,7 @@ func TestCustomDeclarationOrderAndFlags(t *testing.T) {
 	if len(p.series) != 3 {
 		t.Fatalf("series count %d, want 3", len(p.series))
 	}
-	wantKinds := []seriesKind{kindCustom, kindLine, kindCustom}
+	wantKinds := []seriesKindE{seriesKindCustom, seriesKindLine, seriesKindCustom}
 	for i, k := range wantKinds {
 		if p.series[i].kind != k {
 			t.Errorf("series[%d].kind = %v, want %v", i, p.series[i].kind, k)

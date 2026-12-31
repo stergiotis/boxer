@@ -111,7 +111,7 @@ func TestRecordTableDemoLayout(t *testing.T) {
 	require.Equal(t, ">cargo vengine vengines v0 3 12 19 4 13 20 >1 >hull >note >~", rtDraw(lay))
 
 	// Vessel, then path: the key is the source row, the band its name.
-	st.setMode(rtByVesselThenPath)
+	st.setMode(rtGroupModeByVesselThenPath)
 	st.groups.ExpandAll()
 	lay, err = st.groups.LayoutFor(readingsRec, nil, n, rtDemoCols())
 	require.NoError(t, err)
@@ -123,6 +123,6 @@ func TestRecordTableDemoLayout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ">Aurora >Boreas >Calypso", rtDraw(lay))
 
-	st.setMode(rtUngrouped)
+	st.setMode(rtGroupModeUngrouped)
 	require.False(t, st.groups.Active())
 }

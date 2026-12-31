@@ -15,17 +15,17 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
-// moveKind is the one card action a frame can carry (a user can click at most
+// moveKindE is the one card action a frame can carry (a user can click at most
 // one control per frame). Collected during the render pass and applied after it,
 // so Cards is never mutated mid-iteration.
-type moveKind uint8
+type moveKindE uint8
 
 const (
-	mvNone moveKind = iota
-	mvLeft
-	mvRight
-	mvUp
-	mvDown
+	moveKindNone moveKindE = iota
+	moveKindLeft
+	moveKindRight
+	moveKindUp
+	moveKindDown
 )
 
 const (
@@ -149,7 +149,7 @@ func Render(in Input) (res Result) {
 	grouped := in.Group == GroupByParent || (in.Group == GroupByField && in.GroupField != nil)
 
 	var actCard uint64
-	var act moveKind
+	var act moveKindE
 	var g geometry
 
 	for range c.IdScope(in.Ids.PrepareStr(in.ScopeKey)) {
@@ -188,18 +188,18 @@ func Render(in Input) (res Result) {
 		return
 	}
 
-	if act != mvNone && !in.ReadOnly {
+	if act != moveKindNone && !in.ReadOnly {
 		idx := m.cardIndex(actCard)
 		var mv Move
 		var ok bool
 		switch act {
-		case mvLeft:
+		case moveKindLeft:
 			mv, ok = m.shiftColumn(idx, -1)
-		case mvRight:
+		case moveKindRight:
 			mv, ok = m.shiftColumn(idx, +1)
-		case mvUp:
+		case moveKindUp:
 			mv, ok = m.reorderWithin(idx, -1)
-		case mvDown:
+		case moveKindDown:
 			mv, ok = m.reorderWithin(idx, +1)
 		}
 		if ok {
@@ -243,9 +243,9 @@ func (st *State) plan(in Input, m *Model) (g geometry) {
 
 // renderFlat draws the lanes side by side. Each is placed at a computed rect,
 // so its height is the board's and not its content's.
-func renderFlat(in Input, m *Model, st *State, g geometry) (actCard uint64, act moveKind) {
-	take := func(card uint64, kind moveKind) {
-		if kind != mvNone {
+func renderFlat(in Input, m *Model, st *State, g geometry) (actCard uint64, act moveKindE) {
+	take := func(card uint64, kind moveKindE) {
+		if kind != moveKindNone {
 			actCard, act = card, kind
 		}
 	}
@@ -364,7 +364,7 @@ func renderLegendEntry(dk DotKind) {
 
 // renderColumn draws one lane: a panel Frame around a width-pinned Vertical
 // carrying the header and, scrolled under it, the lane's cards.
-func renderColumn(in Input, m *Model, st *State, colIdx int, g geometry) (actCard uint64, act moveKind) {
+func renderColumn(in Input, m *Model, st *State, colIdx int, g geometry) (actCard uint64, act moveKindE) {
 	ids := in.Ids
 	col := m.Columns[colIdx]
 	idxs := m.cardIndicesIn(col.ID)
@@ -418,7 +418,7 @@ func renderColumn(in Input, m *Model, st *State, colIdx int, g geometry) (actCar
 // renderCards draws a lane's cards top to bottom. A card known to stand clear
 // of the lane's viewport is not drawn; the space it takes is. While a card is
 // dragged they are all drawn, since the drop is measured against their rects.
-func renderCards(in Input, m *Model, st *State, colIdx int, idxs []int, g geometry) (actCard uint64, act moveKind) {
+func renderCards(in Input, m *Model, st *State, colIdx int, idxs []int, g geometry) (actCard uint64, act moveKindE) {
 	c.UiSetMinWidth(g.colW)
 	c.UiSetMaxWidth(g.colW)
 	if len(idxs) == 0 {
@@ -449,7 +449,7 @@ func renderCards(in Input, m *Model, st *State, colIdx int, idxs []int, g geomet
 			skipped = 0
 		}
 		aCard, aKind := renderCard(in, m, st, ci, g, colIdx == 0, colIdx == len(m.Columns)-1, !in.ReadOnly)
-		if aKind != mvNone {
+		if aKind != moveKindNone {
 			actCard, act = aCard, aKind
 		}
 		y += h + g.cardGap
@@ -501,7 +501,7 @@ func renderColumnHeader(ids *c.WidgetIdStack, col Column, count, total int, g ge
 
 // renderCard draws one card Frame (click-sensed for selection) and its controls.
 // A card with dots says on hover what they count.
-func renderCard(in Input, m *Model, st *State, ci int, g geometry, atFirst, atLast bool, dragEnabled bool) (actCard uint64, act moveKind) {
+func renderCard(in Input, m *Model, st *State, ci int, g geometry, atFirst, atLast bool, dragEnabled bool) (actCard uint64, act moveKindE) {
 	ids := in.Ids
 	card := m.Cards[ci]
 	kinds, counts, total := m.tally(card.Dots)
@@ -532,7 +532,7 @@ func renderCard(in Input, m *Model, st *State, ci int, g geometry, atFirst, atLa
 				// mechanisms meanwhile.
 				if showMoveButtons && !in.ReadOnly {
 					aCard, aKind := renderControls(ids, card, atFirst, atLast, g.density)
-					if aKind != mvNone {
+					if aKind != moveKindNone {
 						actCard, act = aCard, aKind
 					}
 				}
@@ -703,25 +703,25 @@ func rollupTone(done, total int) badge.ToneE {
 // box — visibly oversized and off the line the button sits on, and only on
 // hosts that load a CJK fallback. See the imzero2 skill, §12 "Oversized,
 // Off-Centre Glyph".
-func renderControls(ids *c.WidgetIdStack, card Card, atFirst, atLast bool, density styletokens.DensityE) (actCard uint64, act moveKind) {
+func renderControls(ids *c.WidgetIdStack, card Card, atFirst, atLast bool, density styletokens.DensityE) (actCard uint64, act moveKindE) {
 	c.AddSpace(styletokens.PaddingHair(density))
 	for range c.Horizontal().KeepIter() {
 		if !atFirst {
 			if c.Button(ids.PrepareStr("mL"), c.Atoms().Text(icons.PhCaretLeft).Keep()).AccessibleName("Move left").HoverText("Move left").Small().SendResp().HasPrimaryClicked() {
-				actCard, act = card.ID, mvLeft
+				actCard, act = card.ID, moveKindLeft
 			}
 		}
 		if !atLast {
 			if c.Button(ids.PrepareStr("mR"), c.Atoms().Text(icons.PhCaretRight).Keep()).AccessibleName("Move right").HoverText("Move right").Small().SendResp().HasPrimaryClicked() {
-				actCard, act = card.ID, mvRight
+				actCard, act = card.ID, moveKindRight
 			}
 		}
 		c.AddSpace(styletokens.GapInline(density))
 		if c.Button(ids.PrepareStr("mU"), c.Atoms().Text(icons.PhCaretUp).Keep()).AccessibleName("Move up").HoverText("Move up").Small().SendResp().HasPrimaryClicked() {
-			actCard, act = card.ID, mvUp
+			actCard, act = card.ID, moveKindUp
 		}
 		if c.Button(ids.PrepareStr("mD"), c.Atoms().Text(icons.PhCaretDown).Keep()).AccessibleName("Move down").HoverText("Move down").Small().SendResp().HasPrimaryClicked() {
-			actCard, act = card.ID, mvDown
+			actCard, act = card.ID, moveKindDown
 		}
 	}
 	return

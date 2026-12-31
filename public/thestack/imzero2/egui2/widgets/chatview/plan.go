@@ -10,9 +10,9 @@ import (
 type rowKindE uint8
 
 const (
-	rowDay rowKindE = iota
-	rowSystem
-	rowMessage
+	rowKindDay rowKindE = iota
+	rowKindSystem
+	rowKindMessage
 )
 
 // row is one entry of the frame's row plan. msg is the message ordinal for a
@@ -54,17 +54,17 @@ func plan(m *Model, loc *time.Location, from int) (rows []row) {
 	for i := from; i < n; i++ {
 		y, d := dayOf(m.TimeMS[i], loc)
 		if y != lastY || d != lastD {
-			rows = append(rows, row{kind: rowDay, msg: days, dayMS: m.TimeMS[i]})
+			rows = append(rows, row{kind: rowKindDay, msg: days, dayMS: m.TimeMS[i]})
 			days++
 			lastY, lastD = y, d
 			prevMsg = -1
 		}
 		if m.Flags[i]&FlagSystem != 0 || m.Sender[i] < 0 {
-			rows = append(rows, row{kind: rowSystem, msg: int32(i)})
+			rows = append(rows, row{kind: rowKindSystem, msg: int32(i)})
 			prevMsg = -1
 			continue
 		}
-		r := row{kind: rowMessage, msg: int32(i), first: true, last: true}
+		r := row{kind: rowKindMessage, msg: int32(i), first: true, last: true}
 		if prevMsg >= 0 && continues(m, prevMsg, i) {
 			r.first = false
 			rows[len(rows)-1].last = false

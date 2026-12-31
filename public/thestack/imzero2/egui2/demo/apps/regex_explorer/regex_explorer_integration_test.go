@@ -118,7 +118,7 @@ func TestRunPatternFnsBlocking(t *testing.T) {
 	t.Run("extractAllGroups-rejects-group-less-pattern", func(t *testing.T) {
 		// The reason numGroups gates the call rather than the app just
 		// always asking. If this ever starts succeeding, the gate can go.
-		_, err := runQueryBlocking(ctx, inst, "groups", buildFnsSQL("abc", `a`, "", []chFnE{fnExtractAllGroups}), decodeStringLists("groups"))
+		_, err := runQueryBlocking(ctx, inst, "groups", buildFnsSQL("abc", `a`, "", []chFnE{chFnExtractAllGroups}), decodeStringLists("groups"))
 		if err == nil {
 			t.Fatalf("expected ClickHouse to reject extractAllGroups on a group-less pattern")
 		}
@@ -218,7 +218,7 @@ func TestPredictFunctions_AgainstClickHouse(t *testing.T) {
 		groups := regexp.MustCompile(p).NumSubexp() > 0
 		for _, h := range haystacks {
 			for _, fn := range patternFns {
-				if fn == fnExtractAllGroups && !groups {
+				if fn == chFnExtractAllGroups && !groups {
 					continue
 				}
 				if len(cells) > 0 {
@@ -227,7 +227,7 @@ func TestPredictFunctions_AgainstClickHouse(t *testing.T) {
 				cells = append(cells, cell{p, h, fn})
 				expr := strings.ReplaceAll(fn.expr(p, ""), "haystack", marshalling.EscapeString(h))
 				switch fn {
-				case fnExtract, fnRegexpExtract:
+				case chFnExtract, chFnRegexpExtract:
 					expr = "[" + expr + "]" // so the string prints quoted
 				}
 				sql.WriteString("toString(" + expr + ")")
@@ -261,14 +261,14 @@ func TestPredictFunctions_AgainstClickHouse(t *testing.T) {
 			pr = prediction{predictFunctions(an), an.groupsModelled()}
 			analyses[k] = pr
 		}
-		if c.fn == fnExtractAllGroups && !pr.groupsModelled {
+		if c.fn == chFnExtractAllGroups && !pr.groupsModelled {
 			continue // the model declines here, and the tab says so
 		}
 		compared++
 		predicted := pr.out
 		want := fnValue(c.fn, predicted)
 		switch c.fn {
-		case fnExtract, fnRegexpExtract:
+		case chFnExtract, chFnRegexpExtract:
 			want = "[" + want + "]"
 		}
 		if got[i] != want {
@@ -445,14 +445,14 @@ func TestPatternsOnlyOneEngineReads(t *testing.T) {
 	inst.setBus(t.Context(), setupTestBus(t))
 	for _, pattern := range []string{`\p{Letter}+`, `\p{L}{1000}`} {
 		inst.pattern, inst.haystack = pattern, "ab (NASA)"
-		if a := inst.analysis(); a.state != patternValid {
+		if a := inst.analysis(); a.state != patternStateValid {
 			t.Fatalf("Go rejects %q, which leaves nothing to test: %v", pattern, a.err)
 		}
 		_, err := runPatternFnsBlocking(t.Context(), inst, inst.haystack, inst.analysis().pattern, 0)
 		if !isPatternRejection(err) {
 			t.Fatalf("%q: %v is not a refusal of the pattern", pattern, err)
 		}
-		if s := standingOf(inst.analysis(), laneView[fnOutcome]{Err: err}); s.state != patternInvalid || strings.Contains(s.reason, "https:") || strings.Contains(s.full, "(?s)") {
+		if s := standingOf(inst.analysis(), laneView[fnOutcome]{Err: err}); s.state != patternStateInvalid || strings.Contains(s.reason, "https:") || strings.Contains(s.full, "(?s)") {
 			t.Errorf("%q: worded as %+v", pattern, s)
 		}
 	}
@@ -461,7 +461,7 @@ func TestPatternsOnlyOneEngineReads(t *testing.T) {
 		t.Errorf("(?P<é>a) = %+v, %v", out, err)
 	}
 	out, err = runPatternFnsBlocking(t.Context(), inst, "é", `(?s)\C`, -1)
-	if err != nil || out.YieldsGroups || !utf8.ValidString(fnValue(fnExtractAll, out)) {
+	if err != nil || out.YieldsGroups || !utf8.ValidString(fnValue(chFnExtractAll, out)) {
 		t.Errorf("\\C = %+v, %v", out, err)
 	}
 }

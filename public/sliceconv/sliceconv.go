@@ -6,34 +6,34 @@ import (
 	"slices"
 )
 
-type integer interface {
+type integerI interface {
 	~int | ~int8 | ~int16 | ~int32 | ~int64 |
 		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr
 }
 
-type float interface {
+type floatI interface {
 	~float32 | ~float64
 }
 
-type complexNumber interface {
+type complexNumberI interface {
 	~complex64 | ~complex128
 }
 
-func CopySliceInt[U integer, V integer](src []U, dest []V) (retr []V) {
+func CopySliceInt[U integerI, V integerI](src []U, dest []V) (retr []V) {
 	retr = slices.Grow(dest, len(src))
 	for i := range src {
 		retr = append(retr, V(src[i]))
 	}
 	return
 }
-func CopySliceFloat[U float, V float](src []U, dest []V) (retr []V) {
+func CopySliceFloat[U floatI, V floatI](src []U, dest []V) (retr []V) {
 	retr = slices.Grow(dest, len(src))
 	for i := range src {
 		retr = append(retr, V(src[i]))
 	}
 	return
 }
-func CopySliceComplex[U complexNumber, V complexNumber](src []U, dest []V) (retr []V) {
+func CopySliceComplex[U complexNumberI, V complexNumberI](src []U, dest []V) (retr []V) {
 	retr = slices.Grow(dest, len(src))
 	for i := range src {
 		retr = append(retr, V(src[i]))

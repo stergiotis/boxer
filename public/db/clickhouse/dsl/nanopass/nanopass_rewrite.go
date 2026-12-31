@@ -63,95 +63,95 @@ type TrackedRewriter struct {
 	regions []modifiedRegion
 }
 
-type opKind uint8
+type opKindE uint8
 
 const (
-	opReplace opKind = iota
-	opDelete
-	opInsertBefore
-	opInsertAfter
+	opKindReplace opKindE = iota
+	opKindDelete
+	opKindInsertBefore
+	opKindInsertAfter
 )
 
-func (k opKind) String() string {
+func (k opKindE) String() string {
 	switch k {
-	case opReplace:
+	case opKindReplace:
 		return "replace"
-	case opDelete:
+	case opKindDelete:
 		return "delete"
-	case opInsertBefore:
+	case opKindInsertBefore:
 		return "insertBefore"
 	default:
 		return "insertAfter"
 	}
 }
 
-func (k opKind) isInsert() bool { return k == opInsertBefore || k == opInsertAfter }
+func (k opKindE) isInsert() bool { return k == opKindInsertBefore || k == opKindInsertAfter }
 
 type modifiedRegion struct {
 	start int
 	stop  int
-	op    opKind
+	op    opKindE
 }
 
-// conflictKind classifies the interaction of a later op with an earlier one.
-type conflictKind uint8
+// conflictKindE classifies the interaction of a later op with an earlier one.
+type conflictKindE uint8
 
 const (
-	conflictNone conflictKind = iota
-	// conflictFatal combinations panic inside GetText.
-	conflictFatal
-	// conflictLossy combinations are resolved silently by the ANTLR rewriter
+	conflictKindNone conflictKindE = iota
+	// conflictKindFatal combinations panic inside GetText.
+	conflictKindFatal
+	// conflictKindLossy combinations are resolved silently by the ANTLR rewriter
 	// (an op is dropped or merged); the result may not be what the caller
 	// intended.
-	conflictLossy
+	conflictKindLossy
 )
 
 // classifyConflict reports how the ANTLR rewriter will treat later given
 // that earlier was recorded first.
-func classifyConflict(earlier, later modifiedRegion) conflictKind {
+func classifyConflict(earlier, later modifiedRegion) conflictKindE {
 	switch {
 	case !earlier.op.isInsert() && !later.op.isInsert():
 		disjoint := earlier.stop < later.start || earlier.start > later.stop
 		if disjoint {
-			return conflictNone
+			return conflictKindNone
 		}
-		if earlier.op == opDelete && later.op == opDelete {
-			return conflictLossy // merged into one delete
+		if earlier.op == opKindDelete && later.op == opKindDelete {
+			return conflictKindLossy // merged into one delete
 		}
 		contained := earlier.start >= later.start && earlier.stop <= later.stop
 		if contained {
-			return conflictLossy // earlier op dropped silently
+			return conflictKindLossy // earlier op dropped silently
 		}
-		return conflictFatal // partial overlap → panic at GetText
+		return conflictKindFatal // partial overlap → panic at GetText
 
 	case earlier.op.isInsert() && !later.op.isInsert():
 		// Insert first, then a replace/delete covering it: dropped or merged.
 		// antlr4-go folds a prior insert-before into a replace starting at
 		// its index, but not a prior insert-after (a distinct op type there):
 		// the two stay at one index, and GetText panics.
-		if earlier.op == opInsertAfter && later.start == earlier.start {
-			return conflictFatal
+		if earlier.op == opKindInsertAfter && later.start == earlier.start {
+			return conflictKindFatal
 		}
 		if later.start <= earlier.start && earlier.start <= later.stop {
-			return conflictLossy
+			return conflictKindLossy
 		}
-		return conflictNone
+		return conflictKindNone
 
 	case !earlier.op.isInsert() && later.op.isInsert():
 		// Replace/delete first, then an insert into its range.
 		if earlier.start < later.start && later.start <= earlier.stop {
-			return conflictFatal // panic at GetText
+			return conflictKindFatal // panic at GetText
 		}
 		if later.start == earlier.start {
-			return conflictLossy // texts merge
+			return conflictKindLossy // texts merge
 		}
-		return conflictNone
+		return conflictKindNone
 
 	default: // both inserts
 		if earlier.start == later.start {
-			return conflictLossy // texts concatenate, ordering surprises
+			return conflictKindLossy // texts concatenate, ordering surprises
 		}
-		return conflictNone
+		return conflictKindNone
 	}
 }
 
@@ -175,12 +175,12 @@ func (inst *TrackedRewriter) Inner() *antlr.TokenStreamRewriter {
 func (inst *TrackedRewriter) record(r modifiedRegion) {
 	for _, prev := range inst.regions {
 		switch classifyConflict(prev, r) {
-		case conflictFatal:
+		case conflictKindFatal:
 			inst.logger.Error().
 				Int("newStart", r.start).Int("newStop", r.stop).Str("newOp", r.op.String()).
 				Int("existingStart", prev.start).Int("existingStop", prev.stop).Str("existingOp", prev.op.String()).
 				Msg("conflicting token modifications — GetText will panic (recovered to an error at the Pass boundary)")
-		case conflictLossy:
+		case conflictKindLossy:
 			inst.logger.Warn().
 				Int("newStart", r.start).Int("newStop", r.stop).Str("newOp", r.op.String()).
 				Int("existingStart", prev.start).Int("existingStop", prev.stop).Str("existingOp", prev.op.String()).
@@ -192,26 +192,26 @@ func (inst *TrackedRewriter) record(r modifiedRegion) {
 
 // ReplaceDefault replaces tokens in range [start, stop] with text.
 func (inst *TrackedRewriter) ReplaceDefault(start int, stop int, text string) {
-	inst.record(modifiedRegion{start: start, stop: stop, op: opReplace})
+	inst.record(modifiedRegion{start: start, stop: stop, op: opKindReplace})
 	inst.inner.ReplaceDefault(start, stop, text)
 }
 
 // DeleteDefault deletes tokens in range [start, stop].
 func (inst *TrackedRewriter) DeleteDefault(start int, stop int) {
-	inst.record(modifiedRegion{start: start, stop: stop, op: opDelete})
+	inst.record(modifiedRegion{start: start, stop: stop, op: opKindDelete})
 	inst.inner.DeleteDefault(start, stop)
 }
 
 // InsertBeforeDefault inserts text before the token at index.
 func (inst *TrackedRewriter) InsertBeforeDefault(index int, text string) {
-	inst.record(modifiedRegion{start: index, stop: index, op: opInsertBefore})
+	inst.record(modifiedRegion{start: index, stop: index, op: opKindInsertBefore})
 	inst.inner.InsertBeforeDefault(index, text)
 }
 
 // InsertAfterDefault inserts text after the token at index. ANTLR stores it
 // as an insert at index+1, so that is where the region is recorded.
 func (inst *TrackedRewriter) InsertAfterDefault(index int, text string) {
-	inst.record(modifiedRegion{start: index + 1, stop: index + 1, op: opInsertAfter})
+	inst.record(modifiedRegion{start: index + 1, stop: index + 1, op: opKindInsertAfter})
 	inst.inner.InsertAfterDefault(index, text)
 }
 
@@ -231,7 +231,7 @@ func (inst *TrackedRewriter) HasConflicts() bool {
 func (inst *TrackedRewriter) ConflictCount() (count int) {
 	for i := 0; i < len(inst.regions); i++ {
 		for j := i + 1; j < len(inst.regions); j++ {
-			if classifyConflict(inst.regions[i], inst.regions[j]) == conflictFatal {
+			if classifyConflict(inst.regions[i], inst.regions[j]) == conflictKindFatal {
 				count++
 			}
 		}

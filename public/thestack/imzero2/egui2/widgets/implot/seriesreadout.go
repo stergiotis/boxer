@@ -171,9 +171,9 @@ func nearestSampleMasked(xs []float64, ys []float64, sizeVals []float64, x float
 
 // readsSeries reports whether a series kind has one y per x for the readout
 // to read.
-func readsSeries(k seriesKind) bool {
+func readsSeries(k seriesKindE) bool {
 	switch k {
-	case kindLine, kindScatter, kindScatterStyled, kindStairs, kindStems, kindShaded:
+	case seriesKindLine, seriesKindScatter, seriesKindScatterStyled, seriesKindStairs, seriesKindStems, seriesKindShaded:
 		return true
 	}
 	return false
@@ -225,10 +225,10 @@ func (p *Plot) collectReadout(x float64, x2 float64, hasX2 bool) (lineX float64)
 			qx = x2
 		}
 		var sizeVals []float64
-		if s.kind == kindScatterStyled && s.scatter != nil && len(s.scatter.Radii) == 0 && len(s.scatter.SizeValues) > 0 {
+		if s.kind == seriesKindScatterStyled && s.scatter != nil && len(s.scatter.Radii) == 0 && len(s.scatter.SizeValues) > 0 {
 			sizeVals = s.scatter.SizeValues
 		}
-		i := nearestSampleMasked(s.xs, s.ys, sizeVals, qx, s.kind == kindStairs)
+		i := nearestSampleMasked(s.xs, s.ys, sizeVals, qx, s.kind == seriesKindStairs)
 		if i < 0 {
 			continue
 		}

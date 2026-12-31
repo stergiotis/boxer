@@ -30,13 +30,13 @@ var (
 	ErrStatusLengthMismatch = errors.New("h3arrow: status slice length does not match row count")
 )
 
-type numericElement interface {
+type numericElementI interface {
 	~uint64 | ~float64 | ~int32
 }
 
 // bytesOf returns a zero-copy []byte view over a numeric slice backing array.
 // Assumes little-endian host (documented at package h3).
-func bytesOf[T numericElement](vals []T) (out []byte) {
+func bytesOf[T numericElementI](vals []T) (out []byte) {
 	if len(vals) == 0 {
 		return
 	}
@@ -171,7 +171,7 @@ func CSRAsArrowListFloat64WithStatus(values []float64, offsets []int32, statuses
 	return csrAsArrowList(values, offsets, arrow.PrimitiveTypes.Float64, statuses)
 }
 
-func csrAsArrowList[T numericElement](
+func csrAsArrowList[T numericElementI](
 	values []T,
 	offsets []int32,
 	dt arrow.DataType,

@@ -90,7 +90,7 @@ const (
 	CategoryTaskMark                          // GFM `[ ]` / `[x]` task checkbox
 	CategoryTagMarker                         // leading `#` of an Obsidian `#tag`
 	CategoryTagText                           // tag body, `/`-separated for `#a/b`
-	categoryMax
+	categoryMax                               //boxer:lint disable=CS007 reason="unexported iota sentinel backing CategoryCount"
 )
 
 // New categories are appended HERE, at the end, and never inserted among the

@@ -259,7 +259,7 @@ func (m *view) navCell(r tree.Row) {
 func renderDetail(ids *c.WidgetIdStack, m *view) {
 	t := m.Table
 	switch m.sel.kind {
-	case selPlainColumn:
+	case selKindPlainColumn:
 		i := m.sel.plainCol
 		if i < 0 || i >= len(t.PlainColumns) {
 			detailEmpty()
@@ -276,7 +276,7 @@ func renderDetail(ids *c.WidgetIdStack, m *view) {
 			chipRow(ids, "sem", "semantics", valSemList(col.ValueSemantics), badge.TonePrimary)
 		}
 
-	case selSectionColumn:
+	case selKindSectionColumn:
 		si, ci := m.sel.section, m.sel.col
 		if si < 0 || si >= len(t.TaggedValuesSections) {
 			detailEmpty()
@@ -301,7 +301,7 @@ func renderDetail(ids *c.WidgetIdStack, m *view) {
 			chipRow(ids, "str", "streaming", oneOrNone(string(sec.StreamingGroup)), badge.ToneNeutral)
 		}
 
-	case selSection:
+	case selKindSection:
 		si := m.sel.section
 		if si < 0 || si >= len(t.TaggedValuesSections) {
 			detailEmpty()

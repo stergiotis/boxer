@@ -6,7 +6,7 @@ import (
 )
 
 type singleWrappedWithStackError struct {
-	wrappedErr unwrapableSingle
+	wrappedErr unwrapableSingleI
 	stack      *stack
 	cborData   []byte
 }
@@ -27,12 +27,12 @@ func (inst *singleWrappedWithStackError) Unwrap() error {
 	return inst.wrappedErr.Unwrap()
 }
 
-var _ unwrapableSingle = (*singleWrappedWithStackError)(nil)
-var _ stackTracer = (*singleWrappedWithStackError)(nil)
+var _ unwrapableSingleI = (*singleWrappedWithStackError)(nil)
+var _ stackTracerI = (*singleWrappedWithStackError)(nil)
 var _ ErrorWithStructuredDataI = (*singleWrappedWithStackError)(nil)
 
 type multiWrappedWithStackError struct {
-	wrappedErr unwrapableMulti
+	wrappedErr unwrapableMultiI
 	stack      *stack
 	cborData   []byte
 }
@@ -53,8 +53,8 @@ func (inst *multiWrappedWithStackError) Unwrap() []error {
 	return inst.wrappedErr.Unwrap()
 }
 
-var _ unwrapableMulti = (*multiWrappedWithStackError)(nil)
-var _ stackTracer = (*multiWrappedWithStackError)(nil)
+var _ unwrapableMultiI = (*multiWrappedWithStackError)(nil)
+var _ stackTracerI = (*multiWrappedWithStackError)(nil)
 var _ ErrorWithStructuredDataI = (*multiWrappedWithStackError)(nil)
 
 type withStackError struct {
@@ -76,18 +76,18 @@ func (inst *withStackError) StackTrace() StackTrace {
 }
 
 var _ error = (*withStackError)(nil)
-var _ stackTracer = (*withStackError)(nil)
+var _ stackTracerI = (*withStackError)(nil)
 var _ ErrorWithStructuredDataI = (*withStackError)(nil)
 
 func wrapWithStack(err error, s *stack, cborData []byte) error {
 	switch e := err.(type) {
-	case unwrapableMulti:
+	case unwrapableMultiI:
 		return &multiWrappedWithStackError{
 			wrappedErr: e,
 			stack:      s,
 			cborData:   cborData,
 		}
-	case unwrapableSingle:
+	case unwrapableSingleI:
 		return &singleWrappedWithStackError{
 			wrappedErr: e,
 			stack:      s,

@@ -72,7 +72,7 @@ var atomsPopupTitle = c.WidgetText().Text("editing").Keep()
 
 // textRects is the open block's geometry report, when there is one.
 func (e *Editor) textRects() (r c.TextRectsValue, ok bool) {
-	if !e.editing || e.sub.kind != subNone || e.editorId == 0 {
+	if !e.editing || e.sub.kind != subKindNone || e.editorId == 0 {
 		return
 	}
 	return c.CurrentApplicationState.StateManager.GetTextRects(widgethandle.Make(e.editorId))

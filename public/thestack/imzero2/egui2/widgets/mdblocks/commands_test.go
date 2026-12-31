@@ -50,7 +50,7 @@ func TestAnInsertedTableOpensAtItsFirstCell(t *testing.T) {
 	frame(e)
 	e.InsertBlock(blockType(t, "Table"))
 	frame(e)
-	if e.sub.kind != subTable || e.sub.tbl.focusR != 0 || e.sub.tbl.focusC != 0 {
+	if e.sub.kind != subKindTable || e.sub.tbl.focusR != 0 || e.sub.tbl.focusC != 0 {
 		t.Fatalf("%v at (%d, %d)", e.sub.kind, e.sub.tbl.focusR, e.sub.tbl.focusC)
 	}
 }

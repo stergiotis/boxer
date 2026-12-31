@@ -15,10 +15,10 @@ import (
 // CanFormat says a text is open for [Editor.Format] to act on: a text block
 // or a table's cell. CanSetHeading says a text block is.
 func (e *Editor) CanFormat() bool {
-	return e.editing && (e.sub.kind == subNone || e.sub.kind == subTable)
+	return e.editing && (e.sub.kind == subKindNone || e.sub.kind == subKindTable)
 }
 
-func (e *Editor) CanSetHeading() bool { return e.editing && e.sub.kind == subNone }
+func (e *Editor) CanSetHeading() bool { return e.editing && e.sub.kind == subKindNone }
 
 // Format wraps the selection in the open text in the markup name of
 // [mdline.Wraps], or inserts a placeholder in it.
@@ -27,7 +27,7 @@ func (e *Editor) Format(name string) {
 	if !ok || !e.CanFormat() {
 		return
 	}
-	if e.sub.kind == subNone {
+	if e.sub.kind == subKindNone {
 		lo, hi := c.UnpackCursorRange(e.bufCursor)
 		e.now(func() { e.insert(mdline.WrapSnippet(e.buf, w, lo, hi)) })
 		return

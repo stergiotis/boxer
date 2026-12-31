@@ -71,14 +71,14 @@ func resolveStack(s *stack) StackTrace {
 	return result
 }
 
-type stackTracer interface {
+type stackTracerI interface {
 	StackTrace() StackTrace
 }
-type unwrapableSingle interface {
+type unwrapableSingleI interface {
 	error
 	Unwrap() error
 }
-type unwrapableMulti interface {
+type unwrapableMultiI interface {
 	error
 	Unwrap() []error
 }
@@ -160,7 +160,7 @@ func (s *errorSet) add(err error) bool {
 // unwrapChildren returns the direct non-nil, non-self children of err.
 func unwrapChildren(err error) []error {
 	switch et := err.(type) {
-	case unwrapableMulti:
+	case unwrapableMultiI:
 		raw := et.Unwrap()
 		if len(raw) == 0 {
 			return nil
@@ -172,7 +172,7 @@ func unwrapChildren(err error) []error {
 			}
 		}
 		return out
-	case unwrapableSingle:
+	case unwrapableSingleI:
 		if child := et.Unwrap(); child != nil && !sameError(child, err) {
 			return []error{child}
 		}

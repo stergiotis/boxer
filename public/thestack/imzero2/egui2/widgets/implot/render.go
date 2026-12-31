@@ -654,15 +654,15 @@ func displaced(pl labelPlacement) bool {
 func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, areaH float32, colHex uint32, weight float32) {
 	st := p.st
 	switch s.kind {
-	case kindHeatmap:
+	case seriesKindHeatmap:
 		p.emitHeatmap(s, tr)
-	case kindDensity:
+	case seriesKindDensity:
 		seq := p.densSeq
 		p.densSeq++
 		p.emitDensity(s, seq, tr, areaX, areaY, areaW, areaH)
-	case kindLine:
+	case seriesKindLine:
 		p.emitLineWeighted(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
-	case kindScatter:
+	case seriesKindScatter:
 		n := min(len(s.xs), len(s.ys))
 		st.scratchX = st.scratchX[:0]
 		st.scratchY = st.scratchY[:0]
@@ -682,16 +682,16 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			m = m.Outline(color.Hex(colAreaBg), s.outline)
 		}
 		m.Send()
-	case kindScatterStyled:
+	case seriesKindScatterStyled:
 		p.emitScatterStyled(s, tr, colHex, weight)
-	case kindErrXY:
+	case seriesKindErrXY:
 		p.emitErrorBarsXY(s, tr, weight)
-	case kindEllipses:
+	case seriesKindEllipses:
 		p.emitEllipses(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
-	case kindBars, kindBarsH:
+	case seriesKindBars, seriesKindBarsH:
 		minXs, minYs, maxXs, maxYs, cols := barRects(s, tr, colHex)
 		c.PaintRectsFilled(minXs, minYs, maxXs, maxYs, color.ColorsFromU32(cols)).Send()
-	case kindShaded:
+	case seriesKindShaded:
 		// Per-segment convex quads: curve segment + its baseline mirror.
 		// A single whole-run polygon would be concave, which the painter's
 		// convex fill mis-tessellates (ADR-0149 SD6 records the deferred
@@ -716,7 +716,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			}
 		}
 		p.emitLineWeighted(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
-	case kindStairs:
+	case seriesKindStairs:
 		// Step-after: 2n-1 vertices per valid run, one polyline each.
 		n := min(len(s.xs), len(s.ys))
 		st.scratchX = st.scratchX[:0]
@@ -742,7 +742,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			st.scratchY = append(st.scratchY, py)
 		}
 		flush()
-	case kindStems:
+	case seriesKindStems:
 		n := min(len(s.xs), len(s.ys))
 		yref := s.yref
 		if tr.logY && yref <= 0 {
@@ -764,7 +764,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			st.scratchY = append(st.scratchY, py)
 		}
 		c.PaintMarkers(st.scratchX, st.scratchY, uint8(MarkerCircle), 3.0, color.Hex(colHex), weight).Send()
-	case kindInfV:
+	case seriesKindInfV:
 		for _, x := range s.xs {
 			if !tr.validX(x) {
 				continue
@@ -772,7 +772,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			px := tr.pxX(x)
 			p.emitStyledSegment(px, areaY, px, areaY+areaH, s.lineStyle, colHex, weight, areaX, areaY, areaW, areaH)
 		}
-	case kindInfH:
+	case seriesKindInfH:
 		for _, y := range s.ys {
 			if !tr.validY(y) {
 				continue
@@ -780,7 +780,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			py := tr.pxY(y)
 			p.emitStyledSegment(areaX, py, areaX+areaW, py, s.lineStyle, colHex, weight, areaX, areaY, areaW, areaH)
 		}
-	case kindErrV:
+	case seriesKindErrV:
 		// Whiskers default to the fixed error-bar foreground (upstream's
 		// ErrorBar style color), not the series color, so they read on
 		// top of the bars/lines they decorate; SetNextColor overrides.
@@ -808,7 +808,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			c.PaintLine(px-errCapPx, py0, px+errCapPx, py0, color.Hex(ec), weight).Send()
 			c.PaintLine(px-errCapPx, py1, px+errCapPx, py1, color.Hex(ec), weight).Send()
 		}
-	case kindErrH:
+	case seriesKindErrH:
 		ec := uint32(colErrorBar)
 		if s.colOk {
 			ec = s.colHex
@@ -833,7 +833,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			c.PaintLine(px0, py-errCapPx, px0, py+errCapPx, color.Hex(ec), weight).Send()
 			c.PaintLine(px1, py-errCapPx, px1, py+errCapPx, color.Hex(ec), weight).Send()
 		}
-	case kindShadedBetween:
+	case seriesKindShadedBetween:
 		// One quad per segment between the curves. A crossing segment
 		// renders its bowtie quad as-is, like upstream's two-curve
 		// shaded. An explicit SetNextColor is used verbatim (caller owns
@@ -854,7 +854,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 				c.PaintPolygonFilled(qx, qy, color.Hex(fill)).Send()
 			}
 		}
-	case kindDigital:
+	case seriesKindDigital:
 		// Digital channels pin to the plot-area bottom in pixel space and
 		// ignore the y axis entirely (upstream contract); visible channels
 		// stack upward in declaration order via the per-frame offset.
@@ -876,15 +876,15 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			c.PaintRectFilled(px0, base-h, px1, base, 0, color.Hex(colHex)).Send()
 		})
 		p.digitalOffset += chanMax + digitalBitGap
-	case kindPieSlice:
+	case seriesKindPieSlice:
 		p.emitPieSlice(s, tr, colHex)
-	case kindImage:
+	case seriesKindImage:
 		p.emitImage(s, tr)
-	case kindBoxes:
+	case seriesKindBoxes:
 		p.emitBoxes(s, tr)
-	case kindText:
+	case seriesKindText:
 		p.emitText(s, tr)
-	case kindCustom:
+	case seriesKindCustom:
 		// Caller-drawn item (custom.go): hand over this frame's transform
 		// and geometry; declaration order already put us at the right z.
 		if s.custom == nil {
@@ -920,7 +920,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 	}
 }
 
-// barRects projects a bars series (kindBars or kindBarsH) to pixel
+// barRects projects a bars series (seriesKindBars or seriesKindBarsH) to pixel
 // rectangles, one per drawable bar: the bar spans its position ± width/2 on
 // the position axis and the reference value (yref) to its value on the
 // value axis — x and y for vertical bars, y and x for horizontal ones. A
@@ -936,7 +936,7 @@ func barRects(s *seriesFrame, tr transform, colHex uint32) (minXs, minYs, maxXs,
 	maxYs = make([]float32, 0, n)
 	cols = make([]uint32, 0, n)
 	half := s.width / 2
-	horizontal := s.kind == kindBarsH
+	horizontal := s.kind == seriesKindBarsH
 	for i := range n {
 		if !tr.validPoint(s.xs[i], s.ys[i]) {
 			continue

@@ -21,24 +21,24 @@ import (
 type readStateE uint8
 
 const (
-	// readIdle — the source is not persisted, or nothing has been asked yet.
-	readIdle readStateE = iota
-	// readReading — a read is in flight, or about to start, and nothing held
+	// readStateIdle — the source is not persisted, or nothing has been asked yet.
+	readStateIdle readStateE = iota
+	// readStateReading — a read is in flight, or about to start, and nothing held
 	// is the wanted scope's: the first fill, or a changed case, window,
 	// filter or colouring.
-	readReading
-	// readRows, readEmpty, readFailed — settled: what is held is the wanted
+	readStateReading
+	// readStateRows, readStateEmpty, readStateFailed — settled: what is held is the wanted
 	// scope's; failed when the last read erred, the held rows staying on
 	// screen.
-	readRows
-	readEmpty
-	readFailed
-	// readRefreshing — the wanted scope's rows are held and a refill or an
+	readStateRows
+	readStateEmpty
+	readStateFailed
+	// readStateRefreshing — the wanted scope's rows are held and a refill or an
 	// extension is in flight.
-	readRefreshing
-	// readStopped — the person or an agent stopped the window's reads:
+	readStateRefreshing
+	// readStateStopped — the person or an agent stopped the window's reads:
 	// nothing starts until Refresh or a scope change.
-	readStopped
+	readStateStopped
 )
 
 var readStateNames = [...]string{"idle", "reading", "rows", "empty", "failed", "refreshing", "stopped"}
@@ -71,23 +71,23 @@ type readObservation struct {
 func observeReadState(o readObservation) (s readStateE) {
 	switch {
 	case !o.persisted:
-		s = readIdle
+		s = readStateIdle
 	case o.hold:
-		s = readStopped
+		s = readStateStopped
 	case o.running && o.filled && o.sameScope:
-		s = readRefreshing
+		s = readStateRefreshing
 	case o.running:
-		s = readReading
+		s = readStateReading
 	case o.failed:
-		s = readFailed
+		s = readStateFailed
 	case !o.filled:
-		s = readIdle
+		s = readStateIdle
 	case !o.sameScope:
-		s = readReading
+		s = readStateReading
 	case o.rows == 0:
-		s = readEmpty
+		s = readStateEmpty
 	default:
-		s = readRows
+		s = readStateRows
 	}
 	return
 }
@@ -108,31 +108,31 @@ func (inst *tableCache) observe(persisted bool, want scope) readObservation {
 // `reading` or `refreshing`, which is a skip of this graph, not a
 // contradiction of it.
 func newReadFSM() *fsmview.Machine[readStateE] {
-	m := fsmview.NewMachine(readIdle, 64, fsmview.MachineOptions[readStateE]{
+	m := fsmview.NewMachine(readStateIdle, 64, fsmview.MachineOptions[readStateE]{
 		Label:      func(s readStateE) string { return s.String() },
-		StateOrder: []readStateE{readIdle, readReading, readRows, readEmpty, readFailed, readRefreshing, readStopped},
+		StateOrder: []readStateE{readStateIdle, readStateReading, readStateRows, readStateEmpty, readStateFailed, readStateRefreshing, readStateStopped},
 		StateColor: readStateColor,
 	})
-	m.AddRule(readIdle, readReading).
-		AddRule(readReading, readRows, readEmpty, readFailed, readStopped).
-		AddRule(readRefreshing, readRows, readEmpty, readFailed, readStopped).
-		AddRule(readStopped, readReading, readRefreshing).
-		EdgeLabel(readIdle, readReading, "first fill").
-		EdgeLabel(readReading, readRows, "rows").
-		EdgeLabel(readReading, readEmpty, "0 rows").
-		EdgeLabel(readReading, readFailed, "error").
-		EdgeLabel(readReading, readStopped, "stop_read").
-		EdgeLabel(readRefreshing, readRows, "rows").
-		EdgeLabel(readRefreshing, readEmpty, "0 rows").
-		EdgeLabel(readRefreshing, readFailed, "error").
-		EdgeLabel(readRefreshing, readStopped, "stop_read").
-		EdgeLabel(readStopped, readReading, "scope change").
-		EdgeLabel(readStopped, readRefreshing, "Refresh")
-	for _, settled := range []readStateE{readRows, readEmpty, readFailed} {
-		m.AddRule(settled, readRefreshing, readReading, readStopped).
-			EdgeLabel(settled, readRefreshing, "interval · Refresh · the table's end").
-			EdgeLabel(settled, readReading, "scope change").
-			EdgeLabel(settled, readStopped, "stop_read")
+	m.AddRule(readStateIdle, readStateReading).
+		AddRule(readStateReading, readStateRows, readStateEmpty, readStateFailed, readStateStopped).
+		AddRule(readStateRefreshing, readStateRows, readStateEmpty, readStateFailed, readStateStopped).
+		AddRule(readStateStopped, readStateReading, readStateRefreshing).
+		EdgeLabel(readStateIdle, readStateReading, "first fill").
+		EdgeLabel(readStateReading, readStateRows, "rows").
+		EdgeLabel(readStateReading, readStateEmpty, "0 rows").
+		EdgeLabel(readStateReading, readStateFailed, "error").
+		EdgeLabel(readStateReading, readStateStopped, "stop_read").
+		EdgeLabel(readStateRefreshing, readStateRows, "rows").
+		EdgeLabel(readStateRefreshing, readStateEmpty, "0 rows").
+		EdgeLabel(readStateRefreshing, readStateFailed, "error").
+		EdgeLabel(readStateRefreshing, readStateStopped, "stop_read").
+		EdgeLabel(readStateStopped, readStateReading, "scope change").
+		EdgeLabel(readStateStopped, readStateRefreshing, "Refresh")
+	for _, settled := range []readStateE{readStateRows, readStateEmpty, readStateFailed} {
+		m.AddRule(settled, readStateRefreshing, readStateReading, readStateStopped).
+			EdgeLabel(settled, readStateRefreshing, "interval · Refresh · the table's end").
+			EdgeLabel(settled, readStateReading, "scope change").
+			EdgeLabel(settled, readStateStopped, "stop_read")
 	}
 	return m
 }
@@ -142,13 +142,13 @@ func newReadFSM() *fsmview.Machine[readStateE] {
 // idle and stopped.
 func readStateColor(s readStateE, _ bool) styletokens.RGBA8 {
 	switch s {
-	case readReading, readRefreshing:
+	case readStateReading, readStateRefreshing:
 		return styletokens.AccentDefault
-	case readRows:
+	case readStateRows:
 		return styletokens.SuccessDefault
-	case readEmpty:
+	case readStateEmpty:
 		return styletokens.WarningDefault
-	case readFailed:
+	case readStateFailed:
 		return styletokens.ErrorDefault
 	}
 	return styletokens.NeutralSubtle
@@ -157,13 +157,13 @@ func readStateColor(s readStateE, _ bool) styletokens.RGBA8 {
 // readStateTone is the chip's badge tone by state.
 func readStateTone(s readStateE) badge.ToneE {
 	switch s {
-	case readReading, readRefreshing:
+	case readStateReading, readStateRefreshing:
 		return badge.TonePrimary
-	case readRows:
+	case readStateRows:
 		return badge.ToneSuccess
-	case readEmpty:
+	case readStateEmpty:
 		return badge.ToneWarning
-	case readFailed:
+	case readStateFailed:
 		return badge.ToneError
 	}
 	return badge.ToneNeutral

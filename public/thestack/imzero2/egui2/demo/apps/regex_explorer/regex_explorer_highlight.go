@@ -121,7 +121,7 @@ type patternAnalysis struct {
 
 	state patternStateE
 	re    *regexp.Regexp
-	// err is the compile error when state is patternInvalid.
+	// err is the compile error when state is patternStateInvalid.
 	err error
 	// all is every match FindAll reports, zero-width ones included — the
 	// enumeration extractAllGroups shares, and the match_idx numbering of
@@ -151,15 +151,15 @@ func (inst *App) analysis() (a *patternAnalysis) {
 	inst.analysisGen++
 	*a = patternAnalysis{pattern: pattern, haystack: inst.haystack, computed: true, extractAllStop: -1}
 	if pattern == "" {
-		a.state = patternEmpty
+		a.state = patternStateEmpty
 		return
 	}
 	a.re, a.err = inst.getCompiledRegexp(pattern)
 	if a.err != nil {
-		a.state = patternInvalid
+		a.state = patternStateInvalid
 		return
 	}
-	a.state = patternValid
+	a.state = patternStateValid
 	// An empty haystack is analysed like any other: `^$` matches it, and
 	// the Functions tab asks ClickHouse about it.
 	a.all = a.re.FindAllStringSubmatchIndex(a.haystack, -1)
@@ -195,17 +195,17 @@ func subexpName(names []string, k int) (name string) {
 type patternStateE uint8
 
 const (
-	// patternEmpty — no pattern entered; nothing to dispatch, nothing to explain.
-	patternEmpty patternStateE = iota
-	// patternInvalid — entered but rejected, by Go's regexp or by ClickHouse,
+	// patternStateEmpty — no pattern entered; nothing to dispatch, nothing to explain.
+	patternStateEmpty patternStateE = iota
+	// patternStateInvalid — entered but rejected, by Go's regexp or by ClickHouse,
 	// under the current flags.
-	patternInvalid
-	// patternValid — compiles; queries may dispatch.
-	patternValid
-	// patternClickHouseOnly — rejected by Go's regexp and accepted by
+	patternStateInvalid
+	// patternStateValid — compiles; queries may dispatch.
+	patternStateValid
+	// patternStateClickHouseOnly — rejected by Go's regexp and accepted by
 	// ClickHouse, which reads a little more, `(?P<é>a)` or `\C`: ClickHouse's
 	// results are there, and no matches of the window's own.
-	patternClickHouseOnly
+	patternStateClickHouseOnly
 )
 
 // patternStanding is what is known of the pattern on screen from both
@@ -215,7 +215,7 @@ const (
 type patternStanding struct {
 	state patternStateE
 	// reason is why the pattern is not valid, for a line beside it, and full
-	// the whole message. For patternClickHouseOnly full is Go's error.
+	// the whole message. For patternStateClickHouseOnly full is Go's error.
 	reason, full string
 	// settled is whether ClickHouse has accepted or refused the pattern, and
 	// byClickHouse whether reason is its and not Go's.
@@ -231,16 +231,16 @@ func standingOf(a *patternAnalysis, v laneView[fnOutcome]) (s patternStanding) {
 	refused := isPatternRejection(v.Err)
 	s.settled = v.Fresh || refused
 	switch a.state {
-	case patternValid:
+	case patternStateValid:
 		if refused {
-			s.state, s.byClickHouse = patternInvalid, true
+			s.state, s.byClickHouse = patternStateInvalid, true
 			s.reason, s.full = refusalText(v.Err)
 			s.reason = "ClickHouse refuses this pattern: " + s.reason
 		}
-	case patternInvalid:
+	case patternStateInvalid:
 		s.reason, s.full = patternErrorText(a.err), compileErrorText(a.err)
 		if v.Fresh {
-			s.state, s.reason = patternClickHouseOnly, ""
+			s.state, s.reason = patternStateClickHouseOnly, ""
 		}
 	}
 	return
@@ -391,7 +391,7 @@ func matchSections(matches [][]int, textLen int) (styled []codeview.StyledSectio
 // pattern ClickHouse refuses has none.
 func (inst *App) markMatches(edit c.TextEditFluid) c.TextEditFluid {
 	a := inst.analysis()
-	if inst.standing().state != patternValid {
+	if inst.standing().state != patternStateValid {
 		return edit
 	}
 	m := &inst.marks

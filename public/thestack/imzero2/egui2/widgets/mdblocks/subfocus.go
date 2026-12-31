@@ -31,16 +31,16 @@ type fieldFocus struct {
 func (s *subState) focusAt(text string, at int) {
 	head := len(firstLine(text)) + 1
 	switch s.kind {
-	case subTable:
+	case subKindTable:
 		s.tbl.setFocus(s.tbl.cellAt(at))
-	case subCode:
+	case subKindCode:
 		s.focus = fieldFocus{field: codeBodyField, char: mdline.ByteToChar(s.codeBody, clampInt(at-head, 0, len(s.codeBody))), ok: true}
-	case subCallout:
+	case subKindCallout:
 		s.focus = fieldFocus{field: calloutBodyField, ok: true}
 		if at > 0 {
 			s.focus.char = mdline.ByteToChar(s.calBody, len(s.calBody))
 		}
-	case subImage:
+	case subKindImage:
 		first := s.imgAlt
 		if s.imgWiki {
 			first = s.imgTarget

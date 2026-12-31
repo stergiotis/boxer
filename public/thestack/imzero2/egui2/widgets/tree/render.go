@@ -777,29 +777,29 @@ func cellInset(density styletokens.DensityE) float32 {
 	return styletokens.PaddingTight(density)
 }
 
-// selectMode is how a click combines with the selection already there — the
+// selectModeE is how a click combines with the selection already there — the
 // three-way split every list control has.
-type selectMode uint8
+type selectModeE uint8
 
 const (
-	selectReplace selectMode = iota // plain click
-	selectToggle                    // ctrl / command click
-	selectExtend                    // shift click
+	selectModeReplace selectModeE = iota // plain click
+	selectModeToggle                     // ctrl / command click
+	selectModeExtend                     // shift click
 )
 
 // clickMode reads last frame's modifier keys, which is the right frame: the
 // click being handled is also last frame's, so the two describe the same
 // moment. Command rather than Ctrl alone so the shortcut follows the OS
 // convention on macOS.
-func clickMode() selectMode {
+func clickMode() selectModeE {
 	mods := c.CurrentApplicationState.StateManager.GetModifiers()
 	switch {
 	case mods.Command || mods.Ctrl:
-		return selectToggle
+		return selectModeToggle
 	case mods.Shift:
-		return selectExtend
+		return selectModeExtend
 	}
-	return selectReplace
+	return selectModeReplace
 }
 
 // applySelection resolves a click on rows[rowIdx] under mode.
@@ -807,12 +807,12 @@ func clickMode() selectMode {
 // Replace and toggle move the cursor; extend does not. A shift click leaves
 // the cursor on the anchor it extended from, so a second shift click
 // re-extends from that same row rather than walking the range along behind it.
-func applySelection(st *State, rows []Row, rowIdx int, mode selectMode) {
+func applySelection(st *State, rows []Row, rowIdx int, mode selectModeE) {
 	node := rows[rowIdx].Node
 	switch mode {
-	case selectToggle:
+	case selectModeToggle:
 		st.SetSelected(node, !st.IsSelected(node))
-	case selectExtend:
+	case selectModeExtend:
 		// A cursor that is no longer visible — its row collapsed away — has no
 		// anchor to extend from, so the click degrades to a plain one.
 		anchor := RowOf(rows, st.Cursor())

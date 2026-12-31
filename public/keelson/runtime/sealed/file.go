@@ -41,7 +41,7 @@ type File struct {
 	key []byte
 
 	mu        sync.Mutex
-	state     fileState
+	state     fileStateE
 	written   bool // Writer handed out
 	ct, plain int64
 	readers   int
@@ -49,12 +49,12 @@ type File struct {
 	timer     *time.Timer
 }
 
-type fileState uint8
+type fileStateE uint8
 
 const (
-	stateCreated fileState = iota // Writer not yet closed
-	stateSealed                   // readable
-	stateClosed                   // descriptor closed, key zeroed
+	fileStateCreated fileStateE = iota // Writer not yet closed
+	fileStateSealed                    // readable
+	fileStateClosed                    // descriptor closed, key zeroed
 )
 
 // Create allocates an unnamed file under [BaseDir] and mints its key.
@@ -86,7 +86,7 @@ func CreateIn(dir string) (inst *File, err error) {
 func (inst *File) Writer() (w *Writer, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	if inst.state != stateCreated || inst.written {
+	if inst.state != fileStateCreated || inst.written {
 		return nil, eh.Errorf("sealed: file already written")
 	}
 	w, err = newWriter(inst.f, inst.key, ChunkSize)
@@ -97,8 +97,8 @@ func (inst *File) Writer() (w *Writer, err error) {
 	w.onClose = func(ct, plain int64) {
 		inst.mu.Lock()
 		inst.ct, inst.plain = ct, plain
-		if inst.state == stateCreated {
-			inst.state = stateSealed
+		if inst.state == fileStateCreated {
+			inst.state = fileStateSealed
 		}
 		inst.mu.Unlock()
 	}
@@ -112,9 +112,9 @@ func (inst *File) Open() (r *Reader, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	switch inst.state {
-	case stateCreated:
+	case fileStateCreated:
 		return nil, eh.Errorf("sealed: file not sealed yet")
-	case stateClosed:
+	case fileStateClosed:
 		return nil, eh.Errorf("sealed: file is closed")
 	}
 	if inst.retiring {
@@ -132,7 +132,7 @@ func (inst *File) Open() (r *Reader, err error) {
 func (inst *File) readerClosed() {
 	inst.mu.Lock()
 	inst.readers--
-	closeNow := inst.retiring && inst.readers == 0 && inst.state != stateClosed
+	closeNow := inst.retiring && inst.readers == 0 && inst.state != fileStateClosed
 	inst.mu.Unlock()
 	if closeNow {
 		_ = inst.Close()
@@ -145,7 +145,7 @@ func (inst *File) readerClosed() {
 // ceiling of zero or less closes at once regardless of readers.
 func (inst *File) Retire(ceiling time.Duration) {
 	inst.mu.Lock()
-	if inst.state == stateClosed || inst.retiring {
+	if inst.state == fileStateClosed || inst.retiring {
 		inst.mu.Unlock()
 		return
 	}
@@ -165,11 +165,11 @@ func (inst *File) Retire(ceiling time.Duration) {
 // mid-flight.
 func (inst *File) Close() (err error) {
 	inst.mu.Lock()
-	if inst.state == stateClosed {
+	if inst.state == fileStateClosed {
 		inst.mu.Unlock()
 		return
 	}
-	inst.state = stateClosed
+	inst.state = fileStateClosed
 	if inst.timer != nil {
 		inst.timer.Stop()
 		inst.timer = nil
@@ -205,7 +205,7 @@ func (inst *File) Readers() (n int) {
 func (inst *File) Closed() (closed bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	return inst.state == stateClosed
+	return inst.state == fileStateClosed
 }
 
 // ciphertextAt exposes the raw sealed bytes to tests, which assert that

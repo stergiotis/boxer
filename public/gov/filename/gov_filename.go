@@ -28,7 +28,7 @@ const (
 )
 
 func (inst *Renamer) Run(ctx context.Context, root string) (err error) {
-	for path, errIter := range inst.walkGoFiles(root) {
+	for path, errIter := range walkGoFiles(root) {
 		if errIter != nil {
 			err = eh.Errorf("error during walk: %w", errIter)
 			return
@@ -46,7 +46,7 @@ func (inst *Renamer) Run(ctx context.Context, root string) (err error) {
 	return
 }
 
-func (inst *Renamer) walkGoFiles(root string) iter.Seq2[string, error] {
+func walkGoFiles(root string) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {

@@ -220,7 +220,7 @@ func (inst *Writer) sealChunk(plain []byte, final bool) (err error) {
 // decrements the open-reader count).
 type Reader struct {
 	ra        io.ReaderAt
-	aead      aeadOpener
+	aead      aeadOpenerI
 	aad       []byte
 	chunkSize int64
 	// nFull is the number of non-final chunks, finalPlain the final
@@ -239,9 +239,9 @@ type Reader struct {
 	closed  bool
 }
 
-// aeadOpener is the slice of cipher.AEAD the reader needs; narrowed so
+// aeadOpenerI is the slice of cipher.AEAD the reader needs; narrowed so
 // tests can fault-inject without a second key path.
-type aeadOpener interface {
+type aeadOpenerI interface {
 	Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, error)
 }
 

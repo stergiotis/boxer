@@ -233,7 +233,7 @@ func runPatternFnsBlocking(ctx context.Context, inst *App, haystack string, patt
 	}
 	fns := patternFns
 	if numGroups == 0 {
-		fns = fns[:len(fns)-1] // drop extractAllGroups — see fnExtractAllGroups
+		fns = fns[:len(fns)-1] // drop extractAllGroups — see chFnExtractAllGroups
 	}
 	const label = "pattern functions"
 	return runRecordBlocking(ctx, inst, label, buildFnsSQL(haystack, pattern, "", fns), func(rec arrow.RecordBatch) (out fnOutcome, err error) {
@@ -241,26 +241,26 @@ func runPatternFnsBlocking(ctx context.Context, inst *App, haystack string, patt
 			err = eb.Build().Int64("cols", rec.NumCols()).Int("want", len(fns)).Errorf("pattern functions: column count")
 			return
 		}
-		match, err := decodeUint8("match", rec.Column(int(fnMatch)))
+		match, err := decodeUint8("match", rec.Column(int(chFnMatch)))
 		if err != nil {
 			return
 		}
 		out.Match = match != 0
-		if out.Count, err = decodeUint64("countMatches", rec.Column(int(fnCountMatches))); err != nil {
+		if out.Count, err = decodeUint64("countMatches", rec.Column(int(chFnCountMatches))); err != nil {
 			return
 		}
-		if out.Extract, err = decodeString("extract", rec.Column(int(fnExtract))); err != nil {
+		if out.Extract, err = decodeString("extract", rec.Column(int(chFnExtract))); err != nil {
 			return
 		}
-		if out.RegexpExtract, err = decodeString("regexpExtract", rec.Column(int(fnRegexpExtract))); err != nil {
+		if out.RegexpExtract, err = decodeString("regexpExtract", rec.Column(int(chFnRegexpExtract))); err != nil {
 			return
 		}
-		if out.ExtractAll, err = decodeStrings("extractAll")(rec.Column(int(fnExtractAll))); err != nil {
+		if out.ExtractAll, err = decodeStrings("extractAll")(rec.Column(int(chFnExtractAll))); err != nil {
 			return
 		}
 		if numGroups > 0 {
 			out.YieldsGroups = true
-			out.Groups, err = decodeStringLists("extractAllGroups")(rec.Column(int(fnExtractAllGroups)))
+			out.Groups, err = decodeStringLists("extractAllGroups")(rec.Column(int(chFnExtractAllGroups)))
 		}
 		return
 	})
@@ -370,7 +370,7 @@ func (inst *App) reconcileQueries() {
 // refused, so that a refusal there is about the replacement.
 func (inst *App) reconcileSingle() {
 	a := inst.analysis()
-	if a.state == patternEmpty {
+	if a.state == patternStateEmpty {
 		inst.fnLane.reset()
 		inst.replaceLane.reset()
 		return
@@ -381,13 +381,13 @@ func (inst *App) reconcileSingle() {
 	// Read here, on the render thread, because it needs the compiled
 	// pattern — and because it decides whether extractAllGroups is legal.
 	numGroups := -1
-	if a.state == patternValid {
+	if a.state == patternStateValid {
 		numGroups = a.re.NumSubexp()
 	}
 	inst.fnLane.demand(inst.singleKey(), "regex_explorer.functions", func(ctx context.Context) (out fnOutcome, err error) {
 		return runPatternFnsBlocking(ctx, inst, haystack, pattern, numGroups)
 	})
-	if inst.standing().state == patternInvalid {
+	if inst.standing().state == patternStateInvalid {
 		inst.replaceLane.reset()
 		return
 	}

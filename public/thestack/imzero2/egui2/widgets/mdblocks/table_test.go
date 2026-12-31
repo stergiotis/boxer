@@ -140,7 +140,7 @@ func TestTableMenuOperationSplicesAndUndoesAsOne(t *testing.T) {
 	e := newTestEditor(t, "intro\n\n"+tableSrc+"\n")
 	e.FocusAt(10)
 	frame(e)
-	if e.sub.kind != subTable {
+	if e.sub.kind != subKindTable {
 		t.Fatal("no grid")
 	}
 	// a menu click lands as a recorded operation, applied next frame
@@ -154,7 +154,7 @@ func TestTableMenuOperationSplicesAndUndoesAsOne(t *testing.T) {
 	}
 	e.Undo()
 	frame(e)
-	if e.src != "intro\n\n"+tableSrc+"\n" || e.sub.kind != subTable || e.sub.tbl.rows[1][0] != "x" {
+	if e.src != "intro\n\n"+tableSrc+"\n" || e.sub.kind != subKindTable || e.sub.tbl.rows[1][0] != "x" {
 		t.Fatalf("undone: %q %v", e.src, e.sub.tbl.rows)
 	}
 }
@@ -389,15 +389,15 @@ func TestTableMenusReshape(t *testing.T) {
 		want       string
 		atR, atCol int
 	}{
-		{"ins-above", 1, 1, menuRow, "| a | b |\n| - | - |\n|  |  |\n| x | 2 |\n| y | 10 |", 1, 1},
-		{"ins-below", 0, 0, menuRow, "| a | b |\n| - | - |\n|  |  |\n| x | 2 |\n| y | 10 |", 1, 0},
-		{"move-down", 1, 0, menuRow, "| a | b |\n| - | - |\n| y | 10 |\n| x | 2 |", 2, 0},
-		{"del-row", 2, 1, menuRow, "| a | b |\n| - | - |\n| x | 2 |", 1, 1},
-		{"ins-left", 1, 1, menuColumn, "| a |  | b |\n| - | --- | - |\n| x |  | 2 |\n| y |  | 10 |", 1, 1},
-		{"move-right", 1, 0, menuColumn, "| b | a |\n| - | - |\n| 2 | x |\n| 10 | y |", 1, 1},
-		{"al-right", 1, 1, menuColumn, "| a | b |\n| - | --: |\n| x | 2 |\n| y | 10 |", 1, 1},
-		{"sort-desc", 1, 1, menuCell, "| a | b |\n| - | - |\n| y | 10 |\n| x | 2 |", 2, 1},
-		{"del-col", 1, 1, menuCell, "| a |\n| - |\n| x |\n| y |", 1, 0},
+		{"ins-above", 1, 1, tableMenuRow, "| a | b |\n| - | - |\n|  |  |\n| x | 2 |\n| y | 10 |", 1, 1},
+		{"ins-below", 0, 0, tableMenuRow, "| a | b |\n| - | - |\n|  |  |\n| x | 2 |\n| y | 10 |", 1, 0},
+		{"move-down", 1, 0, tableMenuRow, "| a | b |\n| - | - |\n| y | 10 |\n| x | 2 |", 2, 0},
+		{"del-row", 2, 1, tableMenuRow, "| a | b |\n| - | - |\n| x | 2 |", 1, 1},
+		{"ins-left", 1, 1, tableMenuColumn, "| a |  | b |\n| - | --- | - |\n| x |  | 2 |\n| y |  | 10 |", 1, 1},
+		{"move-right", 1, 0, tableMenuColumn, "| b | a |\n| - | - |\n| 2 | x |\n| 10 | y |", 1, 1},
+		{"al-right", 1, 1, tableMenuColumn, "| a | b |\n| - | --: |\n| x | 2 |\n| y | 10 |", 1, 1},
+		{"sort-desc", 1, 1, tableMenuCell, "| a | b |\n| - | - |\n| y | 10 |\n| x | 2 |", 2, 1},
+		{"del-col", 1, 1, tableMenuCell, "| a |\n| - |\n| x |\n| y |", 1, 0},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			e := newTestEditor(t, tableSrc)
@@ -416,7 +416,7 @@ func TestTableMenuKeys(t *testing.T) {
 	e.FocusAt(1)
 	frame(e)
 	e.sub.tbl.setFocus(0, 0, -1)
-	e.openTableMenu(menuRow, 0, 0)
+	e.openTableMenu(tableMenuRow, 0, 0)
 	keyAt := func(code keycodes.Code) bool { return e.applyMenuKey(c.CapturedKey{Code: code}) }
 	// The header's first item is refused, so Down lands on the second.
 	if !keyAt(keycodes.ArrowDown) || e.menu.sel != 1 {
@@ -429,11 +429,11 @@ func TestTableMenuKeys(t *testing.T) {
 	if len(e.sub.tbl.rows) != 4 {
 		t.Fatalf("%v", e.sub.tbl.rows)
 	}
-	e.openTableMenu(menuRow, 0, 0)
+	e.openTableMenu(tableMenuRow, 0, 0)
 	if keyAt(keycodes.Tab) || e.menu.open {
 		t.Fatal("another key closes the menu and goes to the cell")
 	}
-	e.openTableMenu(menuRow, 0, 0)
+	e.openTableMenu(tableMenuRow, 0, 0)
 	if !keyAt(keycodes.Escape) || e.menu.open || !e.editing {
 		t.Fatal("Escape closes the menu and stays in the table")
 	}

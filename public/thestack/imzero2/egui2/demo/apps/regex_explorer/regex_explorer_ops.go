@@ -50,7 +50,7 @@ const (
 )
 
 // tabNames spells the result tabs for operations, in resultTabE order.
-var tabNames = [...]string{tabMatches: "matches", tabFunctions: "functions", tabMulti: "multi", tabSyntax: "syntax"}
+var tabNames = [...]string{resultTabMatches: "matches", resultTabFunctions: "functions", resultTabMulti: "multi", resultTabSyntax: "syntax"}
 
 // modeNames spells the modes for operations, in modeE order.
 var modeNames = [...]string{modeRegex: "regex", modeAdvanced: "advanced"}
@@ -84,7 +84,7 @@ func takeOpsSnap(inst *App) (s opsSnap) {
 		analysis: *inst.analysis(),
 		standing: inst.standing(),
 	}
-	if s.analysis.state != patternEmpty {
+	if s.analysis.state != patternStateEmpty {
 		s.fnView = inst.fnLane.view(inst.singleKey())
 		s.repView = inst.replaceLane.view(inst.replaceKey())
 	}
@@ -250,14 +250,14 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 				CaseInsensitive: sn.caseInsensitive, Multiline: sn.multiline, DotAll: sn.dotAll,
 				EffectivePattern: sn.analysis.pattern,
 				PatternChecked:   sn.standing.settled,
-				ClickHouseOnly:   sn.standing.state == patternClickHouseOnly,
+				ClickHouseOnly:   sn.standing.state == patternStateClickHouseOnly,
 				Tab:              tabNames[sn.tab],
 				Mode:             modeNames[sn.mode],
 			}
 			switch sn.standing.state {
-			case patternInvalid:
+			case patternStateInvalid:
 				out.CompileError = sn.standing.full
-			case patternValid:
+			case patternStateValid:
 				out.Matches = len(sn.analysis.matches)
 			}
 			for _, sc := range showcaseCases {
@@ -336,7 +336,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		Reads:   allInputs, Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (out MatchesResult, err error) {
 			out.ExtractAllStop = -1
-			if sn.standing.state == patternValid {
+			if sn.standing.state == patternStateValid {
 				out = matchesResult(&sn.analysis)
 			}
 			return
@@ -430,17 +430,17 @@ func matchesResult(a *patternAnalysis) (out MatchesResult) {
 func functionsResult(sn *opsSnap) (out FunctionsResult) {
 	a := &sn.analysis
 	switch sn.standing.state {
-	case patternEmpty:
+	case patternStateEmpty:
 		return
-	case patternInvalid:
+	case patternStateInvalid:
 		// What only this window's engine refuses, ClickHouse may accept yet.
-		out.Pending = a.state == patternInvalid && !sn.standing.settled && sn.fnView.Err == nil
+		out.Pending = a.state == patternStateInvalid && !sn.standing.settled && sn.fnView.Err == nil
 		return
 	}
 	out.Valid = true
 	predicted := expectedOutcome(a, sn.fnView)
 	for _, fn := range patternFns {
-		if fn == fnExtractAllGroups && !predicted.YieldsGroups {
+		if fn == chFnExtractAllGroups && !predicted.YieldsGroups {
 			continue
 		}
 		row := FunctionRow{Function: fn.name(), SQL: fn.expr(a.pattern, sn.replacement)}

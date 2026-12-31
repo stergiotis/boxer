@@ -139,7 +139,7 @@ func (p *Plot) DensityScatter(label string, xs []float64, ys []float64, opts Den
 		}
 	}
 	p.series = append(p.series, seriesFrame{
-		kind:   kindDensity,
+		kind:   seriesKindDensity,
 		label:  label,
 		xs:     xs[:n],
 		ys:     ys[:n],

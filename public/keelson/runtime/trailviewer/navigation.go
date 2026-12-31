@@ -226,14 +226,14 @@ func rangeOf(t *timescrubber.Transport, n int) (r bandRange) {
 type bandActionE uint8
 
 const (
-	bandNothing bandActionE = iota
-	// bandMirror writes the window onto the band: the host's turn.
-	bandMirror
-	// bandCommitRange makes the band's range the window: the person's turn.
-	bandCommitRange
-	// bandCommitContext makes the context extent the window: the person
+	bandActionNothing bandActionE = iota
+	// bandActionMirror writes the window onto the band: the host's turn.
+	bandActionMirror
+	// bandActionCommitRange makes the band's range the window: the person's turn.
+	bandActionCommitRange
+	// bandActionCommitContext makes the context extent the window: the person
 	// cleared the range.
-	bandCommitContext
+	bandActionCommitContext
 )
 
 // decideBand is the rule that keeps the band and the window one value
@@ -245,17 +245,17 @@ const (
 func decideBand(dragging bool, cur, mirrored bandRange, changed bool) bandActionE {
 	switch {
 	case dragging:
-		return bandNothing
+		return bandActionNothing
 	case changed:
-		return bandMirror
+		return bandActionMirror
 	case cur == mirrored:
-		return bandNothing
+		return bandActionNothing
 	case cur.on:
-		return bandCommitRange
+		return bandActionCommitRange
 	case mirrored.on:
-		return bandCommitContext
+		return bandActionCommitContext
 	}
-	return bandNothing
+	return bandActionNothing
 }
 
 // --- the navigation row ---

@@ -8,11 +8,11 @@ import (
 type hitKindE uint8
 
 const (
-	hitNone hitKindE = iota
-	hitAnnotation
-	hitInterval
-	hitBucket
-	hitLane
+	hitKindNone hitKindE = iota
+	hitKindAnnotation
+	hitKindInterval
+	hitKindBucket
+	hitKindLane
 )
 
 // hit is what lies under a point of the canvas. Click, tooltip and hover
@@ -42,22 +42,22 @@ func (inst *Timeline) hitAt(tm layout.TickMap, fl flagLayout, vl verticalLayout,
 			a = dashNear(fl, x, annotationDashHitPx)
 		}
 		if a != nil {
-			return hit{kind: hitAnnotation, annotation: a}
+			return hit{kind: hitKindAnnotation, annotation: a}
 		}
 		if ev, _ := inst.hitTestInterval(tm, vl, x, y); ev != nil {
-			return hit{kind: hitInterval, interval: ev}
+			return hit{kind: hitKindInterval, interval: ev}
 		}
 		if inst.rugReserved() && y >= vl.rugTopY && y <= vl.rugTopY+inst.visuals.RugStripH {
 			if b, scale, ok := inst.hitTestRugBucket(tm, x); ok {
-				return hit{kind: hitBucket, bucket: b, scaleMS: scale}
+				return hit{kind: hitKindBucket, bucket: b, scaleMS: scale}
 			}
 		}
 		if a = dashNear(fl, x, annotationHitCorridorPx); a != nil {
-			return hit{kind: hitAnnotation, annotation: a}
+			return hit{kind: hitKindAnnotation, annotation: a}
 		}
 	}
 	if idx, ok := inst.hitTestLane(vl, y); ok {
-		return hit{kind: hitLane, lane: idx}
+		return hit{kind: hitKindLane, lane: idx}
 	}
 	return
 }
@@ -76,7 +76,7 @@ const maxNamedMarks = 200
 func (inst *Timeline) declareRegions(tm layout.TickMap, fl flagLayout, vl verticalLayout, h hit, hovering bool, hoverX float32) {
 	ids := inst.ids
 	left := maxNamedMarks
-	if hovering && (h.kind == hitNone || h.kind == hitLane) && hoverX >= vl.axisStartPx {
+	if hovering && (h.kind == hitKindNone || h.kind == hitKindLane) && hoverX >= vl.axisStartPx {
 		if band, ok := inst.hitTestBackgroundBand(tm, hoverX); ok && band.Label != "" {
 			if x0, x1, ok := vl.clipToAxis(float32(tm.MapMSToX(band.FromMS)), float32(tm.MapMSToX(band.ToMS))); ok {
 				t := inst.bandText(band)
@@ -84,7 +84,7 @@ func (inst *Timeline) declareRegions(tm layout.TickMap, fl flagLayout, vl vertic
 			}
 		}
 	}
-	if hovering && h.kind == hitBucket {
+	if hovering && h.kind == hitKindBucket {
 		x0 := float32(tm.MapMSToX(h.bucket.StartMS))
 		x1 := max(float32(tm.MapMSToX(h.bucket.StartMS+h.scaleMS)), x0+1)
 		t := inst.bucketText(h.bucket, h.scaleMS)
@@ -120,7 +120,7 @@ func (inst *Timeline) declareRegions(tm layout.TickMap, fl flagLayout, vl vertic
 					break lanes
 				}
 				left--
-				if h.kind == hitInterval && h.interval == ev {
+				if h.kind == hitKindInterval && h.interval == ev {
 					// A thin bar is hit from beside it, too.
 					named = true
 					x0, x1 = min(x0, hoverX-1), max(x1, hoverX+1)
@@ -148,11 +148,11 @@ func (inst *Timeline) declareRegions(tm layout.TickMap, fl flagLayout, vl vertic
 		return
 	}
 	switch {
-	case h.kind == hitAnnotation:
+	case h.kind == hitKindAnnotation:
 		t := inst.annotationWords.get(h.annotation, inst.annotationText)
 		c.PaintHitRect(ids.PrepareStr("dash"), hoverX-annotationDashHitPx, vl.topReserved, hoverX+annotationDashHitPx, vl.axisBaselineY).
 			Label(t.name).Tooltip(t.tip).Send()
-	case h.kind == hitInterval && !named:
+	case h.kind == hitKindInterval && !named:
 		if x0, x1, ok := inst.barExtent(tm, vl, h.interval); ok {
 			t := inst.intervalWords.get(h.interval, inst.intervalText)
 			c.PaintHitRect(ids.PrepareStr("bar"), x0, vl.laneBaseY, x1, vl.laneBaseY+vl.laneAreaH).Label(t.name).Tooltip(t.tip).Send()

@@ -81,7 +81,7 @@ func (p *Plot) Heatmap(label string, values []float64, rows int, cols int, cm *c
 		p.fitY(y0)
 		p.fitY(y1)
 	}
-	p.series = append(p.series, seriesFrame{kind: kindHeatmap, label: label,
+	p.series = append(p.series, seriesFrame{kind: seriesKindHeatmap, label: label,
 		xAxis: p.activeXAxis(), yAxis: p.activeYAxis(), slot: p.assignSlot(label),
 		heat: &heatFrame{values: values, rows: rows, cols: cols, cm: cm, x0: x0, y0: y0, x1: x1, y1: y1}})
 	return p

@@ -251,7 +251,7 @@ func sweepPools(now uint64) {
 // horizontal bars), neg/pos for error bars. slot is the palette slot assigned per label in
 // first-declaration order.
 type seriesFrame struct {
-	kind      seriesKind
+	kind      seriesKindE
 	label     string
 	xs, ys    []float64
 	neg, pos  []float64
@@ -282,7 +282,7 @@ type seriesFrame struct {
 	scatter  *ScatterOptions
 	errXY    *errXYFrame
 	ellipses []EllipseSpec
-	// custom is the kindCustom draw closure (custom.go); unclipped lifts
+	// custom is the seriesKindCustom draw closure (custom.go); unclipped lifts
 	// the plot-area clip around its call.
 	custom    func(DrawCtx)
 	unclipped bool
@@ -1284,7 +1284,7 @@ func (p *Plot) warnIfEmitting(fn string) bool {
 // split the line, as in ImPlot. Data is not copied — the slices must stay
 // valid until End.
 func (p *Plot) Line(label string, xs []float64, ys []float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindLine, label: label, xs: xs, ys: ys}, true, true)
+	p.addSeries(seriesFrame{kind: seriesKindLine, label: label, xs: xs, ys: ys}, true, true)
 	return p
 }
 
@@ -1424,11 +1424,11 @@ func legendGlyph(series []seriesFrame, label string) (glyph legend.GlyphE, marke
 			continue
 		}
 		switch series[i].kind {
-		case kindErrV, kindErrH:
+		case seriesKindErrV, seriesKindErrH:
 			glyph = legend.GlyphLine
-		case kindLine, kindStairs, kindInfV, kindInfH:
+		case seriesKindLine, seriesKindStairs, seriesKindInfV, seriesKindInfH:
 			return legend.GlyphLine, 0
-		case kindScatter:
+		case seriesKindScatter:
 			return legend.GlyphMarker, series[i].marker
 		default:
 			return legend.GlyphSwatch, 0

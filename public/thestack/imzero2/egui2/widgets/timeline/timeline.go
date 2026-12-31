@@ -1327,7 +1327,7 @@ func (inst *Timeline) renderBody() {
 	if hovering {
 		h = inst.hitAt(tm, fl, vl, cp.HoverX, cp.HoverY)
 		// Left of the axis only the lane names are a target.
-		if cp.Clicked && (onAxis || h.kind == hitLane) {
+		if cp.Clicked && (onAxis || h.kind == hitKindLane) {
 			inst.dispatchClick(tm, fl, vl, cp.HoverX, cp.HoverY)
 		}
 	}
@@ -1402,20 +1402,20 @@ func (inst *Timeline) dispatchClick(tm layout.TickMap, fl flagLayout, vl vertica
 	was, h := inst.selection, inst.hitAt(tm, fl, vl, cursorX, cursorY)
 	inst.selection = SelectionInfo{}
 	switch h.kind {
-	case hitAnnotation:
+	case hitKindAnnotation:
 		if was.Kind != SelectionAnnotation || was.Annotation != h.annotation {
 			inst.selection = SelectionInfo{Kind: SelectionAnnotation, Annotation: h.annotation}
 		}
-	case hitInterval:
+	case hitKindInterval:
 		if was.Kind != SelectionInterval || was.Interval != h.interval {
 			inst.selection = SelectionInfo{Kind: SelectionInterval, Interval: h.interval}
 		}
-	case hitBucket:
+	case hitKindBucket:
 		if was.Kind != SelectionBucket || was.Bucket == nil || was.Bucket.StartMS != h.bucket.StartMS {
 			bucket := h.bucket
 			inst.selection = SelectionInfo{Kind: SelectionBucket, Bucket: &bucket}
 		}
-	case hitLane:
+	case hitKindLane:
 		if was.Kind != SelectionLane || !inst.sameLane(inst.selLane, h.lane) {
 			inst.selection = SelectionInfo{Kind: SelectionLane}
 			inst.selLane = laneRef{hint: inst.laneAssn.Lanes[h.lane].Hint, index: h.lane}
@@ -1554,7 +1554,7 @@ func (inst *Timeline) paintLaneLabels(vl verticalLayout, h hit) {
 			continue
 		}
 		col := inst.visuals.TickLabelColor
-		if int32(laneIdx) == strong || h.kind == hitLane && int32(laneIdx) == h.lane {
+		if int32(laneIdx) == strong || h.kind == hitKindLane && int32(laneIdx) == h.lane {
 			col = inst.visuals.RolloverColor
 		}
 		y := vl.laneBaseY + float32(laneIdx)*(inst.visuals.LaneHeight+inst.visuals.LaneGap) + inst.visuals.LaneHeight/2
@@ -1826,7 +1826,7 @@ func (inst *Timeline) paintLanes(tm layout.TickMap, vl verticalLayout, h hit) {
 			switch {
 			case inst.selection.Kind == SelectionInterval && inst.selection.Interval == ev:
 				selected = outline{x0, y0, x1, y1}
-			case h.kind == hitInterval && h.interval == ev:
+			case h.kind == hitKindInterval && h.interval == ev:
 				hovered = outline{x0, y0, x1, y1}
 			}
 		}
@@ -2153,7 +2153,7 @@ func (inst *Timeline) paintAnnotations(fl flagLayout, vl verticalLayout, h hit) 
 		switch {
 		case inst.selection.Kind == SelectionAnnotation && inst.selection.Annotation == a:
 			margin = annotationSelectionInsetPx
-		case h.kind == hitAnnotation && h.annotation == a:
+		case h.kind == hitKindAnnotation && h.annotation == a:
 			margin = hoverStrokeWidthPx
 		}
 		if margin > 0 {

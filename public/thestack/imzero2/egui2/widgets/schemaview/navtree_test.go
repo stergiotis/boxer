@@ -80,11 +80,11 @@ func TestBuildNavSelections(t *testing.T) {
 
 	assert.Equal(t, selection{}, m.navNodes[0].sel,
 		"a plain item-type names a grouping, not a schema object, so it selects nothing")
-	assert.Equal(t, selection{kind: selPlainColumn, plainCol: 1}, m.navNodes[2].sel)
-	assert.Equal(t, selection{kind: selSection, section: 0}, m.navNodes[3].sel,
+	assert.Equal(t, selection{kind: selKindPlainColumn, plainCol: 1}, m.navNodes[2].sel)
+	assert.Equal(t, selection{kind: selKindSection, section: 0}, m.navNodes[3].sel,
 		"a tagged section's own row selects the section — what the '· properties' child did before")
-	assert.Equal(t, selection{kind: selSectionColumn, section: 0, col: 0}, m.navNodes[4].sel)
-	assert.Equal(t, selection{kind: selSection, section: 1}, m.navNodes[5].sel,
+	assert.Equal(t, selection{kind: selKindSectionColumn, section: 0, col: 0}, m.navNodes[4].sel)
+	assert.Equal(t, selection{kind: selKindSection, section: 1}, m.navNodes[5].sel,
 		"a value-less section is reachable the same way as any other")
 }
 
@@ -131,7 +131,7 @@ func TestNavStateSurvivesAFilterRenumberingTheNodes(t *testing.T) {
 	// Close the tagged section and select its column, then narrow the filter
 	// so the plain item-type disappears and every node index shifts.
 	m.navState.SetExpanded(3, false)
-	m.sel = selection{kind: selSectionColumn, section: 0, col: 0}
+	m.sel = selection{kind: selKindSectionColumn, section: 0, col: 0}
 
 	m.filter = "readings"
 	m.buildNav()
@@ -150,12 +150,12 @@ func TestApplyNavTurnsAClickIntoASelectionOrAToggle(t *testing.T) {
 
 	// A click on a column selects it.
 	m.applyNav(tree.Result{Clicked: 4, Activated: -1, Toggled: -1})
-	assert.Equal(t, selection{kind: selSectionColumn, section: 0, col: 0}, m.sel)
+	assert.Equal(t, selection{kind: selKindSectionColumn, section: 0, col: 0}, m.sel)
 
 	// A click on a plain item-type header leaves the selection where it was
 	// and closes the header instead, since it has no detail to show.
 	m.applyNav(tree.Result{Clicked: 0, Activated: -1, Toggled: -1})
-	assert.Equal(t, selection{kind: selSectionColumn, section: 0, col: 0}, m.sel)
+	assert.Equal(t, selection{kind: selKindSectionColumn, section: 0, col: 0}, m.sel)
 	assert.False(t, m.navState.IsExpanded(0))
 
 	// The same click while the widget also toggled that row is the second half

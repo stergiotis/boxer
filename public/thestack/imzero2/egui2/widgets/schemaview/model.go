@@ -8,15 +8,15 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/tree"
 )
 
-// selKind discriminates what the navigator selection points at, so the
+// selKindE discriminates what the navigator selection points at, so the
 // detail pane can render the matching shape.
-type selKind uint8
+type selKindE uint8
 
 const (
-	selNone          selKind = iota
-	selPlainColumn           // a plain value column (indexed by plainCol)
-	selSection               // a tagged section as a whole (indexed by section)
-	selSectionColumn         // a value column inside a tagged section (section + col)
+	selKindNone          selKindE = iota
+	selKindPlainColumn            // a plain value column (indexed by plainCol)
+	selKindSection                // a tagged section as a whole (indexed by section)
+	selKindSectionColumn          // a value column inside a tagged section (section + col)
 )
 
 // selection identifies the tree node whose detail the right pane shows.
@@ -24,10 +24,10 @@ const (
 // TableDesc is stable, which it is — a different Input.Table pointer resets
 // the selection ([State.bind]).
 type selection struct {
-	kind     selKind
-	plainCol int // index into PlainValues* (selPlainColumn)
-	section  int // index into TaggedValuesSections (selSection / selSectionColumn)
-	col      int // index into a section's ValueColumn* (selSectionColumn)
+	kind     selKindE
+	plainCol int // index into PlainValues* (selKindPlainColumn)
+	section  int // index into TaggedValuesSections (selKindSection / selKindSectionColumn)
+	col      int // index into a section's ValueColumn* (selKindSectionColumn)
 }
 
 // State is the host-owned UI state of one inspector (ADR-0267 W9): the
@@ -104,13 +104,13 @@ func defaultSelection(t *common.TableDesc) selection {
 		return selection{}
 	}
 	if len(t.PlainColumns) > 0 {
-		return selection{kind: selPlainColumn, plainCol: 0}
+		return selection{kind: selKindPlainColumn, plainCol: 0}
 	}
 	if len(t.TaggedValuesSections) > 0 {
 		if len(t.TaggedValuesSections[0].Columns) > 0 {
-			return selection{kind: selSectionColumn, section: 0, col: 0}
+			return selection{kind: selKindSectionColumn, section: 0, col: 0}
 		}
-		return selection{kind: selSection, section: 0}
+		return selection{kind: selKindSection, section: 0}
 	}
 	return selection{}
 }

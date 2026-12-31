@@ -92,16 +92,16 @@ const mintItem = "item:oq"
 // plainChannel is the channel the LW_GET family reads a value through.
 const plainChannel = "chan:low-card-ref"
 
-// readShape is how a column is read off its section.
-type readShape uint8
+// readShapeE is how a column is read off its section.
+type readShapeE uint8
 
 const (
-	// scalar reads a section holding one value per attribute.
-	scalar readShape = iota
-	// first reads the single value of a `unit` field on an array section.
-	first
-	// list reads every value of an attribute on an array section.
-	list
+	// readShapeScalar reads a section holding one value per attribute.
+	readShapeScalar readShapeE = iota
+	// readShapeFirst reads the single value of a `unit` field on an array section.
+	readShapeFirst
+	// readShapeList reads every value of an attribute on an array section.
+	readShapeList
 )
 
 // column is one projected attribute: its logical name, the section and
@@ -110,72 +110,72 @@ type column struct {
 	name    string
 	section string
 	memb    string
-	shape   readShape
+	shape   readShapeE
 	ctype   string
 }
 
 // runColumns follow agentrunstore.Run: one section per attribute.
 var runColumns = []column{
-	{"cell", "runCell", "agentrunCell", scalar, "s"},
-	{"conversation", "runConversation", "agentrunConversation", scalar, "s"},
-	{"owner-app", "runOwnerApp", "runtimeApp", scalar, "s"},
-	{"coordinator", "runCoordinator", "agentrunCoordinator", scalar, "s"},
-	{"state", "runState", "agentrunState", scalar, "s"},
-	{"fingerprint", "runFingerprint", "agentrunFingerprint", scalar, "s"},
-	{"build", "runBuild", "agentrunBuild", scalar, "s"},
-	{"profile", "runProfile", "agentrunProfile", scalar, "s"},
-	{"label-level", "runLabelLevel", "agentrunLabelLevel", scalar, "u32"},
-	{"label-tier", "runLabelTier", "agentrunLabelTier", scalar, "u32"},
-	{"label-exposure", "runLabelExposure", "agentrunLabelExposure", scalar, "s"},
-	{"label-origin", "runLabelOrigin", "agentrunLabelOrigin", scalar, "s"},
-	{"created", "runCreated", "agentrunCreated", scalar, "z64"},
-	{"last-ordinal", "runLastOrdinal", "agentrunLastOrdinal", scalar, "u32"},
-	{"closed", "runClosed", "agentrunClosed", scalar, "z64"},
-	{"digest", "runDigest", "agentrunDigest", scalar, "s"},
-	{"head", "runHead", "agentrunHead", scalar, "s"},
-	{"version", "runVersion", "agentrunVersion", scalar, "u32"},
-	{"deleted-by", "runDeletedBy", "agentrunDeletedBy", scalar, "s"},
-	{"deleted-at", "runDeletedAt", "agentrunDeletedAt", scalar, "z64"},
-	{"holder", "runHolder", "agentrunHolder", scalar, "s"},
-	{"epoch", "runEpoch", "agentrunEpoch", scalar, "u32"},
+	{"cell", "runCell", "agentrunCell", readShapeScalar, "s"},
+	{"conversation", "runConversation", "agentrunConversation", readShapeScalar, "s"},
+	{"owner-app", "runOwnerApp", "runtimeApp", readShapeScalar, "s"},
+	{"coordinator", "runCoordinator", "agentrunCoordinator", readShapeScalar, "s"},
+	{"state", "runState", "agentrunState", readShapeScalar, "s"},
+	{"fingerprint", "runFingerprint", "agentrunFingerprint", readShapeScalar, "s"},
+	{"build", "runBuild", "agentrunBuild", readShapeScalar, "s"},
+	{"profile", "runProfile", "agentrunProfile", readShapeScalar, "s"},
+	{"label-level", "runLabelLevel", "agentrunLabelLevel", readShapeScalar, "u32"},
+	{"label-tier", "runLabelTier", "agentrunLabelTier", readShapeScalar, "u32"},
+	{"label-exposure", "runLabelExposure", "agentrunLabelExposure", readShapeScalar, "s"},
+	{"label-origin", "runLabelOrigin", "agentrunLabelOrigin", readShapeScalar, "s"},
+	{"created", "runCreated", "agentrunCreated", readShapeScalar, "z64"},
+	{"last-ordinal", "runLastOrdinal", "agentrunLastOrdinal", readShapeScalar, "u32"},
+	{"closed", "runClosed", "agentrunClosed", readShapeScalar, "z64"},
+	{"digest", "runDigest", "agentrunDigest", readShapeScalar, "s"},
+	{"head", "runHead", "agentrunHead", readShapeScalar, "s"},
+	{"version", "runVersion", "agentrunVersion", readShapeScalar, "u32"},
+	{"deleted-by", "runDeletedBy", "agentrunDeletedBy", readShapeScalar, "s"},
+	{"deleted-at", "runDeletedAt", "agentrunDeletedAt", readShapeScalar, "z64"},
+	{"holder", "runHolder", "agentrunHolder", readShapeScalar, "s"},
+	{"epoch", "runEpoch", "agentrunEpoch", readShapeScalar, "u32"},
 	// A sub-run's parent (ADR-0412 (proposed) §SD2): zero and empty on
 	// every other run.
-	{"parent-run", "runParentRun", "agentrunParentRun", scalar, "u64"},
-	{"parent-key", "runParentKey", "agentrunParentKey", scalar, "s"},
+	{"parent-run", "runParentRun", "agentrunParentRun", readShapeScalar, "u64"},
+	{"parent-key", "runParentKey", "agentrunParentKey", readShapeScalar, "s"},
 }
 
 // entryColumns follow agentrunstore.Entry: the ledger's metadata on the
 // facts data sections, `unit` fields read as first.
 var entryColumns = []column{
-	{"at", "timeArray", "agentrunEntryAt", first, "z64"},
-	{"kind", "symbol", "agentrunEntryKind", scalar, "s"},
-	{"key", "stringArray", "agentrunEntryKey", first, "s"},
-	{"role", "symbol", "agentrunEntryRole", scalar, "s"},
-	{"entry-id", "u64Array", "agentrunEntryId", first, "u64"},
-	{"name", "stringArray", "agentrunEntryName", first, "s"},
-	{"book", "symbol", "agentrunEntryBook", scalar, "s"},
-	{"form", "symbol", "agentrunEntryForm", scalar, "s"},
-	{"target", "u32Array", "agentrunEntryTarget", first, "u32"},
-	{"from", "u32Array", "agentrunEntryFrom", first, "u32"},
-	{"effect", "symbol", "agentrunEntryEffect", scalar, "s"},
-	{"turn", "symbol", "agentrunEntryTurn", scalar, "s"},
-	{"label-level", "u8Array", "agentrunEntryLabelLevel", first, "u8"},
-	{"label-tier", "u8Array", "agentrunEntryLabelTier", first, "u8"},
-	{"label-exposure", "symbolArray", "agentrunEntryLabelExposure", list, "sh"},
-	{"label-origin", "symbolArray", "agentrunEntryLabelOrigin", list, "sh"},
-	{"writer-run", "u64Array", "agentrunEntryWriterRun", first, "u64"},
-	{"writer-turn", "symbol", "agentrunEntryWriterTurn", scalar, "s"},
-	{"writer-ordinal", "u32Array", "agentrunEntryWriterOrdinal", first, "u32"},
-	{"parent", "u32Array", "agentrunEntryParent", first, "u32"},
-	{"attachment-media-types", "symbolArray", "agentrunEntryAttachmentMediaTypes", list, "sh"},
+	{"at", "timeArray", "agentrunEntryAt", readShapeFirst, "z64"},
+	{"kind", "symbol", "agentrunEntryKind", readShapeScalar, "s"},
+	{"key", "stringArray", "agentrunEntryKey", readShapeFirst, "s"},
+	{"role", "symbol", "agentrunEntryRole", readShapeScalar, "s"},
+	{"entry-id", "u64Array", "agentrunEntryId", readShapeFirst, "u64"},
+	{"name", "stringArray", "agentrunEntryName", readShapeFirst, "s"},
+	{"book", "symbol", "agentrunEntryBook", readShapeScalar, "s"},
+	{"form", "symbol", "agentrunEntryForm", readShapeScalar, "s"},
+	{"target", "u32Array", "agentrunEntryTarget", readShapeFirst, "u32"},
+	{"from", "u32Array", "agentrunEntryFrom", readShapeFirst, "u32"},
+	{"effect", "symbol", "agentrunEntryEffect", readShapeScalar, "s"},
+	{"turn", "symbol", "agentrunEntryTurn", readShapeScalar, "s"},
+	{"label-level", "u8Array", "agentrunEntryLabelLevel", readShapeFirst, "u8"},
+	{"label-tier", "u8Array", "agentrunEntryLabelTier", readShapeFirst, "u8"},
+	{"label-exposure", "symbolArray", "agentrunEntryLabelExposure", readShapeList, "sh"},
+	{"label-origin", "symbolArray", "agentrunEntryLabelOrigin", readShapeList, "sh"},
+	{"writer-run", "u64Array", "agentrunEntryWriterRun", readShapeFirst, "u64"},
+	{"writer-turn", "symbol", "agentrunEntryWriterTurn", readShapeScalar, "s"},
+	{"writer-ordinal", "u32Array", "agentrunEntryWriterOrdinal", readShapeFirst, "u32"},
+	{"parent", "u32Array", "agentrunEntryParent", readShapeFirst, "u32"},
+	{"attachment-media-types", "symbolArray", "agentrunEntryAttachmentMediaTypes", readShapeList, "sh"},
 }
 
 // read renders a column's read expression, authored.
 func read(c column) (expr string) {
 	switch c.shape {
-	case scalar:
+	case readShapeScalar:
 		return fmt.Sprintf("LW_GET('%s', '%s', '%s')", c.section, c.memb, plainChannel)
-	case first:
+	case readShapeFirst:
 		return fmt.Sprintf("arrayElement(LW_GET_LIST('%s', '%s', '%s'), 1)", c.section, c.memb, plainChannel)
 	}
 	return fmt.Sprintf("LW_GET_LIST('%s', '%s', '%s')", c.section, c.memb, plainChannel)

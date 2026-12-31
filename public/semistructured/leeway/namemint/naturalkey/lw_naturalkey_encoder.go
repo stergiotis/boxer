@@ -54,7 +54,7 @@ func NewEncoder() *Encoder {
 		bufCbor: bufCbor,
 		bufJson: bufJson,
 		errs:    make([]error, 0, 8),
-		state:   encoderStateInitial,
+		state:   naturalKeyEncoderStateInitial,
 	}
 }
 func (inst *Encoder) Reset() {
@@ -64,7 +64,7 @@ func (inst *Encoder) Reset() {
 	inst.bufJson.Reset()
 	clear(inst.errs)
 	inst.errs = inst.errs[:0]
-	inst.state = encoderStateInitial
+	inst.state = naturalKeyEncoderStateInitial
 }
 func (inst *Encoder) handleErr(err error) *Encoder {
 	if err != nil {
@@ -78,7 +78,7 @@ var ErrInvalidArgument = errors.New("invalid argument")
 
 func (inst *Encoder) Begin() *Encoder {
 	switch inst.state {
-	case encoderStateEnded, encoderStateInitial:
+	case naturalKeyEncoderStateEnded, naturalKeyEncoderStateInitial:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -89,13 +89,13 @@ func (inst *Encoder) Begin() *Encoder {
 	_, err := inst.encCbor.EncodeArrayIndefinite()
 	inst.handleErr(err)
 	if err == nil {
-		inst.state = encoderStateBegun
+		inst.state = naturalKeyEncoderStateBegun
 	}
 	return inst
 }
 func (inst *Encoder) AddStr(v string) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -106,7 +106,7 @@ func (inst *Encoder) AddStr(v string) *Encoder {
 }
 func (inst *Encoder) AddName(v naming.StylableName) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -120,7 +120,7 @@ func (inst *Encoder) AddName(v naming.StylableName) *Encoder {
 }
 func (inst *Encoder) AddKey(v naming.Key) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -134,7 +134,7 @@ func (inst *Encoder) AddKey(v naming.Key) *Encoder {
 }
 func (inst *Encoder) AddBool(v bool) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -145,7 +145,7 @@ func (inst *Encoder) AddBool(v bool) *Encoder {
 }
 func (inst *Encoder) AddBytes(v []byte) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -156,7 +156,7 @@ func (inst *Encoder) AddBytes(v []byte) *Encoder {
 }
 func (inst *Encoder) AddTimeUTC(v time.Time) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -167,7 +167,7 @@ func (inst *Encoder) AddTimeUTC(v time.Time) *Encoder {
 }
 func (inst *Encoder) AddUint8(v uint8) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -178,7 +178,7 @@ func (inst *Encoder) AddUint8(v uint8) *Encoder {
 }
 func (inst *Encoder) AddUint16(v uint16) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -189,7 +189,7 @@ func (inst *Encoder) AddUint16(v uint16) *Encoder {
 }
 func (inst *Encoder) AddUint32(v uint32) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -200,7 +200,7 @@ func (inst *Encoder) AddUint32(v uint32) *Encoder {
 }
 func (inst *Encoder) AddId(v identifier.TaggedId) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -213,7 +213,7 @@ func (inst *Encoder) AddId(v identifier.TaggedId) *Encoder {
 }
 func (inst *Encoder) AddUint64(v uint64) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -224,7 +224,7 @@ func (inst *Encoder) AddUint64(v uint64) *Encoder {
 }
 func (inst *Encoder) AddInt8(v int8) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -235,7 +235,7 @@ func (inst *Encoder) AddInt8(v int8) *Encoder {
 }
 func (inst *Encoder) AddInt16(v int16) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -246,7 +246,7 @@ func (inst *Encoder) AddInt16(v int16) *Encoder {
 }
 func (inst *Encoder) AddInt32(v int32) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -257,7 +257,7 @@ func (inst *Encoder) AddInt32(v int32) *Encoder {
 }
 func (inst *Encoder) AddInt64(v int64) *Encoder {
 	switch inst.state {
-	case encoderStateBegun:
+	case naturalKeyEncoderStateBegun:
 		break
 	default:
 		inst.handleErr(ErrWrongState)
@@ -273,14 +273,14 @@ func (inst *Encoder) checkErrors() (err error) {
 	return
 }
 func (inst *Encoder) end() {
-	if inst.state == encoderStateBegun {
+	if inst.state == naturalKeyEncoderStateBegun {
 		_, err := inst.encCbor.EncodeBreak()
 		inst.handleErr(err)
 	}
 }
 func (inst *Encoder) EndAndResolve(resolver ResolverI, format SerializationFormatE) (id identifier.TaggedId, err error) {
 	switch inst.state {
-	case encoderStateBegun, encoderStateEnded:
+	case naturalKeyEncoderStateBegun, naturalKeyEncoderStateEnded:
 		break
 	default:
 		err = ErrWrongState
@@ -301,12 +301,12 @@ func (inst *Encoder) EndAndResolve(resolver ResolverI, format SerializationForma
 		err = eh.Errorf("unable to serialize key: %w", err)
 		return
 	}
-	inst.state = encoderStateEnded
+	inst.state = naturalKeyEncoderStateEnded
 	return resolver.ResolveNaturalKey(key)
 }
 func (inst *Encoder) EndAndGenerate(ctx context.Context, idGen identifier.IdGeneratorI, format SerializationFormatE) (id identifier.TaggedId, fresh bool, err error) {
 	switch inst.state {
-	case encoderStateBegun, encoderStateEnded:
+	case naturalKeyEncoderStateBegun, naturalKeyEncoderStateEnded:
 		break
 	default:
 		err = ErrWrongState
@@ -327,12 +327,12 @@ func (inst *Encoder) EndAndGenerate(ctx context.Context, idGen identifier.IdGene
 		err = eh.Errorf("unable to serialize key: %w", err)
 		return
 	}
-	inst.state = encoderStateEnded
+	inst.state = naturalKeyEncoderStateEnded
 	return idGen.GetId(ctx, key)
 }
 func (inst *Encoder) EndAndGenerate2(ctx context.Context, idGen identifier.IdGeneratorI, format SerializationFormatE) (id identifier.TaggedId, key []byte, fresh bool, err error) {
 	switch inst.state {
-	case encoderStateBegun, encoderStateEnded:
+	case naturalKeyEncoderStateBegun, naturalKeyEncoderStateEnded:
 		break
 	default:
 		err = ErrWrongState
@@ -352,7 +352,7 @@ func (inst *Encoder) EndAndGenerate2(ctx context.Context, idGen identifier.IdGen
 		err = eh.Errorf("unable to serialize key: %w", err)
 		return
 	}
-	inst.state = encoderStateEnded
+	inst.state = naturalKeyEncoderStateEnded
 	id, fresh, err = idGen.GetId(ctx, key)
 	if err != nil {
 		err = eh.Errorf("unable to generate id: %w", err)
@@ -362,7 +362,7 @@ func (inst *Encoder) EndAndGenerate2(ctx context.Context, idGen identifier.IdGen
 }
 func (inst *Encoder) End(format SerializationFormatE) (naturalKey []byte, err error) {
 	switch inst.state {
-	case encoderStateBegun, encoderStateEnded:
+	case naturalKeyEncoderStateBegun, naturalKeyEncoderStateEnded:
 		break
 	default:
 		err = ErrWrongState
@@ -382,7 +382,7 @@ func (inst *Encoder) End(format SerializationFormatE) (naturalKey []byte, err er
 		err = eh.Errorf("unable to serialize key: %w", err)
 		return
 	}
-	inst.state = encoderStateEnded
+	inst.state = naturalKeyEncoderStateEnded
 	return
 }
 func (inst *Encoder) getSerialized(format SerializationFormatE, copy bool) (r []byte, err error) {

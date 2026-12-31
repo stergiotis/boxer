@@ -102,9 +102,9 @@ func (inst *syncSets) put(state int, ts *tokenSet) {
 	inst.table.Store(&t)
 }
 
-// withinRuleExpecter is implemented by every generated parser (through the
+// withinRuleExpecterI is implemented by every generated parser (through the
 // embedded BaseParser) but is not part of antlr.Parser.
-type withinRuleExpecter interface {
+type withinRuleExpecterI interface {
 	GetExpectedTokensWithinCurrentRule() *antlr.IntervalSet
 }
 
@@ -127,7 +127,7 @@ func (inst *FastSyncStrategy) Sync(p antlr.Parser) {
 	if state := p.GetState(); state >= 0 {
 		ts := inst.sets.get(state)
 		if ts == nil {
-			if e, ok := p.(withinRuleExpecter); ok {
+			if e, ok := p.(withinRuleExpecterI); ok {
 				ts = newTokenSet(e.GetExpectedTokensWithinCurrentRule())
 				inst.sets.put(state, ts)
 			}

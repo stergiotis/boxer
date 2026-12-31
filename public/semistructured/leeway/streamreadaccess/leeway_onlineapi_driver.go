@@ -22,9 +22,9 @@ import (
 type plainColKindE int
 
 const (
-	plainColScalar plainColKindE = iota
-	plainColArray
-	plainColSet
+	plainColKindScalar plainColKindE = iota
+	plainColKindArray
+	plainColKindSet
 )
 
 type plainColLayout struct {
@@ -189,11 +189,11 @@ func (inst *Driver) prepare() (err error) {
 
 			switch cc.SubType {
 			case common.IntermediateColumnsSubTypeScalar:
-				inst.appendPlainCols(ps, cp, cc.IndexOffset, plainColScalar)
+				inst.appendPlainCols(ps, cp, cc.IndexOffset, plainColKindScalar)
 			case common.IntermediateColumnsSubTypeHomogenousArray:
-				inst.appendPlainCols(ps, cp, cc.IndexOffset, plainColArray)
+				inst.appendPlainCols(ps, cp, cc.IndexOffset, plainColKindArray)
 			case common.IntermediateColumnsSubTypeSet:
-				inst.appendPlainCols(ps, cp, cc.IndexOffset, plainColSet)
+				inst.appendPlainCols(ps, cp, cc.IndexOffset, plainColKindSet)
 			default:
 				// Support columns — skip (no values to emit)
 			}
@@ -430,11 +430,11 @@ func (inst *Driver) prepareFromSchema(
 
 			switch cc.SubType {
 			case common.IntermediateColumnsSubTypeScalar:
-				appendPlainColsResolved(ps, cp, physBuf, resolveArrowIdx, plainColScalar)
+				appendPlainColsResolved(ps, cp, physBuf, resolveArrowIdx, plainColKindScalar)
 			case common.IntermediateColumnsSubTypeHomogenousArray:
-				appendPlainColsResolved(ps, cp, physBuf, resolveArrowIdx, plainColArray)
+				appendPlainColsResolved(ps, cp, physBuf, resolveArrowIdx, plainColKindArray)
 			case common.IntermediateColumnsSubTypeSet:
-				appendPlainColsResolved(ps, cp, physBuf, resolveArrowIdx, plainColSet)
+				appendPlainColsResolved(ps, cp, physBuf, resolveArrowIdx, plainColKindSet)
 			default:
 				// Support columns — skip
 			}
@@ -746,7 +746,7 @@ func (inst *Driver) drivePlainSection(sink SinkI, rec arrow.RecordBatch, entityI
 		sink.BeginColumn(addr, col.name, col.canonicalType, col.valueSemantics)
 
 		switch col.kind {
-		case plainColScalar:
+		case plainColKindScalar:
 			sink.BeginScalarValue()
 			if av != nil {
 				av.WriteArrowScalar(rec.Column(col.arrowIdx), entityIdx)
@@ -758,7 +758,7 @@ func (inst *Driver) drivePlainSection(sink SinkI, rec arrow.RecordBatch, entityI
 			err := sink.EndScalarValue()
 			inst.handleError(err)
 
-		case plainColArray:
+		case plainColKindArray:
 			elemStart, elemEnd := inst.listOffsets(rec, col.arrowIdx, entityIdx)
 			card := elemEnd - elemStart
 			sink.BeginHomogenousArrayValue(card)
@@ -775,7 +775,7 @@ func (inst *Driver) drivePlainSection(sink SinkI, rec arrow.RecordBatch, entityI
 			}
 			sink.EndHomogenousArrayValue()
 
-		case plainColSet:
+		case plainColKindSet:
 			elemStart, elemEnd := inst.listOffsets(rec, col.arrowIdx, entityIdx)
 			card := elemEnd - elemStart
 			sink.BeginSetValue(card)

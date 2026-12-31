@@ -79,16 +79,16 @@ type emitter struct {
 	vaultPlans []*mappingplan.Plan
 }
 
-// plainRole classifies one plain (backbone) column. The three roles drive
+// plainRoleE classifies one plain (backbone) column. The three roles drive
 // the store's SQL semantics (point lookup, ORDER BY, tombstone); every
 // other plain column is carried verbatim through the envelope.
-type plainRole int
+type plainRoleE int
 
 const (
-	rolePassThrough plainRole = iota // a verbatim envelope field
-	roleKey                          // the leading EntityId column (point-lookup key)
-	roleOrder                        // the EntityTimestamp column (version / ORDER BY)
-	roleLifecycle                    // a u8 EntityLifecycle column (state view)
+	plainRolePassThrough plainRoleE = iota // a verbatim envelope field
+	plainRoleKey                           // the leading EntityId column (point-lookup key)
+	plainRoleOrder                         // the EntityTimestamp column (version / ORDER BY)
+	plainRoleLifecycle                     // a u8 EntityLifecycle column (state view)
 )
 
 // plainCol is one enumerated plain column: the field/arg identifier and Go
@@ -102,9 +102,9 @@ type plainCol struct {
 	goType   string // field / setter-arg Go type, e.g. "uint64", "[]string"
 	isArray  bool
 	physical string // encoded physical column name (for messages)
-	role     plainRole
+	role     plainRoleE
 	// revision marks the column Roles.Revision binds. It keeps
-	// rolePassThrough — the writer sets it through the envelope — and is
+	// plainRolePassThrough — the writer sets it through the envelope — and is
 	// skipped by the positional role binding.
 	revision bool
 }
@@ -508,23 +508,23 @@ func (inst Input) enumeratePlain(info *readback.InformationRetrieval) (m plainMo
 	for gi := range m.groups {
 		for ci := range m.groups[gi].cols {
 			c := &m.groups[gi].cols[ci]
-			if c.role != rolePassThrough || c.revision {
+			if c.role != plainRolePassThrough || c.revision {
 				continue
 			}
 			switch c.itemType {
 			case common.PlainItemTypeEntityId:
 				if m.key == nil {
-					c.role = roleKey
+					c.role = plainRoleKey
 					m.key = c
 				}
 			case common.PlainItemTypeEntityTimestamp:
 				if m.order == nil {
-					c.role = roleOrder
+					c.role = plainRoleOrder
 					m.order = c
 				}
 			case common.PlainItemTypeEntityLifecycle:
 				if m.lifecycle == nil && c.goType == "uint8" {
-					c.role = roleLifecycle
+					c.role = plainRoleLifecycle
 					m.lifecycle = c
 				}
 			}
@@ -533,7 +533,7 @@ func (inst Input) enumeratePlain(info *readback.InformationRetrieval) (m plainMo
 	m.stateView = m.lifecycle != nil
 	for gi := range m.groups {
 		for _, c := range m.groups[gi].cols {
-			if c.role == rolePassThrough {
+			if c.role == plainRolePassThrough {
 				m.passthrough = append(m.passthrough, c)
 			}
 		}
@@ -570,7 +570,7 @@ func (inst Input) bindDeclaredRoles(m *plainModel) (err error) {
 			err = eb.Build().Str("name", c.name).Stringer("itemType", c.itemType).Errorf("Roles.Key column carries the wrong item type — the Key role requires an EntityId plain column")
 			return
 		}
-		c.role = roleKey
+		c.role = plainRoleKey
 		m.key = c
 	}
 	if inst.Roles.Order != "" {
@@ -579,7 +579,7 @@ func (inst Input) bindDeclaredRoles(m *plainModel) (err error) {
 			err = eb.Build().Str("column", inst.Roles.Order).Errorf("Roles.Order names no plain column in the schema")
 			return
 		}
-		if c.role != rolePassThrough {
+		if c.role != plainRolePassThrough {
 			err = taken("Order", c)
 			return
 		}
@@ -587,7 +587,7 @@ func (inst Input) bindDeclaredRoles(m *plainModel) (err error) {
 			err = eb.Build().Str("name", c.name).Stringer("itemType", c.itemType).Str("goType", c.goType).Errorf("Roles.Order column carries an unsupported item type — the Order role takes the EntityTimestamp z64 lane or a plain column deriving to uint64")
 			return
 		}
-		c.role = roleOrder
+		c.role = plainRoleOrder
 		m.order = c
 	}
 	if inst.Roles.Lifecycle != "" {
@@ -596,7 +596,7 @@ func (inst Input) bindDeclaredRoles(m *plainModel) (err error) {
 			err = eb.Build().Str("column", inst.Roles.Lifecycle).Errorf("Roles.Lifecycle names no plain column in the schema")
 			return
 		}
-		if c.role != rolePassThrough {
+		if c.role != plainRolePassThrough {
 			err = taken("Lifecycle", c)
 			return
 		}
@@ -604,7 +604,7 @@ func (inst Input) bindDeclaredRoles(m *plainModel) (err error) {
 			err = eb.Build().Str("name", c.name).Stringer("itemType", c.itemType).Str("goType", c.goType).Errorf("Roles.Lifecycle column carries the wrong item type — the Lifecycle role requires a u8 EntityLifecycle plain column")
 			return
 		}
-		c.role = roleLifecycle
+		c.role = plainRoleLifecycle
 		m.lifecycle = c
 	}
 	if inst.Roles.Revision != "" {
@@ -613,7 +613,7 @@ func (inst Input) bindDeclaredRoles(m *plainModel) (err error) {
 			err = eb.Build().Str("column", inst.Roles.Revision).Errorf("Roles.Revision names no plain column in the schema")
 			return
 		}
-		if c.role != rolePassThrough {
+		if c.role != plainRolePassThrough {
 			err = taken("Revision", c)
 			return
 		}
@@ -740,11 +740,11 @@ func (inst emitter) dmlChain(lifecycleExpr, envVar string) string {
 		args := make([]string, 0, len(g.cols))
 		for _, c := range g.cols {
 			switch c.role {
-			case roleKey:
+			case plainRoleKey:
 				args = append(args, "id")
-			case roleOrder:
+			case plainRoleOrder:
 				args = append(args, inst.orderArg())
-			case roleLifecycle:
+			case plainRoleLifecycle:
 				args = append(args, lifecycleExpr)
 			default:
 				args = append(args, envVar+"."+c.pascal)
@@ -793,11 +793,11 @@ func (inst emitter) emitBeginFrame(p func(string, ...any), recv, lifecycleExpr, 
 		args := make([]string, 0, len(g.cols))
 		for _, c := range g.cols {
 			switch c.role {
-			case roleKey:
+			case plainRoleKey:
 				args = append(args, "id")
-			case roleOrder:
+			case plainRoleOrder:
 				args = append(args, inst.orderArg())
-			case roleLifecycle:
+			case plainRoleLifecycle:
 				args = append(args, lifecycleExpr)
 			default:
 				args = append(args, envVar+"."+c.pascal)

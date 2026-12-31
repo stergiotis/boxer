@@ -467,7 +467,7 @@ func (inst *View[T]) renderChip() {
 		inst.ensureTether()
 		// Tethered inspector summary: badge · caller summary · AnchorToggle,
 		// then stamp the row rect for the bezier tether.
-		for range inst.row() {
+		for range layoutRow(inst.Opts.Inline) {
 			emitBadge()
 			if inst.Opts.Summary != nil {
 				c.AddSpace(styletokens.GapInline(inst.density))
@@ -494,7 +494,7 @@ func (inst *View[T]) renderChip() {
 		emitBadge()
 		return
 	}
-	for range inst.row() {
+	for range layoutRow(inst.Opts.Inline) {
 		emitBadge()
 		if sub := inst.subscriptText(); sub != "" {
 			c.AddSpace(styletokens.GapInline(inst.density))
@@ -507,10 +507,10 @@ func (inst *View[T]) renderChip() {
 	}
 }
 
-// row is where the chip and what follows it are laid out: a row of the
-// widget's own, or the caller's when Opts.Inline is set.
-func (inst *View[T]) row() iter.Seq[functional.NilIteratorValueType] {
-	if inst.Opts.Inline {
+// layoutRow is where the chip and what follows it are laid out: a row of the
+// widget's own, or the caller's when inline is set.
+func layoutRow(inline bool) iter.Seq[functional.NilIteratorValueType] {
+	if inline {
 		return func(yield func(functional.NilIteratorValueType) bool) {
 			yield(functional.NilIteratorValue)
 		}

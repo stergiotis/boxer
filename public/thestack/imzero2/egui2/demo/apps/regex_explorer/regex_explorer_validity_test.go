@@ -31,16 +31,16 @@ func TestClickHouseDecidesWhetherAPatternIsValid(t *testing.T) {
 	inst := newTestApp(t)
 	h := ops.Bind(inst)
 	inst.pattern, inst.haystack = `\p{Letter}+`, "ab (NASA)"
-	require.Equal(t, patternValid, inst.standing().state, "Go accepts it, or this test shows nothing")
+	require.Equal(t, patternStateValid, inst.standing().state, "Go accepts it, or this test shows nothing")
 	assert.False(t, query[State](t, h, opGetState).PatternChecked)
 
 	fail(&inst.fnLane, inst.singleKey(), errRefusedPattern)
 	s := inst.standing()
-	assert.Equal(t, patternInvalid, s.state)
+	assert.Equal(t, patternStateInvalid, s.state)
 	assert.Equal(t, `ClickHouse refuses this pattern: invalid character class range: \p{Letter}`, s.reason)
 	assert.Contains(t, s.full, `cannot compile re2: \p{Letter}+,`, "the added flags are not the person's")
 	assert.Equal(t, s.reason, s.notValidText(), "the tab has the reason in full")
-	assert.Equal(t, "Matches", inst.tabTitle(tabMatches))
+	assert.Equal(t, "Matches", inst.tabTitle(resultTabMatches))
 	assert.NotEmpty(t, inst.whyNoCopy())
 
 	st := query[State](t, h, opGetState)
@@ -54,7 +54,7 @@ func TestClickHouseDecidesWhetherAPatternIsValid(t *testing.T) {
 	assert.Empty(t, f.Rows)
 
 	inst.pattern = `\p{L}+`
-	assert.Equal(t, patternValid, inst.standing().state, "the refusal was about the pattern before")
+	assert.Equal(t, patternStateValid, inst.standing().state, "the refusal was about the pattern before")
 }
 
 // A failure that is not about the pattern leaves it valid.
@@ -66,7 +66,7 @@ func TestOtherFailuresLeaveThePatternValid(t *testing.T) {
 		inst := newTestApp(t)
 		inst.pattern, inst.haystack = "a", "a"
 		fail(&inst.fnLane, inst.singleKey(), eh.Errorf("%s", msg))
-		assert.Equal(t, patternValid, inst.standing().state, msg)
+		assert.Equal(t, patternStateValid, inst.standing().state, msg)
 	}
 }
 
@@ -75,11 +75,11 @@ func TestAPatternOnlyClickHouseReads(t *testing.T) {
 	inst := newTestApp(t)
 	h := ops.Bind(inst)
 	inst.pattern, inst.haystack = `(?P<é>a)`, "aba"
-	require.Equal(t, patternInvalid, inst.standing().state)
+	require.Equal(t, patternStateInvalid, inst.standing().state)
 	assert.True(t, query[FunctionsResult](t, h, opGetFunctions).Pending)
 
 	inst.fnLane.serve(inst.singleKey(), fnOutcome{Match: true, Count: 2, YieldsGroups: true, Groups: [][]string{{"a"}, {"a"}}})
-	assert.Equal(t, patternClickHouseOnly, inst.standing().state)
+	assert.Equal(t, patternStateClickHouseOnly, inst.standing().state)
 	st := query[State](t, h, opGetState)
 	assert.True(t, st.ClickHouseOnly)
 	assert.Empty(t, st.CompileError)
@@ -115,12 +115,12 @@ func TestARefusalNamesTheReplacementOnlyWhenItIsTheCause(t *testing.T) {
 	last := func() fnRow { rows := inst.functions().rows; return rows[len(rows)-1] }
 
 	fail(&inst.replaceLane, inst.replaceKey(), refusal)
-	assert.Equal(t, fnPending, last().state)
+	assert.Equal(t, fnStatePending, last().state)
 	inst.fnLane.serve(inst.singleKey(), predictFunctions(inst.analysis()))
-	assert.Equal(t, fnRefused, last().state)
+	assert.Equal(t, fnStateRefused, last().state)
 	inst.fnLane.reset()
 	fail(&inst.fnLane, inst.singleKey(), refusal)
-	assert.Equal(t, fnFailed, last().state)
+	assert.Equal(t, fnStateFailed, last().state)
 }
 
 // Each lane's key holds every input its query reads: with one left out, an
@@ -168,12 +168,12 @@ func TestTheVerdictAndThePredictionReportAMismatch(t *testing.T) {
 	verdict := func() verdictE { v, _, _ := verdictOf(a, inst.fnLane.view(inst.singleKey())); return v }
 	cell := func(fn chFnE) string { return predictionCell(inst.functions().rows[fn], a).Text }
 	assert.Equal(t, verdictAsking, verdict())
-	assert.Equal(t, "–", cell(fnCountMatches))
+	assert.Equal(t, "–", cell(chFnCountMatches))
 
 	right := predictFunctions(a)
 	inst.fnLane.serve(inst.singleKey(), right)
 	assert.Equal(t, verdictAgrees, verdict())
-	assert.Contains(t, cell(fnCountMatches), "same")
+	assert.Contains(t, cell(chFnCountMatches), "same")
 
 	wrong := right
 	wrong.Count = 7
@@ -181,8 +181,8 @@ func TestTheVerdictAndThePredictionReportAMismatch(t *testing.T) {
 	v, text, _ := verdictOf(a, inst.fnLane.view(inst.singleKey()))
 	assert.Equal(t, verdictDiffers, v)
 	assert.Contains(t, text, "7")
-	assert.Contains(t, cell(fnCountMatches), "differs")
-	assert.Contains(t, cell(fnMatch), "same", "the other rows stand on their own")
+	assert.Contains(t, cell(chFnCountMatches), "differs")
+	assert.Contains(t, cell(chFnMatch), "same", "the other rows stand on their own")
 
 	fail(&inst.fnLane, inst.singleKey(), eh.Errorf("chlocalbroker: bus request timed out"))
 	inst.fnLane.hasServed = false

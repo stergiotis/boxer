@@ -25,8 +25,8 @@ func TestBarsRefFitIncludesBase(t *testing.T) {
 	if p.dataYMin != 3 || p.dataYMax != 10 {
 		t.Errorf("BarsRef fit y = [%v, %v], want [3, 10] (values and the base)", p.dataYMin, p.dataYMax)
 	}
-	if p.series[0].kind != kindBars || p.series[0].yref != 10 {
-		t.Errorf("BarsRef recorded kind %v yref %v, want kindBars 10", p.series[0].kind, p.series[0].yref)
+	if p.series[0].kind != seriesKindBars || p.series[0].yref != 10 {
+		t.Errorf("BarsRef recorded kind %v yref %v, want seriesKindBars 10", p.series[0].kind, p.series[0].yref)
 	}
 }
 
@@ -70,7 +70,7 @@ func rectsOf(minXs, minYs, maxXs, maxYs []float32) []rect {
 }
 
 func TestBarRectsVertical(t *testing.T) {
-	s := seriesFrame{kind: kindBars, xs: []float64{2, 5, math.NaN()}, ys: []float64{4, 1, 3}, width: 1, yref: 2}
+	s := seriesFrame{kind: seriesKindBars, xs: []float64{2, 5, math.NaN()}, ys: []float64{4, 1, 3}, width: 1, yref: 2}
 	minXs, minYs, maxXs, maxYs, cols := barRects(&s, barsTransform(), 0xaabbccff)
 	got := rectsOf(minXs, minYs, maxXs, maxYs)
 	// Bar 0 rises from the base (y=2 → 80 px) to 4 (60 px); bar 1 lies
@@ -91,7 +91,7 @@ func TestBarRectsVertical(t *testing.T) {
 
 func TestBarRectsHorizontalDiverging(t *testing.T) {
 	// A tornado row: one bar each side of the base x=5.
-	s := seriesFrame{kind: kindBarsH, xs: []float64{8, 3}, ys: []float64{6, 2}, width: 1, yref: 5}
+	s := seriesFrame{kind: seriesKindBarsH, xs: []float64{8, 3}, ys: []float64{6, 2}, width: 1, yref: 5}
 	minXs, minYs, maxXs, maxYs, _ := barRects(&s, barsTransform(), 0)
 	got := rectsOf(minXs, minYs, maxXs, maxYs)
 	want := []rect{{50, 35, 80, 45}, {30, 75, 50, 85}}

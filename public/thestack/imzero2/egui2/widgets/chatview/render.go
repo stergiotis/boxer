@@ -141,7 +141,7 @@ func Render(in Input) (res Result) {
 					c.CaptureUiAvailableRect(top)
 					for range c.AccessibleListItem(u.key, uint32(u.ord), 0, i == fp.current).KeepIter() {
 						for _, r := range rows[u.from:u.to] {
-							if i == fp.seekUnit && r.kind != rowDay {
+							if i == fp.seekUnit && r.kind != rowKindDay {
 								vt.seekProbe = ids.ProbeSeq("seek")
 								c.CaptureUiAvailableRect(vt.seekProbe)
 								c.ScrollToCursor(st.seekAlign)
@@ -204,7 +204,7 @@ func renderHeader(ids *c.WidgetIdStack, st *State, m *Model, first int, unseen i
 func renderRow(in Input, m *Model, st *State, r row, layout LayoutE, bubbleW float32, dens styletokens.DensityE, loc *time.Location, res *Result) {
 	ids := in.Ids
 	switch r.kind {
-	case rowDay:
+	case rowKindDay:
 		for range c.IdScope(ids.PrepareStr("day")) {
 			for range c.IdScope(ids.PrepareSeq(uint64(r.msg))) {
 				c.AddSpace(styletokens.GapItems(dens))
@@ -216,7 +216,7 @@ func renderRow(in Input, m *Model, st *State, r row, layout LayoutE, bubbleW flo
 				c.AddSpace(styletokens.GapInline(dens))
 			}
 		}
-	case rowSystem:
+	case rowKindSystem:
 		i := int(r.msg)
 		for range c.IdScope(ids.PrepareSeq(uint64(r.msg))) {
 			c.AddSpace(styletokens.GapInline(dens))
@@ -231,7 +231,7 @@ func renderRow(in Input, m *Model, st *State, r row, layout LayoutE, bubbleW flo
 					Wrap().Selectable(false).Send()
 			}
 		}
-	case rowMessage:
+	case rowKindMessage:
 		i := int(r.msg)
 		mine := in.Viewer >= 0 && m.Sender[i] == in.Viewer
 		if r.first {

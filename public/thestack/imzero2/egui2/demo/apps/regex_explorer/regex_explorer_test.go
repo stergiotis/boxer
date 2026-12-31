@@ -543,7 +543,7 @@ func waitFor(t *testing.T, cond func() bool, what string) {
 // ---------------------------------------------------------------------------
 
 func TestBuildFnsSQL(t *testing.T) {
-	got := buildFnsSQL("it's", `h\w+`, "", []chFnE{fnMatch, fnRegexpExtract, fnExtractAll})
+	got := buildFnsSQL("it's", `h\w+`, "", []chFnE{chFnMatch, chFnRegexpExtract, chFnExtractAll})
 	want := `WITH 'it\'s' AS haystack SELECT match(haystack, 'h\\w+'), regexpExtract(haystack, 'h\\w+', 0), extractAll(haystack, 'h\\w+')`
 	if got != want {
 		t.Errorf("got %q; want %q", got, want)
@@ -662,16 +662,16 @@ func TestInsertTokenQueuesForTheFocusedInput(t *testing.T) {
 	inst := newTestApp(t)
 	inst.insertToken(`\d`)
 	inst.insertToken(`+`)
-	if got := inst.pendingInsert[inputPattern]; got != `\d+` {
+	if got := inst.pendingInsert[inputFieldPattern]; got != `\d+` {
 		t.Errorf("pending for the pattern = %q; want queued tokens", got)
 	}
 
-	inst.lastFocusedInput = inputReplacement
+	inst.lastFocusedInput = inputFieldReplacement
 	inst.insertToken(`\1`)
-	if inst.tab != tabFunctions {
+	if inst.tab != resultTabFunctions {
 		t.Errorf("tab = %v; a replacement token should bring up the functions tab", inst.tab)
 	}
-	if inst.pendingInsert[inputPattern] != `\d+` {
+	if inst.pendingInsert[inputFieldPattern] != `\d+` {
 		t.Errorf("a token for another input disturbed the pattern's queue")
 	}
 }

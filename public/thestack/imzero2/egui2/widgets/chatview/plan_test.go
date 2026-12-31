@@ -44,7 +44,7 @@ func TestPlanClustersSeparatorsAndSystemLines(t *testing.T) {
 	for _, r := range rows {
 		kinds = append(kinds, r.kind)
 	}
-	assert.Equal(t, []rowKindE{rowDay, rowMessage, rowMessage, rowMessage, rowMessage, rowSystem, rowDay, rowMessage}, kinds)
+	assert.Equal(t, []rowKindE{rowKindDay, rowKindMessage, rowKindMessage, rowKindMessage, rowKindMessage, rowKindSystem, rowKindDay, rowKindMessage}, kinds)
 
 	// A's three messages are one cluster: name on the first, tail on the last.
 	assert.True(t, rows[1].first)
@@ -67,7 +67,7 @@ func TestPlanWindowStartsMidTranscript(t *testing.T) {
 	// The window opens on a day separator even mid-day, and the first drawn
 	// message begins a cluster — its earlier siblings are not drawn.
 	require.Len(t, rows, 6)
-	assert.Equal(t, rowDay, rows[0].kind)
+	assert.Equal(t, rowKindDay, rows[0].kind)
 	assert.Equal(t, int32(2), rows[1].msg)
 	assert.True(t, rows[1].first)
 	assert.True(t, rows[1].last)

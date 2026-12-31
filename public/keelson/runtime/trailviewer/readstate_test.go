@@ -25,26 +25,26 @@ func TestObserveReadStateOverTheCombinations(t *testing.T) {
 		o    obs
 		want readStateE
 	}{
-		{"not persisted", obs{}, readIdle},
-		{"not persisted, running", obs{running: true}, readIdle},
-		{"not persisted, hold", obs{hold: true}, readIdle},
-		{"nothing asked", obs{persisted: true}, readIdle},
-		{"first fill in flight", obs{persisted: true, running: true}, readReading},
-		{"first fill failed", obs{persisted: true, failed: true}, readFailed},
-		{"first fill failed, retrying", obs{persisted: true, failed: true, running: true}, readReading},
-		{"rows", obs{persisted: true, filled: true, sameScope: true, rows: 3}, readRows},
-		{"empty", obs{persisted: true, filled: true, sameScope: true}, readEmpty},
-		{"refill failed, rows held", obs{persisted: true, filled: true, sameScope: true, failed: true, rows: 3}, readFailed},
-		{"refill in flight", obs{persisted: true, filled: true, sameScope: true, running: true, rows: 3}, readRefreshing},
-		{"extension in flight", obs{persisted: true, filled: true, sameScope: true, running: true, rows: 2000}, readRefreshing},
-		{"refill in flight after a failure", obs{persisted: true, filled: true, sameScope: true, running: true, failed: true}, readRefreshing},
-		{"scope changed, read pending", obs{persisted: true, filled: true, rows: 3}, readReading},
-		{"scope changed, read in flight", obs{persisted: true, filled: true, running: true, rows: 3}, readReading},
-		{"scope changed, read failed", obs{persisted: true, filled: true, failed: true, rows: 3}, readFailed},
-		{"stopped with rows", obs{persisted: true, filled: true, sameScope: true, hold: true, rows: 3}, readStopped},
-		{"stopped before the first fill", obs{persisted: true, hold: true}, readStopped},
-		{"stopped while the read winds down", obs{persisted: true, filled: true, sameScope: true, hold: true, running: true}, readStopped},
-		{"stopped after a failure", obs{persisted: true, filled: true, sameScope: true, hold: true, failed: true}, readStopped},
+		{"not persisted", obs{}, readStateIdle},
+		{"not persisted, running", obs{running: true}, readStateIdle},
+		{"not persisted, hold", obs{hold: true}, readStateIdle},
+		{"nothing asked", obs{persisted: true}, readStateIdle},
+		{"first fill in flight", obs{persisted: true, running: true}, readStateReading},
+		{"first fill failed", obs{persisted: true, failed: true}, readStateFailed},
+		{"first fill failed, retrying", obs{persisted: true, failed: true, running: true}, readStateReading},
+		{"rows", obs{persisted: true, filled: true, sameScope: true, rows: 3}, readStateRows},
+		{"empty", obs{persisted: true, filled: true, sameScope: true}, readStateEmpty},
+		{"refill failed, rows held", obs{persisted: true, filled: true, sameScope: true, failed: true, rows: 3}, readStateFailed},
+		{"refill in flight", obs{persisted: true, filled: true, sameScope: true, running: true, rows: 3}, readStateRefreshing},
+		{"extension in flight", obs{persisted: true, filled: true, sameScope: true, running: true, rows: 2000}, readStateRefreshing},
+		{"refill in flight after a failure", obs{persisted: true, filled: true, sameScope: true, running: true, failed: true}, readStateRefreshing},
+		{"scope changed, read pending", obs{persisted: true, filled: true, rows: 3}, readStateReading},
+		{"scope changed, read in flight", obs{persisted: true, filled: true, running: true, rows: 3}, readStateReading},
+		{"scope changed, read failed", obs{persisted: true, filled: true, failed: true, rows: 3}, readStateFailed},
+		{"stopped with rows", obs{persisted: true, filled: true, sameScope: true, hold: true, rows: 3}, readStateStopped},
+		{"stopped before the first fill", obs{persisted: true, hold: true}, readStateStopped},
+		{"stopped while the read winds down", obs{persisted: true, filled: true, sameScope: true, hold: true, running: true}, readStateStopped},
+		{"stopped after a failure", obs{persisted: true, filled: true, sameScope: true, hold: true, failed: true}, readStateStopped},
 	}
 	m := newReadFSM()
 	seen := map[readStateE]bool{}
@@ -54,15 +54,15 @@ func TestObserveReadStateOverTheCombinations(t *testing.T) {
 		seen[got] = true
 	}
 	for s := range seen {
-		if s == readIdle {
+		if s == readStateIdle {
 			continue
 		}
-		assert.True(t, m.CanReach(readIdle, s), "%s is reachable from idle", s)
+		assert.True(t, m.CanReach(readStateIdle, s), "%s is reachable from idle", s)
 	}
 	assert.Len(t, seen, len(readStateNames), "the table produces every state")
-	for _, s := range []readStateE{readRows, readEmpty, readFailed} {
-		assert.True(t, m.CanReach(readStopped, s), "a stop is left for %s", s)
-		assert.True(t, m.CanReach(s, readStopped), "%s can stop", s)
+	for _, s := range []readStateE{readStateRows, readStateEmpty, readStateFailed} {
+		assert.True(t, m.CanReach(readStateStopped, s), "a stop is left for %s", s)
+		assert.True(t, m.CanReach(s, readStateStopped), "%s can stop", s)
 	}
 }
 

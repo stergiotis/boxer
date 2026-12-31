@@ -69,7 +69,7 @@ func unitsOf(m *Model, rows []row, dst []unit) []unit {
 	var kc keyCounter
 	at := 0 // the next ordinal kc has not counted
 	for i, r := range rows {
-		if r.kind == rowDay {
+		if r.kind == rowKindDay {
 			continue
 		}
 		ord := int(r.msg)
@@ -307,11 +307,11 @@ func estimate(m *Model, rows []row, u unit, layout LayoutE, viewer int32, textW 
 	pad := styletokens.PaddingDefault(dens)
 	for _, r := range rows[u.from:u.to] {
 		switch r.kind {
-		case rowDay:
+		case rowKindDay:
 			h += gapItems + estimateSmallH + gapInline + gapItems
-		case rowSystem:
+		case rowKindSystem:
 			h += gapInline + estimateSmallH + gapItems
-		case rowMessage:
+		case rowKindMessage:
 			i := int(r.msg)
 			if r.first {
 				h += gapItems

@@ -218,7 +218,7 @@ func (e *Editor) FocusAt(off int) {
 // person who left it from one who did not: Editing stays set until the
 // editor itself closes the block.
 func (e *Editor) Focused() bool {
-	if e.editing && e.sub.kind != subNone {
+	if e.editing && e.sub.kind != subKindNone {
 		_, ok := e.sub.focusedField()
 		return ok
 	}
@@ -347,7 +347,7 @@ func (e *Editor) Render() (ev Events) {
 	e.changed = false
 	e.copyRequest = ""
 	e.reparse()
-	if e.sub.kind != subNone {
+	if e.sub.kind != subKindNone {
 		e.applySubWriteBack()
 		e.applySubKeys()
 	} else {
@@ -486,7 +486,7 @@ func (e *Editor) applyKeys(keys []c.CapturedKey) {
 	for i, k := range keys {
 		if i > 0 && e.editing {
 			e.deriveBuffer()
-			if e.sub.kind != subNone {
+			if e.sub.kind != subKindNone {
 				break
 			}
 			if e.pendingCaretOk {
@@ -672,19 +672,19 @@ func (e *Editor) applyChord(code keycodes.Code) {
 // applyEnter is Enter in the focused block at cb, a byte offset into buf.
 func (e *Editor) applyEnter(cb int, shift bool) {
 	f := blockAt(e.blocks, e.caret)
-	kind := kindParagraph
+	kind := blockKindParagraph
 	if f >= 0 {
 		kind = e.blocks[f].kind
 	}
 	switch {
-	case shift, kind == kindCode, kind == kindTable, kind == kindFrontmatter, kind == kindRaw:
+	case shift, kind == blockKindCode, kind == blockKindTable, kind == blockKindFrontmatter, kind == blockKindRaw:
 		// A soft break. At the end of a text block the newline would fall
 		// outside the block's range, so the binding is told to keep it.
-		if shift && f >= 0 && cb >= len(e.buf) && kind != kindHeading {
+		if shift && f >= 0 && cb >= len(e.buf) && kind != blockKindHeading {
 			e.tailAt, e.tailOk = e.blocks[f].stop+1, true
 		}
 		e.insert("\n")
-	case kind == kindList, kind == kindQuote, kind == kindCallout:
+	case kind == blockKindList, kind == blockKindQuote, kind == blockKindCallout:
 		e.applyLine(mdline.Enter(e.buf, cb, false))
 	case f < 0:
 		// In a gap: nothing to split, the caret stays.
@@ -750,7 +750,7 @@ func (e *Editor) applyBackspaceAtStart() {
 		e.pendingCaretOk = true
 		return
 	}
-	if b.kind == kindHeading {
+	if b.kind == blockKindHeading {
 		// A setext heading demotes by losing its underline.
 		le := mdline.LineEnd(e.src, b.start)
 		e.splice(le, e.src[le:b.stop], "", b.start, true)
@@ -764,12 +764,12 @@ func (e *Editor) applyBackspaceAtStart() {
 	prevText := e.src[prev.start:prev.stop]
 	join := "\n"
 	switch {
-	case prev.kind == kindHeading && markerLen(prevText, kindHeading) > 0:
+	case prev.kind == blockKindHeading && markerLen(prevText, blockKindHeading) > 0:
 		// Text joins an ATX heading on its one line; a newline would leave
 		// two blocks and change nothing.
 		join = ""
-	case prev.kind == kindCode, prev.kind == kindTable, prev.kind == kindRule, prev.kind == kindFrontmatter,
-		prev.kind == kindRaw, prev.kind == kindHeading, subKindOf(prevText, prev.kind) == subImage:
+	case prev.kind == blockKindCode, prev.kind == blockKindTable, prev.kind == blockKindRule, prev.kind == blockKindFrontmatter,
+		prev.kind == blockKindRaw, prev.kind == blockKindHeading, subKindOf(prevText, prev.kind) == subKindImage:
 		e.selMode, e.selA, e.selB = true, f-1, f-1
 		e.editing = false
 		c.SurrenderFocus(e.editorId)
@@ -786,7 +786,7 @@ func (e *Editor) applyBackspaceAtStart() {
 // first-line prefix.
 func markerLen(text string, kind blockKindE) int {
 	switch kind {
-	case kindHeading:
+	case blockKindHeading:
 		i := 0
 		for i < len(text) && text[i] == '#' {
 			i++
@@ -795,7 +795,7 @@ func markerLen(text string, kind blockKindE) int {
 			return i + 1
 		}
 		return i
-	case kindList, kindQuote, kindCallout:
+	case blockKindList, blockKindQuote, blockKindCallout:
 		return len(mdline.ParsePrefix(text[:mdline.LineEnd(text, 0)]).Text)
 	}
 	return 0
@@ -915,7 +915,7 @@ func (e *Editor) deriveBuffer() {
 	} else {
 		e.sub = subState{}
 	}
-	if e.sub.kind != subNone {
+	if e.sub.kind != subKindNone {
 		// The sub-editor's fields are the binding; the block's range is its
 		// identity and the caret stays on the block.
 		e.bufStart, e.bufStop = start, stop
@@ -966,7 +966,7 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 			c.AddSpace(gap)
 		}
 		above, below := float32(0), float32(0)
-		if e.opts.Flush && blk.kind != kindRaw && blk.docIndex >= 0 {
+		if e.opts.Flush && blk.kind != blockKindRaw && blk.docIndex >= 0 {
 			// Drawn flush, the blocks stand where the reader has them.
 			above, below = e.doc.BlockGaps(blk.docIndex)
 		}
@@ -974,7 +974,7 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 			c.AddSpace(above)
 		}
 		if editing && !inGap && blk.start == edStart && blk.stop == edStop {
-			if e.sub.kind != subNone {
+			if e.sub.kind != subKindNone {
 				e.renderSub(i)
 			} else {
 				e.renderEditor()
@@ -1051,7 +1051,7 @@ func (e *Editor) renderBlock(i int, selected bool) (links []markdown.LinkClick, 
 		for range fr.KeepIter() {
 			c.UiSetMinWidthAvailable()
 			switch {
-			case blk.kind == kindRaw:
+			case blk.kind == blockKindRaw:
 				c.Label(e.src[blk.start:blk.stop]).Selectable(false).Send()
 			case blk.docIndex < 0:
 				markdown.RenderFrontmatter(e.doc)

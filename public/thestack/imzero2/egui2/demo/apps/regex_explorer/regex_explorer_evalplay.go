@@ -100,13 +100,13 @@ func (inst *App) snapshotEval() (snap evalSnapshot, err error) {
 		return
 	}
 	switch inst.standing().state {
-	case patternEmpty:
+	case patternStateEmpty:
 		err = eh.Errorf("nothing to hand off: no pattern entered")
 		return
-	case patternInvalid:
+	case patternStateInvalid:
 		err = eh.Errorf("nothing to hand off: the pattern is not valid")
 		return
-	case patternClickHouseOnly:
+	case patternStateClickHouseOnly:
 		err = eh.Errorf("nothing to hand off: only ClickHouse can read the pattern")
 		return
 	}

@@ -2,33 +2,33 @@ package implot
 
 import "math"
 
-// seriesKind discriminates the frame-declared items (M2 breadth).
-type seriesKind uint8
+// seriesKindE discriminates the frame-declared items (M2 breadth).
+type seriesKindE uint8
 
 const (
-	kindLine seriesKind = iota
-	kindScatter
-	kindBars
-	kindShaded
-	kindStairs
-	kindStems
-	kindInfV
-	kindInfH
-	kindHeatmap
-	kindErrV
-	kindErrH
-	kindDigital
-	kindPieSlice
-	kindImage
-	kindShadedBetween
-	kindBoxes
-	kindText
-	kindCustom
-	kindBarsH
-	kindDensity
-	kindScatterStyled
-	kindErrXY
-	kindEllipses
+	seriesKindLine seriesKindE = iota
+	seriesKindScatter
+	seriesKindBars
+	seriesKindShaded
+	seriesKindStairs
+	seriesKindStems
+	seriesKindInfV
+	seriesKindInfH
+	seriesKindHeatmap
+	seriesKindErrV
+	seriesKindErrH
+	seriesKindDigital
+	seriesKindPieSlice
+	seriesKindImage
+	seriesKindShadedBetween
+	seriesKindBoxes
+	seriesKindText
+	seriesKindCustom
+	seriesKindBarsH
+	seriesKindDensity
+	seriesKindScatterStyled
+	seriesKindErrXY
+	seriesKindEllipses
 )
 
 // MarkerE selects a scatter glyph; the numbering is the paintMarkers wire
@@ -50,7 +50,7 @@ const (
 
 // Scatter declares a marker series (one paintMarkers opcode per series).
 func (p *Plot) Scatter(label string, xs []float64, ys []float64, marker MarkerE, radius float32) *Plot {
-	p.addSeries(seriesFrame{kind: kindScatter, label: label, xs: xs, ys: ys,
+	p.addSeries(seriesFrame{kind: seriesKindScatter, label: label, xs: xs, ys: ys,
 		marker: marker, radius: radius}, true, true)
 	return p
 }
@@ -68,7 +68,7 @@ func (p *Plot) Bars(label string, xs []float64, ys []float64, width float64) *Pl
 // it. Two series sharing one yref make diverging bars. House extension —
 // upstream's bars always start at 0.
 func (p *Plot) BarsRef(label string, xs []float64, ys []float64, width float64, yref float64) *Plot {
-	p.addBars(seriesFrame{kind: kindBars, label: label, xs: xs, ys: ys, width: width, yref: yref})
+	p.addBars(seriesFrame{kind: seriesKindBars, label: label, xs: xs, ys: ys, width: width, yref: yref})
 	return p
 }
 
@@ -88,7 +88,7 @@ func (p *Plot) BarsH(label string, xs []float64, ys []float64, height float64) *
 // downside values in one, the upside values in the other. House
 // extension, as BarsRef.
 func (p *Plot) BarsHRef(label string, xs []float64, ys []float64, height float64, xref float64) *Plot {
-	p.addBars(seriesFrame{kind: kindBarsH, label: label, xs: xs, ys: ys, width: height, yref: xref})
+	p.addBars(seriesFrame{kind: seriesKindBarsH, label: label, xs: xs, ys: ys, width: height, yref: xref})
 	return p
 }
 
@@ -102,7 +102,7 @@ func (p *Plot) addBars(s seriesFrame) {
 		return
 	}
 	pos, fitPos, fitRef := s.xs, p.fitX, p.fitY
-	if s.kind == kindBarsH {
+	if s.kind == seriesKindBarsH {
 		pos, fitPos, fitRef = s.ys, p.fitY, p.fitX
 	}
 	half := s.width / 2
@@ -119,7 +119,7 @@ func (p *Plot) addBars(s seriesFrame) {
 // Shaded declares a filled region between the curve and yref (per-segment
 // convex quads — a whole-polygon fill would be concave).
 func (p *Plot) Shaded(label string, xs []float64, ys []float64, yref float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindShaded, label: label, xs: xs, ys: ys, yref: yref}, true, true)
+	p.addSeries(seriesFrame{kind: seriesKindShaded, label: label, xs: xs, ys: ys, yref: yref}, true, true)
 	p.fitRefY(label, yref)
 	return p
 }
@@ -134,13 +134,13 @@ func (p *Plot) fitRefY(label string, yref float64) {
 
 // Stairs declares a step-after series (one polyline opcode).
 func (p *Plot) Stairs(label string, xs []float64, ys []float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindStairs, label: label, xs: xs, ys: ys}, true, true)
+	p.addSeries(seriesFrame{kind: seriesKindStairs, label: label, xs: xs, ys: ys}, true, true)
 	return p
 }
 
 // Stems declares vertical stems from yref to ys with a circle head.
 func (p *Plot) Stems(label string, xs []float64, ys []float64, yref float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindStems, label: label, xs: xs, ys: ys, yref: yref}, true, true)
+	p.addSeries(seriesFrame{kind: seriesKindStems, label: label, xs: xs, ys: ys, yref: yref}, true, true)
 	p.fitRefY(label, yref)
 	return p
 }
@@ -148,14 +148,14 @@ func (p *Plot) Stems(label string, xs []float64, ys []float64, yref float64) *Pl
 // InfLinesV declares vertical reference lines at xs, spanning the plot
 // height. Contributes only x to auto-fit, per ImPlot.
 func (p *Plot) InfLinesV(label string, xs []float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindInfV, label: label, xs: xs}, true, false)
+	p.addSeries(seriesFrame{kind: seriesKindInfV, label: label, xs: xs}, true, false)
 	return p
 }
 
 // InfLinesH declares horizontal reference lines at ys, spanning the plot
 // width. Contributes only y to auto-fit.
 func (p *Plot) InfLinesH(label string, ys []float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindInfH, label: label, ys: ys}, false, true)
+	p.addSeries(seriesFrame{kind: seriesKindInfH, label: label, ys: ys}, false, true)
 	return p
 }
 
@@ -166,7 +166,7 @@ func (p *Plot) InfLinesH(label string, ys []float64) *Plot {
 // themselves draw in a fixed foreground color, as upstream's error-bar
 // style color does.
 func (p *Plot) ErrorBars(label string, xs []float64, ys []float64, neg []float64, pos []float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindErrV, label: label, xs: xs, ys: ys, neg: neg, pos: pos}, true, false)
+	p.addSeries(seriesFrame{kind: seriesKindErrV, label: label, xs: xs, ys: ys, neg: neg, pos: pos}, true, false)
 	if !p.st.hidden[label] {
 		n := min(len(xs), len(ys), len(neg), len(pos))
 		for i := range n {
@@ -183,7 +183,7 @@ func (p *Plot) ErrorBars(label string, xs []float64, ys []float64, neg []float64
 // ErrorBarsH declares horizontal error whiskers: bar i spans xs[i]-neg[i]
 // to xs[i]+pos[i] at height ys[i].
 func (p *Plot) ErrorBarsH(label string, xs []float64, ys []float64, neg []float64, pos []float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindErrH, label: label, xs: xs, ys: ys, neg: neg, pos: pos}, false, true)
+	p.addSeries(seriesFrame{kind: seriesKindErrH, label: label, xs: xs, ys: ys, neg: neg, pos: pos}, false, true)
 	if !p.st.hidden[label] {
 		n := min(len(xs), len(ys), len(neg), len(pos))
 		for i := range n {
@@ -209,7 +209,7 @@ func whiskerMissing(x float64, y float64, neg float64, pos float64) bool {
 // upstream. With SetupNextColor the fill uses the given color verbatim
 // (bring your own alpha); the palette default gets a soft alpha.
 func (p *Plot) ShadedBetween(label string, xs []float64, ys1 []float64, ys2 []float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindShadedBetween, label: label, xs: xs, ys: ys1, ys2: ys2}, true, true)
+	p.addSeries(seriesFrame{kind: seriesKindShadedBetween, label: label, xs: xs, ys: ys1, ys2: ys2}, true, true)
 	if !p.st.hidden[label] {
 		n := min(len(xs), len(ys2))
 		for i := range n {
@@ -242,7 +242,7 @@ func (p *Plot) IncludeY(v float64) *Plot {
 // digital series stack upward in declaration order. Contributes only x to
 // auto-fit.
 func (p *Plot) Digital(label string, xs []float64, ys []float64) *Plot {
-	p.addSeries(seriesFrame{kind: kindDigital, label: label, xs: xs, ys: ys}, true, false)
+	p.addSeries(seriesFrame{kind: seriesKindDigital, label: label, xs: xs, ys: ys}, true, false)
 	return p
 }
 

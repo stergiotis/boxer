@@ -187,10 +187,10 @@ type App struct {
 type inputFieldE uint8
 
 const (
-	inputPattern inputFieldE = iota
-	inputHaystack
-	inputPatternList
-	inputReplacement
+	inputFieldPattern inputFieldE = iota
+	inputFieldHaystack
+	inputFieldPatternList
+	inputFieldReplacement
 	inputFieldCount
 )
 
@@ -199,10 +199,10 @@ const (
 type resultTabE uint8
 
 const (
-	tabMatches resultTabE = iota
-	tabFunctions
-	tabMulti
-	tabSyntax
+	resultTabMatches resultTabE = iota
+	resultTabFunctions
+	resultTabMulti
+	resultTabSyntax
 	resultTabCount
 )
 
@@ -220,7 +220,7 @@ func newApp() (inst *App) {
 		chPub: adhocdata.NewWindowPublisher(chDatasetAlias),
 		// ClickHouse's own default — see [inlineFlags].
 		dotAll:     true,
-		selectedFn: fnExtractAll,
+		selectedFn: chFnExtractAll,
 	}
 	return
 }
@@ -407,20 +407,20 @@ func fmtElapsed(d time.Duration) (s string) {
 func fnValue(fn chFnE, o fnOutcome) (text string) {
 	defer func() { text = strings.ToValidUTF8(text, "\uFFFD") }()
 	switch fn {
-	case fnMatch:
+	case chFnMatch:
 		text = "0"
 		if o.Match {
 			text = "1"
 		}
-	case fnCountMatches:
+	case chFnCountMatches:
 		text = strconv.FormatUint(o.Count, 10)
-	case fnExtract:
+	case chFnExtract:
 		text = marshalling.EscapeString(o.Extract)
-	case fnRegexpExtract:
+	case chFnRegexpExtract:
 		text = marshalling.EscapeString(o.RegexpExtract)
-	case fnExtractAll:
+	case chFnExtractAll:
 		text = fmtStrings(o.ExtractAll)
-	case fnExtractAllGroups:
+	case chFnExtractAllGroups:
 		parts := make([]string, 0, len(o.Groups))
 		for _, g := range o.Groups {
 			parts = append(parts, fmtStrings(g))
@@ -433,7 +433,7 @@ func fnValue(fn chFnE, o fnOutcome) (text string) {
 // fnReplaceValue renders a replace function's value as a quoted literal.
 func fnReplaceValue(fn chFnE, o replaceOutcome) (text string) {
 	defer func() { text = strings.ToValidUTF8(text, "\uFFFD") }()
-	if fn == fnReplaceRegexpOne {
+	if fn == chFnReplaceRegexpOne {
 		text = marshalling.EscapeString(o.One)
 		return
 	}
@@ -534,10 +534,10 @@ func (inst *App) insertToken(tok string) {
 	field := inst.lastFocusedInput
 	inst.pendingInsert[field] += tok
 	switch field {
-	case inputReplacement:
-		inst.showTab(tabFunctions)
-	case inputPatternList:
-		inst.showTab(tabMulti)
+	case inputFieldReplacement:
+		inst.showTab(resultTabFunctions)
+	case inputFieldPatternList:
+		inst.showTab(resultTabMulti)
 	}
 }
 

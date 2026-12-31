@@ -27,45 +27,45 @@ import (
 type chFnE uint8
 
 const (
-	fnMatch chFnE = iota
-	fnCountMatches
-	fnExtract
-	fnRegexpExtract
-	fnExtractAll
-	// fnExtractAllGroups is evaluated only when the pattern captures:
+	chFnMatch chFnE = iota
+	chFnCountMatches
+	chFnExtract
+	chFnRegexpExtract
+	chFnExtractAll
+	// chFnExtractAllGroups is evaluated only when the pattern captures:
 	// ClickHouse rejects it otherwise ("There are no groups in regexp").
-	fnExtractAllGroups
-	fnReplaceRegexpOne
-	fnReplaceRegexpAll
+	chFnExtractAllGroups
+	chFnReplaceRegexpOne
+	chFnReplaceRegexpAll
 )
 
 // patternFns are the functions of the pattern alone, evaluated in one
 // query; replaceFns also read the replacement and run in their own, so a
 // replacement ClickHouse rejects (`\9` with one group) fails only them.
 var (
-	patternFns = []chFnE{fnMatch, fnCountMatches, fnExtract, fnRegexpExtract, fnExtractAll, fnExtractAllGroups}
-	replaceFns = []chFnE{fnReplaceRegexpOne, fnReplaceRegexpAll}
+	patternFns = []chFnE{chFnMatch, chFnCountMatches, chFnExtract, chFnRegexpExtract, chFnExtractAll, chFnExtractAllGroups}
+	replaceFns = []chFnE{chFnReplaceRegexpOne, chFnReplaceRegexpAll}
 )
 
 // name returns the function's name as ClickHouse spells it, with the
 // argument a row adds to it.
 func (inst chFnE) name() (name string) {
 	switch inst {
-	case fnMatch:
+	case chFnMatch:
 		name = "match"
-	case fnCountMatches:
+	case chFnCountMatches:
 		name = "countMatches"
-	case fnExtract:
+	case chFnExtract:
 		name = "extract"
-	case fnRegexpExtract:
+	case chFnRegexpExtract:
 		name = "regexpExtract(…, 0)"
-	case fnExtractAll:
+	case chFnExtractAll:
 		name = "extractAll"
-	case fnExtractAllGroups:
+	case chFnExtractAllGroups:
 		name = "extractAllGroups"
-	case fnReplaceRegexpOne:
+	case chFnReplaceRegexpOne:
 		name = "replaceRegexpOne"
-	case fnReplaceRegexpAll:
+	case chFnReplaceRegexpAll:
 		name = "replaceRegexpAll"
 	}
 	return
@@ -78,23 +78,23 @@ func (inst chFnE) name() (name string) {
 func (inst chFnE) expr(pattern string, replacement string) (sql string) {
 	p := marshalling.EscapeString(pattern)
 	switch inst {
-	case fnMatch:
+	case chFnMatch:
 		sql = "match(haystack, " + p + ")"
-	case fnCountMatches:
+	case chFnCountMatches:
 		sql = "countMatches(haystack, " + p + ")"
-	case fnExtract:
+	case chFnExtract:
 		sql = "extract(haystack, " + p + ")"
-	case fnRegexpExtract:
+	case chFnRegexpExtract:
 		// Index 0, the whole match: valid for every pattern, where the
 		// default index 1 is out of range for one without a group.
 		sql = "regexpExtract(haystack, " + p + ", 0)"
-	case fnExtractAll:
+	case chFnExtractAll:
 		sql = "extractAll(haystack, " + p + ")"
-	case fnExtractAllGroups:
+	case chFnExtractAllGroups:
 		sql = "extractAllGroups(haystack, " + p + ")"
-	case fnReplaceRegexpOne:
+	case chFnReplaceRegexpOne:
 		sql = "replaceRegexpOne(haystack, " + p + ", " + marshalling.EscapeString(replacement) + ")"
-	case fnReplaceRegexpAll:
+	case chFnReplaceRegexpAll:
 		sql = "replaceRegexpAll(haystack, " + p + ", " + marshalling.EscapeString(replacement) + ")"
 	}
 	return

@@ -73,7 +73,7 @@ func TestOperationsRefuseWhatTheyCannotDo(t *testing.T) {
 	h := ops.Bind(inst)
 
 	require.NoError(t, command(t, h, opShowTab, ShowTabArgs{Tab: "Functions"}))
-	assert.Equal(t, tabFunctions, inst.tab)
+	assert.Equal(t, resultTabFunctions, inst.tab)
 	assert.Error(t, command(t, h, opShowTab, ShowTabArgs{Tab: "nope"}))
 
 	require.NoError(t, command(t, h, opApplyShowcase, ApplyShowcaseArgs{Name: showcaseCases[0].Title}))

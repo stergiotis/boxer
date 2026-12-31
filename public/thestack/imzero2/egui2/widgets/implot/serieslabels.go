@@ -186,11 +186,11 @@ func (p *Plot) SeriesLabelStats() SeriesLabelStats {
 
 // seriesLabelRank says whether an item of kind k gives a series a name at
 // its line, and how good a line it is to name by: 0 is none.
-func seriesLabelRank(k seriesKind) uint8 {
+func seriesLabelRank(k seriesKindE) uint8 {
 	switch k {
-	case kindLine, kindStairs:
+	case seriesKindLine, seriesKindStairs:
 		return 2
-	case kindShaded, kindShadedBetween:
+	case seriesKindShaded, seriesKindShadedBetween:
 		return 1
 	}
 	return 0
@@ -575,7 +575,7 @@ func (p *Plot) placeSeriesLabelBeside(i int, tr transform, areaX, areaY, areaW, 
 	}
 	for si := range p.series {
 		s := &p.series[si]
-		if s.label == l.label || st.hidden[s.label] || (s.kind != kindLine && s.kind != kindStairs) {
+		if s.label == l.label || st.hidden[s.label] || (s.kind != seriesKindLine && s.kind != seriesKindStairs) {
 			continue
 		}
 		sTr := p.seriesTransform(s, tr, areaX, areaY, areaW, areaH)
@@ -611,7 +611,7 @@ func lineCrossesRect(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) bool 
 			continue
 		}
 		if have {
-			if s.kind == kindStairs {
+			if s.kind == seriesKindStairs {
 				if crosses(qx, qy, px, qy) || crosses(px, qy, px, py) {
 					return true
 				}
@@ -735,12 +735,12 @@ func (p *Plot) emitSeriesLabelSense(areaX, areaW float32) {
 // only a line wholly outside the view is walked whole.
 func lineEnd(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) (ax, ay float32, end lineEndE) {
 	n := min(len(s.xs), len(s.ys))
-	if s.kind == kindShadedBetween {
+	if s.kind == seriesKindShadedBetween {
 		n = min(n, len(s.ys2))
 	}
 	at := func(i int) (px, py float32, fin bool) {
 		y := s.ys[i]
-		if s.kind == kindShadedBetween {
+		if s.kind == seriesKindShadedBetween {
 			if !tr.validY(y) || !tr.validY(s.ys2[i]) {
 				return 0, 0, false
 			}
@@ -779,7 +779,7 @@ func lineEnd(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) (ax, ay float
 		if !qfin {
 			continue
 		}
-		if s.kind == kindStairs {
+		if s.kind == seriesKindStairs {
 			// A step holds the earlier value up to the later x, then rises:
 			// the riser is the later piece.
 			if ax, ay, ok = lastInRect(px, qy, px, py, x0, y0, x1, y1); ok {

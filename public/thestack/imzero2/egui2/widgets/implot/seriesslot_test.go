@@ -36,13 +36,13 @@ func TestSetupSeriesSlotWithEveryColorGivenOut(t *testing.T) {
 
 func TestLegendGlyphFollowsTheMark(t *testing.T) {
 	series := []seriesFrame{
-		{kind: kindScatter, label: "points", marker: MarkerDiamond},
-		{kind: kindStairs, label: "best"},
-		{kind: kindBars, label: "bars"},
-		{kind: kindErrV, label: "range"},
-		{kind: kindScatter, label: "range", marker: MarkerCircle},
-		{kind: kindLine, label: "line"},
-		{kind: kindScatter, label: "line", marker: MarkerCross},
+		{kind: seriesKindScatter, label: "points", marker: MarkerDiamond},
+		{kind: seriesKindStairs, label: "best"},
+		{kind: seriesKindBars, label: "bars"},
+		{kind: seriesKindErrV, label: "range"},
+		{kind: seriesKindScatter, label: "range", marker: MarkerCircle},
+		{kind: seriesKindLine, label: "line"},
+		{kind: seriesKindScatter, label: "line", marker: MarkerCross},
 	}
 	for label, want := range map[string]legend.GlyphE{
 		"points": legend.GlyphMarker, "best": legend.GlyphLine, "bars": legend.GlyphSwatch,

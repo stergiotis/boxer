@@ -40,20 +40,20 @@ const (
 
 // dockTabs is the order the result tabs are declared in, the advanced ones
 // last: turning the advanced mode on appends them.
-var dockTabs = [resultTabCount]resultTabE{tabMatches, tabSyntax, tabFunctions, tabMulti}
+var dockTabs = [resultTabCount]resultTabE{resultTabMatches, resultTabSyntax, resultTabFunctions, resultTabMulti}
 
 // advanced is whether the tab belongs to the advanced mode only.
-func (inst resultTabE) advanced() bool { return inst == tabFunctions || inst == tabMulti }
+func (inst resultTabE) advanced() bool { return inst == resultTabFunctions || inst == resultTabMulti }
 
 func (inst resultTabE) title() string {
 	switch inst {
-	case tabMatches:
+	case resultTabMatches:
 		return "Matches"
-	case tabFunctions:
+	case resultTabFunctions:
 		return "ClickHouse functions"
-	case tabMulti:
+	case resultTabMulti:
 		return "Several patterns"
-	case tabSyntax:
+	case resultTabSyntax:
 		return "Syntax"
 	}
 	return "?"
@@ -122,14 +122,14 @@ func (inst *App) setMode(mode modeE) {
 	}
 	inst.mode = mode
 	if mode == modeAdvanced {
-		inst.showTab(tabFunctions)
+		inst.showTab(resultTabFunctions)
 		return
 	}
 	if inst.tab.advanced() {
-		inst.showTab(tabMatches)
+		inst.showTab(resultTabMatches)
 	}
-	if inst.lastFocusedInput == inputReplacement || inst.lastFocusedInput == inputPatternList {
-		inst.lastFocusedInput = inputPattern
+	if inst.lastFocusedInput == inputFieldReplacement || inst.lastFocusedInput == inputFieldPatternList {
+		inst.lastFocusedInput = inputFieldPattern
 	}
 }
 
@@ -214,13 +214,13 @@ func (inst *App) renderPattern() {
 	for range c.Horizontal().KeepIter() {
 		c.Label("Pattern").Send()
 		inst.patternEdit.set(inst.ids.PrepareStr("pattern").Derive())
-		resp := inst.withInsert(inputPattern, inst.patternHl.TextEdit(inst.ids.PrepareStr("pattern"), inst.pattern, false, regexeditSingle)).
+		resp := inst.withInsert(inputFieldPattern, inst.patternHl.TextEdit(inst.ids.PrepareStr("pattern"), inst.pattern, false, regexeditSingle)).
 			AccessibleName("Pattern").
 			DesiredWidth(max(w-modeReserveW, patternMinW)).
 			HintText(`a regular expression, such as \d+`).
 			SendRespVal(&inst.pattern)
 		if resp.HasGainedFocus() || resp.HasFocus() {
-			inst.lastFocusedInput = inputPattern
+			inst.lastFocusedInput = inputFieldPattern
 		}
 		mode := inst.mode
 		if selector.Segmented(inst.ids, "mode", &mode).
@@ -235,9 +235,9 @@ func (inst *App) renderPattern() {
 		c.Checkbox(inst.ids.PrepareStr("ml"), inst.multiline, "^ and $ match at lines (?m)").SendRespVal(&inst.multiline)
 		c.Checkbox(inst.ids.PrepareStr("dot"), inst.dotAll, "Dot matches newline (?s)").SendRespVal(&inst.dotAll)
 		switch s := inst.standing(); s.state {
-		case patternInvalid:
+		case patternStateInvalid:
 			noteLabel(errorFg, icons.IconWarning+" "+s.reason, "Not a valid pattern. "+s.full)
-		case patternClickHouseOnly:
+		case patternStateClickHouseOnly:
 			noteLabel(warnFg, icons.IconWarning+" ClickHouse accepts this pattern; its matches cannot be marked", "This window reads patterns with another engine, which says: "+s.full)
 		}
 	}
@@ -278,7 +278,7 @@ func (inst *App) renderDock() {
 
 // tabTitle is a result tab's title; the matches' says how many there are.
 func (inst *App) tabTitle(t resultTabE) string {
-	if a := inst.analysis(); t == tabMatches && inst.standing().state == patternValid && a.haystack != "" {
+	if a := inst.analysis(); t == resultTabMatches && inst.standing().state == patternStateValid && a.haystack != "" {
 		return t.title() + " (" + strconv.Itoa(len(a.matches)) + ")"
 	}
 	return t.title()
@@ -286,11 +286,11 @@ func (inst *App) tabTitle(t resultTabE) string {
 
 func (inst *App) renderResult(t resultTabE, w float32) {
 	switch t {
-	case tabFunctions:
+	case resultTabFunctions:
 		inst.renderFunctionsTab(w)
-	case tabMulti:
+	case resultTabMulti:
 		inst.renderMultiTab(w)
-	case tabSyntax:
+	case resultTabSyntax:
 		inst.renderSyntaxTab(w)
 	default:
 		inst.renderMatchesTab(w)
@@ -308,9 +308,9 @@ func (inst *App) renderText() {
 		CodeEditor().
 		AccessibleName("Text to search").
 		HintText("paste or type the text here")
-	resp := scrolledEditor(w, h, inst.withInsert(inputHaystack, inst.markMatches(edit)).Frame(false), &inst.haystack)
+	resp := scrolledEditor(w, h, inst.withInsert(inputFieldHaystack, inst.markMatches(edit)).Frame(false), &inst.haystack)
 	if resp.HasGainedFocus() || resp.HasFocus() {
-		inst.lastFocusedInput = inputHaystack
+		inst.lastFocusedInput = inputFieldHaystack
 	}
 }
 
@@ -332,13 +332,13 @@ func (inst *App) renderStatusRow() {
 		a := inst.analysis()
 		state := inst.standing().state
 		switch {
-		case state == patternEmpty:
+		case state == patternStateEmpty:
 			c.Label("No pattern").Send()
-		case state == patternInvalid:
+		case state == patternStateInvalid:
 			c.Label("No valid pattern").Send()
 		case a.haystack == "":
 			c.Label("No text").Send()
-		case state == patternClickHouseOnly:
+		case state == patternStateClickHouseOnly:
 			c.Label("ClickHouse finds " + counted(int(inst.fnLane.view(inst.singleKey()).Value.Count), "match", "matches")).Send()
 		default:
 			c.Label(counted(len(a.matches), "match", "matches")).Send()

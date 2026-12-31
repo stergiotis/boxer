@@ -19,20 +19,20 @@ import (
 type blockKindE uint8
 
 const (
-	kindParagraph blockKindE = iota
-	kindHeading
-	kindCode
-	kindList
-	kindQuote
-	kindRule
-	kindCallout
-	kindTable
-	kindFrontmatter
-	// kindRaw is source the parse turned into no block — an HTML block, a
+	blockKindParagraph blockKindE = iota
+	blockKindHeading
+	blockKindCode
+	blockKindList
+	blockKindQuote
+	blockKindRule
+	blockKindCallout
+	blockKindTable
+	blockKindFrontmatter
+	// blockKindRaw is source the parse turned into no block — an HTML block, a
 	// link reference definition, a line the lowering dropped. It is edited
 	// as text so that nothing in the document is out of reach, and it is
 	// never merged into or deleted along with a neighbour.
-	kindRaw
+	blockKindRaw
 )
 
 // block is one editable block: its byte range in the source (line-snapped,
@@ -57,7 +57,7 @@ type block struct {
 func blocksOf(src string, doc *markdown.Doc) (out []block) {
 	var parsed []block
 	if s, e, ok := doc.FrontmatterSpan(); ok {
-		parsed = append(parsed, block{start: s, stop: e, kind: kindFrontmatter, docIndex: -1})
+		parsed = append(parsed, block{start: s, stop: e, kind: blockKindFrontmatter, docIndex: -1})
 	}
 	for i, bi := range doc.Blocks() {
 		if bi.Synthetic {
@@ -111,7 +111,7 @@ func rawRuns(src string, from, to int) (runs []block) {
 		case !blank && start < 0:
 			start = pos
 		case blank && start >= 0:
-			runs = append(runs, block{start: start, stop: pos - 1, kind: kindRaw, docIndex: -1})
+			runs = append(runs, block{start: start, stop: pos - 1, kind: blockKindRaw, docIndex: -1})
 			start = -1
 		}
 		pos = le + 1
@@ -121,7 +121,7 @@ func rawRuns(src string, from, to int) (runs []block) {
 		if stop > 0 && src[stop-1] == '\n' {
 			stop--
 		}
-		runs = append(runs, block{start: start, stop: stop, kind: kindRaw, docIndex: -1})
+		runs = append(runs, block{start: start, stop: stop, kind: blockKindRaw, docIndex: -1})
 	}
 	return
 }
@@ -129,21 +129,21 @@ func rawRuns(src string, from, to int) (runs []block) {
 func kindOf(k markdown.BlockKindE) blockKindE {
 	switch k {
 	case markdown.BlockHeading:
-		return kindHeading
+		return blockKindHeading
 	case markdown.BlockCodeBlock:
-		return kindCode
+		return blockKindCode
 	case markdown.BlockList:
-		return kindList
+		return blockKindList
 	case markdown.BlockBlockquote:
-		return kindQuote
+		return blockKindQuote
 	case markdown.BlockHorizontalRule:
-		return kindRule
+		return blockKindRule
 	case markdown.BlockCallout:
-		return kindCallout
+		return blockKindCallout
 	case markdown.BlockTable:
-		return kindTable
+		return blockKindTable
 	default:
-		return kindParagraph
+		return blockKindParagraph
 	}
 }
 

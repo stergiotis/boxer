@@ -12,8 +12,8 @@ func TestBarGroupsSideBySideSplitsTheGroup(t *testing.T) {
 		t.Fatalf("series = %d, want 2", len(p.series))
 	}
 	a, b := p.series[0], p.series[1]
-	if a.kind != kindBars || a.width != 0.4 || b.width != 0.4 {
-		t.Errorf("kind %v widths %v %v, want kindBars 0.4 0.4", a.kind, a.width, b.width)
+	if a.kind != seriesKindBars || a.width != 0.4 || b.width != 0.4 {
+		t.Errorf("kind %v widths %v %v, want seriesKindBars 0.4 0.4", a.kind, a.width, b.width)
 	}
 	if !near(a.xs[0], -0.2) || !near(b.xs[0], 0.2) || !near(a.xs[1], 0.8) || !near(b.xs[1], 1.2) {
 		t.Errorf("positions a=%v b=%v, want a=[-0.2 0.8] b=[0.2 1.2]", a.xs, b.xs)
@@ -62,8 +62,8 @@ func TestBarGroupsStackedHorizontalRects(t *testing.T) {
 	p := newTestPlot()
 	p.BarGroups([]string{"a", "b"}, [][]float64{{2}, {3}}, []float64{5}, 1, BarGroupsStacked|BarGroupsHorizontal)
 	s := p.series[1]
-	if s.kind != kindBarsH {
-		t.Fatalf("kind = %v, want kindBarsH", s.kind)
+	if s.kind != seriesKindBarsH {
+		t.Fatalf("kind = %v, want seriesKindBarsH", s.kind)
 	}
 	minXs, minYs, maxXs, maxYs, _ := barRects(&s, barsTransform(), 0)
 	got := rectsOf(minXs, minYs, maxXs, maxYs)

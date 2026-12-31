@@ -133,7 +133,7 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 		}
 	}
 	switch s.kind {
-	case kindLine, kindStairs:
+	case seriesKindLine, seriesKindStairs:
 		piece := func(ax, ay, bx, by float32) {
 			for k := range boxes {
 				b := &boxes[k]
@@ -154,7 +154,7 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 				continue
 			}
 			if have {
-				if s.kind == kindStairs {
+				if s.kind == seriesKindStairs {
 					piece(qx, qy, px, qy)
 					piece(px, qy, px, py)
 				} else {
@@ -163,7 +163,7 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 			}
 			qx, qy, have = px, py, true
 		}
-	case kindDensity:
+	case seriesKindDensity:
 		stride := max(n/4096, 1)
 		for i := 0; i < n; i += stride {
 			if !tr.validPoint(s.xs[i], s.ys[i]) {
@@ -174,7 +174,7 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 				hit(px, py, px, py)
 			}
 		}
-	case kindScatter, kindScatterStyled, kindStems, kindErrV, kindErrH, kindErrXY, kindText:
+	case seriesKindScatter, seriesKindScatterStyled, seriesKindStems, seriesKindErrV, seriesKindErrH, seriesKindErrXY, seriesKindText:
 		for i := range n {
 			if !tr.validPoint(s.xs[i], s.ys[i]) {
 				continue
@@ -184,7 +184,7 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 				hit(px, py, px, py)
 			}
 		}
-	case kindEllipses:
+	case seriesKindEllipses:
 		var bufX [17]float64
 		var bufY [17]float64
 		for _, sp := range s.ellipses {
@@ -199,7 +199,7 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 				}
 			}
 		}
-	case kindBars, kindBarsH:
+	case seriesKindBars, seriesKindBarsH:
 		half := s.width / 2
 		for i := range n {
 			if !tr.validPoint(s.xs[i], s.ys[i]) {
@@ -213,7 +213,7 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 				ref = s.refs[i]
 			}
 			var x0, x1, y0, y1 float32
-			if s.kind == kindBarsH {
+			if s.kind == seriesKindBarsH {
 				x0, x1 = tr.pxX(ref), tr.pxX(s.xs[i])
 				y0, y1 = tr.pxY(s.ys[i]-half), tr.pxY(s.ys[i]+half)
 			} else {
@@ -222,13 +222,13 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 			}
 			hit(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
 		}
-	case kindInfV:
+	case seriesKindInfV:
 		for i := range s.xs {
 			if px := tr.pxX(s.xs[i]); isFinite32(px) {
 				hit(px, float32(math.Inf(-1)), px, float32(math.Inf(1)))
 			}
 		}
-	case kindInfH:
+	case seriesKindInfH:
 		for i := range s.ys {
 			if py := tr.pxY(s.ys[i]); isFinite32(py) {
 				hit(float32(math.Inf(-1)), py, float32(math.Inf(1)), py)

@@ -27,9 +27,9 @@ func TestNew(t *testing.T) {
 
 func TestNew_HasStackTrace(t *testing.T) {
 	err := New("with stack")
-	st, ok := err.(stackTracer)
+	st, ok := err.(stackTracerI)
 	if !ok {
-		t.Fatal("expected error to implement stackTracer")
+		t.Fatal("expected error to implement stackTracerI")
 	}
 	trace := st.StackTrace()
 	if len(trace) == 0 {
@@ -74,9 +74,9 @@ func TestErrorf_WrappingSingleError(t *testing.T) {
 	}
 
 	// Should have its own stack trace
-	st, ok := outer.(stackTracer)
+	st, ok := outer.(stackTracerI)
 	if !ok {
-		t.Fatal("expected outer to implement stackTracer")
+		t.Fatal("expected outer to implement stackTracerI")
 	}
 	if len(st.StackTrace()) == 0 {
 		t.Fatal("expected non-empty stack trace on outer")
@@ -93,7 +93,7 @@ func TestErrorf_WrappingMultipleErrors(t *testing.T) {
 		t.Fatalf("expected 'first' in message, got %q", outer.Error())
 	}
 
-	// The fmt.Errorf with %w on a joined error produces an unwrapableMulti
+	// The fmt.Errorf with %w on a joined error produces an unwrapableMultiI
 	u, ok := outer.(interface{ Unwrap() []error })
 	if !ok {
 		// It might wrap as single depending on fmt.Errorf behavior
@@ -184,7 +184,7 @@ func TestErrorfWithDataWithoutStack(t *testing.T) {
 		t.Fatalf("unexpected message: %q", e.Error())
 	}
 
-	st, ok := e.(stackTracer)
+	st, ok := e.(stackTracerI)
 	if !ok {
 		// withStackError with nil stack
 		_ = st
@@ -200,7 +200,7 @@ func TestErrorfWithDataWithoutStack_WrappingSingle(t *testing.T) {
 	inner := New("inner")
 	e := ErrorfWithDataWithoutStack(nil, "outer: %w", inner)
 
-	st, ok := e.(stackTracer)
+	st, ok := e.(stackTracerI)
 	if ok {
 		trace := st.StackTrace()
 		if trace != nil {
@@ -216,7 +216,7 @@ func TestErrorfWithDataWithoutStack_WrappingMulti(t *testing.T) {
 	joined := errors.Join(New("a"), New("b"))
 	e := ErrorfWithDataWithoutStack(nil, "outer: %w", joined)
 
-	st, ok := e.(stackTracer)
+	st, ok := e.(stackTracerI)
 	if ok {
 		trace := st.StackTrace()
 		if trace != nil {
@@ -256,9 +256,9 @@ func TestWithStackError_NilStack(t *testing.T) {
 func TestSingleWrappedWithStackError_NilStack(t *testing.T) {
 	inner := errors.New("inner")
 	wrapped := fmt.Errorf("outer: %w", inner)
-	us, ok := wrapped.(unwrapableSingle)
+	us, ok := wrapped.(unwrapableSingleI)
 	if !ok {
-		t.Skip("fmt.Errorf didn't produce unwrapableSingle")
+		t.Skip("fmt.Errorf didn't produce unwrapableSingleI")
 	}
 	e := &singleWrappedWithStackError{
 		wrappedErr: us,
@@ -1074,14 +1074,14 @@ func TestErrorfWithData_MultiWrapped_AllMethods(t *testing.T) {
 	// Exercise GetCBORStructuredData
 	esd, ok := outer.(ErrorWithStructuredDataI)
 	if !ok {
-		t.Skip("not ErrorWithStructuredDataI — fmt.Errorf may not produce unwrapableMulti")
+		t.Skip("not ErrorWithStructuredDataI — fmt.Errorf may not produce unwrapableMultiI")
 	}
 	if !bytes.Equal(esd.GetCBORStructuredData(), data) {
 		t.Fatal("CBOR data mismatch")
 	}
 
 	// Exercise StackTrace()
-	st, ok := outer.(stackTracer)
+	st, ok := outer.(stackTracerI)
 	if ok {
 		trace := st.StackTrace()
 		if len(trace) == 0 {
