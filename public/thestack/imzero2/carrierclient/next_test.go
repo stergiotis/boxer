@@ -44,7 +44,7 @@ func TestNextReturnsVideoAndControlInOrder(t *testing.T) {
 
 	msg, err = c.Next(time.Second)
 	require.NoError(t, err)
-	assert.Equal(t, Message{}, msg, "neither, for what this client does not read")
+	assert.Equal(t, Message{Mesh: []byte{1, 2}}, msg)
 
 	_, err = c.Next(time.Second)
 	require.Error(t, err)

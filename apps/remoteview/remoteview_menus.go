@@ -39,6 +39,8 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 		for _, v := range allSizes {
 			selector.RadioValue(inst.ids.PrepareStr("size-"+v.String()), &inst.size, v).Text(v.String()).Tooltip(v.tip()).Send()
 		}
+		c.Separator().Send()
+		inst.renderLane()
 	}
 	for range c.MenuButton(atomsMenuClipboard).KeepIter() {
 		current := inst.clipboardSetting()

@@ -18,8 +18,8 @@ scene:
 The window opens on a second headless host the runner starts, which shows the
 hello app. It reaches *watching* and says the size and codec of what it shows,
 and what to do when the picture is clicked. After **Control** is switched on it
-operates the host and says where the keys go, and has the host resize its
-screen. Choosing another host changes to it; nothing answers at that one. After
+operates the host and says where the keys go, has the host resize its screen,
+and has it send drawing commands instead of video. Choosing another host changes to it; nothing answers at that one. After
 **Cancel** the first host is watched again, and its last picture stays after
 **Disconnect**. The scene ends on the window's own help.
 
@@ -51,6 +51,14 @@ screen. Choosing another host changes to it; nothing answers at that one. After
 {"do":"wait","valueContains":"in control","role":"label"}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"capture","text":"remoteview-resized"}
+
+{"do":"note","text":"--- the host sends what it draws instead of a video ---"}
+{"do":"click","name":"View","role":"button"}
+{"do":"wait","name":"Sent as drawing commands","settleMs":300}
+{"do":"click","name":"Sent as drawing commands","settleMs":500}
+{"do":"wait","valueContains":"drawing commands · in control","role":"label"}
+{"do":"key","text":"Escape","settleMs":300}
+{"do":"capture","text":"remoteview-drawing"}
 
 {"do":"note","text":"--- another host, chosen while this one is watched; nothing answers there ---"}
 {"do":"click","value":"This machine","role":"combo_box"}

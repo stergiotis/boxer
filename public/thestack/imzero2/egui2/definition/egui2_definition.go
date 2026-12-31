@@ -28,6 +28,7 @@ func Definitions() []ir.NodeI {
 		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsPainterBlock(), nil),
 		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsScrollingTexture(), nil),
 		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsImage(), nil),
+		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsMeshScreen(), nil),
 		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsCodeView(), nil),
 		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsDock(), nil),
 		definitionsSpecial(),

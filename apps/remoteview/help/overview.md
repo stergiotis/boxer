@@ -38,6 +38,22 @@ The **View** menu says how the host's screen and this window come to match:
 | Actual size | The size the host lays it out in, with scroll bars. |
 | Resize the host | While you have control, the host lays its screen out for this window and follows it, for everyone who watches. Choosing another setting while in control gives the host its earlier size back. When control ends otherwise, the host keeps the size it has. |
 
+The same menu says how the host sends its screen. You need control to change it,
+because it changes for everyone who watches the host, and stays when you leave:
+
+| Setting | Meaning |
+| --- | --- |
+| Sent as video | Little data whatever happens on the screen. Colours and small text differ slightly from the host's own screen. |
+| Sent as drawing commands | Exactly what the host draws, and no `ffmpeg` is needed. About 1 MB at the start, and about ten times the data of a video while something moves or scrolls. For a fast connection. |
+
+Which one is in use stands beside the state. The numbers are from one machine and
+two applications. A host that cannot encode video, or one from before this
+choice existed, keeps what it does, and the window says so.
+
+Drawing commands gain the most when this application itself runs without a
+display and is set to send drawing commands: the picture then passes through it
+as it is, neither decoded nor encoded again.
+
 Pausing the window ends the connection, and resuming opens it again, without
 control.
 
@@ -108,13 +124,11 @@ The address this window itself is served on is refused. The runtime lists every
 connection with its host, times and bytes in `keelson('streams')`, and the hosts,
 with what is wrong with an entry, in `keelson('stream_endpoints')`.
 
-The host has to send video. One that sends drawing commands instead (the *mesh*
-output) is reported as **no video**; choose a video codec in its video output
-window, or open its page in a browser.
-
-The video is decoded by `ffmpeg`. Its location is taken from
+A host's video is decoded by `ffmpeg`. Its location is taken from
 `IMZERO2_FFMPEG_BIN`, or it is looked up in the usual places. If that ffmpeg
-cannot decode what the host sends, the window says so and stops trying.
+cannot decode what the host sends, the window says so and stops trying. Set the
+host to *mesh*, which are the drawing commands, in its own video output window
+then, or start it with `IMZERO2_HEADLESS_CODEC=mesh`.
 
 ## What the states mean
 
@@ -125,7 +139,6 @@ cannot decode what the host sends, the window says so and stops trying.
 | not reachable | No host has answered yet. It is tried again until you cancel. |
 | waiting | The host answered; its first picture is on the way. |
 | watching | The picture is the host's screen. |
-| no video | The host is connected but sends drawing commands. |
 | connection lost | The connection ended, and is tried again until you disconnect. The picture is dimmed: it is what the screen was. |
 | refused | The connection was refused: an unknown host key, a login, or a host that is not configured. It is not tried again by itself, because servers lock out who repeats a login. Press **Connect** to try again. |
 | cannot decode | This machine's ffmpeg does not decode the host's video. |
@@ -136,5 +149,3 @@ cannot decode what the host sends, the window says so and stops trying.
   Somebody who then opens the host's page in a browser takes the session over
   there before they can operate it. This window then says *Another viewer took
   control* if it had it.
-- Video is a lossy copy. Colours and small text differ slightly from the
-  host's own screen.

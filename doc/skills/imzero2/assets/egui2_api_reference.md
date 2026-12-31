@@ -116,6 +116,7 @@ status: draft
 | MemoryResetAreas | Procedural | No | 0 | 0 | - | - |
 | MenuBar | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | MenuButton | BuilderFactory | No | 0 | 1 | 0 | BlockIterator |
+| MeshScreen | BuilderFactory | Yes | 6 | 0 | 0 | Immediate |
 | Modal | BuilderFactory | Yes | 0 | 0 | 0 | Immediate, BlockIterator |
 | MoveWindowToTop | Procedural | Reference | 0 | 0 | - | - |
 | NewTable | BuilderFactory | Yes | 0 | 0 | 9 | Immediate |
@@ -1328,6 +1329,29 @@ Block
 #### Return Type
 
 Block
+
+---
+
+### MeshScreen
+
+- **Type:** BuilderFactory
+- **Identity:** Yes
+- **Features:** Immediate
+
+#### Constructor Arguments
+
+| Name | Kind | Type |
+|------|------|------|
+| widthPt | plain | f32 |
+| heightPt | plain | f32 |
+| baseRevision | plain | u64 |
+| revision | plain | u64 |
+| opacity | plain | f32 |
+| data | plain | u8h |
+
+#### Return Type
+
+MeshScreen
 
 ---
 

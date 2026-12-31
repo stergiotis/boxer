@@ -19,13 +19,12 @@ const (
 	phaseUnreachable               // no connection yet, and tried again
 	phaseWaiting                   // connected, no picture yet
 	phaseWatching                  // the picture is the host's screen
-	phaseNoVideo                   // connected to a host that sends no video
 	phaseLost                      // the connection ended and is tried again
 	phaseFailed                    // this machine cannot decode what the host sends
 	phaseRefused                   // no connection, and trying again would not help
 )
 
-var allPhases = []phaseE{phaseIdle, phaseConnecting, phaseUnreachable, phaseWaiting, phaseWatching, phaseNoVideo, phaseLost, phaseFailed, phaseRefused}
+var allPhases = []phaseE{phaseIdle, phaseConnecting, phaseUnreachable, phaseWaiting, phaseWatching, phaseLost, phaseFailed, phaseRefused}
 
 func (inst phaseE) String() (s string) {
 	switch inst {
@@ -39,8 +38,6 @@ func (inst phaseE) String() (s string) {
 		return "waiting"
 	case phaseWatching:
 		return "watching"
-	case phaseNoVideo:
-		return "no video"
 	case phaseLost:
 		return "connection lost"
 	case phaseFailed:
@@ -73,8 +70,6 @@ func observePhase(watching bool, st carrierwatch.Status) (ph phaseE) {
 		return phaseWaiting
 	case carrierwatch.StateWatching:
 		return phaseWatching
-	case carrierwatch.StateNoVideo:
-		return phaseNoVideo
 	case carrierwatch.StateLost:
 		return lost
 	}
@@ -94,12 +89,11 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		StateColor: phaseColor,
 	})
 	m.AddRule(phaseIdle, phaseConnecting).
-		AddRule(phaseConnecting, phaseUnreachable, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseRefused, phaseIdle).
-		AddRule(phaseUnreachable, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseRefused, phaseIdle).
-		AddRule(phaseWaiting, phaseWatching, phaseNoVideo, phaseLost, phaseFailed, phaseIdle).
-		AddRule(phaseWatching, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseIdle).
-		AddRule(phaseNoVideo, phaseWaiting, phaseLost, phaseFailed, phaseIdle).
-		AddRule(phaseLost, phaseWaiting, phaseNoVideo, phaseFailed, phaseRefused, phaseIdle).
+		AddRule(phaseConnecting, phaseUnreachable, phaseWaiting, phaseLost, phaseFailed, phaseRefused, phaseIdle).
+		AddRule(phaseUnreachable, phaseWaiting, phaseLost, phaseFailed, phaseRefused, phaseIdle).
+		AddRule(phaseWaiting, phaseWatching, phaseLost, phaseFailed, phaseIdle).
+		AddRule(phaseWatching, phaseWaiting, phaseLost, phaseFailed, phaseIdle).
+		AddRule(phaseLost, phaseWaiting, phaseFailed, phaseRefused, phaseIdle).
 		AddRule(phaseFailed, phaseConnecting).
 		AddRule(phaseRefused, phaseConnecting).
 		EdgeLabel(phaseIdle, phaseConnecting, "Connect").
@@ -107,14 +101,13 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		EdgeLabel(phaseConnecting, phaseUnreachable, "no answer").
 		EdgeLabel(phaseUnreachable, phaseWaiting, "host answered").
 		EdgeLabel(phaseWaiting, phaseWatching, "first picture").
-		EdgeLabel(phaseWatching, phaseWaiting, "size or codec changed").
+		EdgeLabel(phaseWatching, phaseWaiting, "size or lane changed").
 		EdgeLabel(phaseWatching, phaseLost, "connection ended").
 		EdgeLabel(phaseLost, phaseWaiting, "connected again").
-		EdgeLabel(phaseNoVideo, phaseWaiting, "host switched to video").
 		EdgeLabel(phaseConnecting, phaseRefused, "trying again does not help").
 		EdgeLabel(phaseFailed, phaseConnecting, "Connect").
 		EdgeLabel(phaseRefused, phaseConnecting, "Connect")
-	for _, ph := range []phaseE{phaseWaiting, phaseWatching, phaseNoVideo, phaseLost} {
+	for _, ph := range []phaseE{phaseWaiting, phaseWatching, phaseLost} {
 		m.EdgeLabel(ph, phaseIdle, "Disconnect")
 	}
 	for _, ph := range []phaseE{phaseConnecting, phaseUnreachable} {
@@ -129,7 +122,7 @@ func phaseColor(ph phaseE, _ bool) styletokens.RGBA8 {
 		return styletokens.AccentDefault
 	case phaseWatching:
 		return styletokens.SuccessDefault
-	case phaseNoVideo, phaseLost, phaseUnreachable:
+	case phaseLost, phaseUnreachable:
 		return styletokens.WarningDefault
 	case phaseFailed, phaseRefused:
 		return styletokens.ErrorDefault
@@ -143,7 +136,7 @@ func phaseTone(ph phaseE) badge.ToneE {
 		return badge.TonePrimary
 	case phaseWatching:
 		return badge.ToneSuccess
-	case phaseNoVideo, phaseLost, phaseUnreachable:
+	case phaseLost, phaseUnreachable:
 		return badge.ToneWarning
 	case phaseFailed, phaseRefused:
 		return badge.ToneError

@@ -41,7 +41,7 @@ var manifest = app.Manifest{
 	Summary:  "Watch and operate a headless host, here or over SSH",
 	Icon:     icons.PhMonitorPlay,
 	Topics:   []app.TopicT{app.TopicRuntime, app.TopicUi},
-	Keywords: []string{"remote", "headless", "screen", "video", "carrier", "watch", "control", "ssh"},
+	Keywords: []string{"remote", "headless", "screen", "video", "mesh", "carrier", "watch", "control", "ssh"},
 	Surface:  app.SurfaceWindowed,
 	Maturity: app.MaturityIncubating,
 	// Which way copied text may travel, and the host connected to last.

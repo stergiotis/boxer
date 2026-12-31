@@ -285,6 +285,17 @@ fn build_video_caps(
     out
 }
 
+/// The codec for a viewer that asks for video: the one sent last, else the
+/// first this host encodes.
+fn video_codec_for_request(
+    last: Option<VideoCodec>,
+    host: &[(VideoCodec, LaneProbe, LaneProbe)],
+) -> Option<VideoCodec> {
+    last.or_else(|| {
+        host.iter().find(|(_, sw, hw)| sw.is_ok() || hw.is_ok()).map(|&(codec, _, _)| codec)
+    })
+}
+
 /// The rasterizer this build uses (`headless_soft`, CPU-rasterized via
 /// `egui_software_backend`).
 #[cfg(feature = "headless_soft")]
@@ -805,6 +816,23 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
             }
         }
 
+        // Lane switch (wire SetLane — a viewer that shows either).
+        if let Some(c) = &mut carrier
+            && let Some(meshes) = c.take_lane_request()
+        {
+            let codec = if meshes {
+                Some(VideoCodec::Mesh)
+            } else {
+                video_codec_for_request(c.last_video_codec(), &host_encode_caps)
+            };
+            if let Some(codec) = codec {
+                c.set_video_codec(codec);
+                next_deadline = std::time::Instant::now();
+            } else {
+                tracing::warn!("a viewer asked for video, which this host cannot encode");
+            }
+        }
+
         // Viewport resize: apply the viewer's reported geometry — rebuild
         // the offscreen target, update egui's scale, re-announce the hello
         // and restart the encoder (fresh SPS/PPS + IDR at the new size).
@@ -1179,6 +1207,18 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
 mod tests {
     use super::*;
     use crate::imzero2::inputproto::DecodeCapabilities;
+
+    #[test]
+    fn a_request_for_video_gets_the_last_codec_or_one_that_encodes() {
+        let host = [
+            (VideoCodec::H264, LaneProbe::NotBuilt, LaneProbe::NoDevice),
+            (VideoCodec::Vp9, LaneProbe::Ok, LaneProbe::NoDevice),
+        ];
+        assert_eq!(video_codec_for_request(Some(VideoCodec::Av1), &host), Some(VideoCodec::Av1));
+        assert_eq!(video_codec_for_request(None, &host), Some(VideoCodec::Vp9));
+        assert_eq!(video_codec_for_request(None, &host[..1]), None);
+        assert_eq!(video_codec_for_request(None, &[]), None);
+    }
 
     // ADR-0128: build_video_caps appends the mesh lane (id 4) even though it
     // never appears in the host-encode probe. It carries no encode bits

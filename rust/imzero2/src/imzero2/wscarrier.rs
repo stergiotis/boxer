@@ -598,6 +598,8 @@ struct Inner {
     /// Latest runtime cadence request (0 continuous / 1 reactive) from the
     /// active connection, drained by the render thread.
     cadence_request: std::sync::Mutex<Option<u32>>,
+    /// Latest lane request (true = meshes) from the active connection.
+    lane_request: std::sync::Mutex<Option<bool>>,
     /// Wakes the render thread out of its reactive sleep when anything
     /// arrives that wants a pass soon: input, resize, cadence change,
     /// connect/disconnect, takeover, paste. Sends are fire-and-forget.
@@ -671,6 +673,7 @@ pub struct WsCarrier {
     encoder_periodic: bool,
     fps: f32,
     lane: CodecLane,
+    last_video: Option<crate::imzero2::codeclane::VideoCodec>,
     /// blake3 of the last frame fed to the encoder; identical frames are
     /// skipped (no encode, no wire bytes). Reset whenever the encoder is
     /// (re)spawned so a fresh stream always begins with a real frame.
@@ -731,6 +734,7 @@ impl WsCarrier {
         let inner = std::sync::Arc::new(Inner {
             resize: std::sync::Mutex::new(None),
             cadence_request: std::sync::Mutex::new(None),
+            lane_request: std::sync::Mutex::new(None),
             waker,
             connected: std::sync::atomic::AtomicBool::new(false),
             want_periodic: std::sync::atomic::AtomicBool::new(false),
@@ -815,6 +819,7 @@ impl WsCarrier {
             encoder_generation: 0,
             encoder_periodic: false,
             fps,
+            last_video: (lane.codec != VideoCodec::Mesh).then_some(lane.codec),
             lane,
             last_frame_hash: None,
             mesh_textures: meshlane::TextureStore::default(),
@@ -864,6 +869,16 @@ impl WsCarrier {
     pub fn take_cadence(&mut self) -> Option<u32> {
         let mut c = self.inner.cadence_request.lock().ok()?;
         c.take()
+    }
+
+    /// Latest pending lane request from the active connection; true = meshes.
+    pub fn take_lane_request(&mut self) -> Option<bool> {
+        self.inner.lane_request.lock().ok()?.take()
+    }
+
+    /// The video codec sent last, if any was.
+    pub fn last_video_codec(&self) -> Option<crate::imzero2::codeclane::VideoCodec> {
+        self.last_video
     }
 
     /// Record the applied cadence so future hellos report it.
@@ -1075,6 +1090,9 @@ impl WsCarrier {
             return;
         }
         self.lane = crate::imzero2::codeclane::CodecLane::best(codec);
+        if !self.is_mesh() {
+            self.last_video = Some(codec);
+        }
         if let Ok(mut h) = self.inner.hello.lock() {
             // Geometry is unchanged on a codec switch — reuse the current
             // stream size so the new codec announces a resolution-correct level.
@@ -2089,6 +2107,14 @@ fn handle_client_message(data: &[u8], inner: &Inner, id: u64) {
                         let _ = inner.waker.send(());
                     }
                 }
+                Some(pb::session_control::Control::SetLane(l)) => {
+                    if active {
+                        if let Ok(mut pending) = inner.lane_request.lock() {
+                            *pending = Some(l.meshes);
+                        }
+                        let _ = inner.waker.send(());
+                    }
+                }
                 Some(pb::session_control::Control::Ping(p)) => {
                     // The active viewer pings with its decoded-frame count: a
                     // remote attestation that WebCodecs decode is working.
@@ -2339,6 +2365,7 @@ mod tests {
             encoder_generation: 0,
             encoder_periodic: false,
             fps: 30.0,
+            last_video: (lane.codec != VideoCodec::Mesh).then_some(lane.codec),
             lane,
             last_frame_hash: None,
             mesh_textures: meshlane::TextureStore::default(),
@@ -2617,6 +2644,7 @@ mod tests {
         Inner {
             resize: std::sync::Mutex::new(None),
             cadence_request: std::sync::Mutex::new(None),
+            lane_request: std::sync::Mutex::new(None),
             waker: std::sync::mpsc::channel().0,
             connected: std::sync::atomic::AtomicBool::new(false),
             want_periodic: std::sync::atomic::AtomicBool::new(false),

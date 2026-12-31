@@ -34,7 +34,8 @@ const (
 
 	// tintStale lets the window show through a picture that is not live, which
 	// dims it in the dark theme and the light one alike.
-	tintStale = c.TintNoneRgba&^0xff | 0x70
+	tintStale  = c.TintNoneRgba&^0xff | staleAlpha
+	staleAlpha = 0x70
 )
 
 // session is one watcher and the scope it runs in, a child of the window's;
@@ -59,6 +60,7 @@ type App struct {
 	hosts   []streamegress.EndpointRecord
 	target  target
 	size    sizeE
+	asked   laneAsked
 	fit     fitter
 	session *session
 	// resume says that a pause ended the session, so the end of the pause
@@ -82,6 +84,9 @@ type App struct {
 	// shows what it saw last. version counts the pictures this window drew.
 	picture *videodecode.Picture
 	version uint64
+	// screen is what to draw instead of the picture's pixels for a host that
+	// sends drawing commands.
+	screen *carrierwatch.MeshScreen
 	// perPoint is the host's pixels per point, kept like the picture.
 	perPoint float32
 	images   *c.ImageVersionTracker[string]
@@ -185,7 +190,7 @@ func (inst *App) connect() {
 	}
 	name := inst.target.endpoint
 	inst.problems.Clear(sourceSession)
-	inst.picture = nil
+	inst.picture, inst.screen = nil, nil
 	next := &session{watcher: w, scope: lifetime.New(inst.scope), held: held}
 	started := next.scope.Go(func(work context.Context) {
 		if rErr := w.Run(work); rErr != nil {
@@ -237,14 +242,18 @@ func (inst *App) observe() {
 		if inst.status.PixelsPerPoint > 0 {
 			inst.perPoint = inst.status.PixelsPerPoint
 		}
-		if pic, _, ok := inst.session.watcher.Picture(); ok && pic != inst.picture {
-			inst.picture = pic
+		if screen, ok := inst.session.watcher.Mesh(); ok {
+			w, h, frames, at := screen.Size()
+			inst.screen, inst.picture = screen, &videodecode.Picture{W: w, H: h, Seq: frames, At: at}
+		} else if pic, _, ok := inst.session.watcher.Picture(); ok && pic != inst.picture {
+			inst.screen, inst.picture = nil, pic
 			inst.version++
 		}
 	}
 	if t := inst.status.TakenAt; !t.IsZero() && !t.Equal(taken) {
 		inst.note.set("Another viewer took control")
 	}
+	inst.observeLane(time.Now())
 	cur, obs := inst.machine.Current(), observePhase(inst.session != nil, inst.status)
 	if inst.status.Err != nil && (obs == phaseLost || obs == phaseUnreachable) {
 		// Restated while it lasts: the next attempt may fail for another reason.
@@ -272,7 +281,7 @@ func (inst *App) observe() {
 	case phaseRefused:
 		inst.problems.Set(sourceSession, problems.Problem{Code: "connection_refused", Cause: inst.status.Err,
 			Message: reason(inst.status.Err) + ". It is not tried again by itself."})
-	case phaseWatching, phaseNoVideo:
+	case phaseWatching:
 		inst.problems.Clear(sourceSession)
 	}
 }
@@ -335,7 +344,7 @@ func secondary(s string) {
 func (inst *App) summary() (s string) {
 	switch inst.machine.Current() {
 	case phaseWatching:
-		s = fmt.Sprintf("%d×%d · %s", inst.status.WidthPx, inst.status.HeightPx, inst.status.Codec)
+		s = fmt.Sprintf("%d×%d · %s", inst.status.WidthPx, inst.status.HeightPx, inst.lane())
 		if !inst.target.local() {
 			s = inst.target.endpoint + " · " + s
 		}
@@ -348,12 +357,20 @@ func (inst *App) summary() (s string) {
 		case inst.status.Control:
 			s += " · asking for control"
 		}
-	case phaseLost, phaseUnreachable, phaseIdle, phaseConnecting, phaseWaiting, phaseFailed, phaseRefused, phaseNoVideo:
+	case phaseLost, phaseUnreachable, phaseIdle, phaseConnecting, phaseWaiting, phaseFailed, phaseRefused:
 		if inst.picture != nil {
 			s = "last picture from " + inst.picture.At.Format(time.TimeOnly)
 		}
 	}
 	return s
+}
+
+// lane names what the host's screen travels as.
+func (inst *App) lane() (s string) {
+	if inst.status.Mesh {
+		return "drawing commands"
+	}
+	return inst.status.Codec.String()
 }
 
 // keyboardText says where keys go while in control, which the frame around the
@@ -378,8 +395,6 @@ func (inst *App) emptyText() (headline string, body string) {
 		return "Connecting…", "Waiting for the host to answer. Over SSH this can take a few seconds."
 	case phaseWaiting, phaseWatching:
 		return "Waiting for the first picture…", "The host is connected."
-	case phaseNoVideo:
-		return "This host sends no video", "It sends drawing commands instead, which this window cannot show. Choose a video codec in the host's video output window, or open its page in a browser."
 	case phaseUnreachable:
 		if inst.target.local() {
 			return "No host answers at port " + inst.target.port, "Check that the host is running, and that this is the port it was started with. The window shows its screen as soon as it answers."
@@ -432,7 +447,7 @@ func (inst *App) renderScreen() {
 	// either, and the picture is sized from the pane of the frame before, so
 	// without the area it would hold the window at its width.
 	for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
-		if inst.picture == nil || ph == phaseNoVideo {
+		if inst.picture == nil {
 			headline, body := inst.emptyText()
 			c.AddSpace(max(styletokens.PaddingLoose(styletokens.ActiveDensity()), inst.paneH/4))
 			for range c.VerticalCentered().KeepIter() {
@@ -468,6 +483,16 @@ func (inst *App) renderPicture(ph phaseE) {
 	// otherwise change it and with it the texture.
 	id := c.MakeAbsoluteIdHighEntropy(inst.ids.PrepareStr(screenKey).Derive())
 	draw := func() {
+		if inst.screen != nil {
+			mesh := c.MakeAbsoluteIdHighEntropy(inst.ids.PrepareStr("mesh").Derive())
+			opacity := float32(1)
+			if tint == tintStale {
+				opacity = staleAlpha / 255.0
+			}
+			base, revision, data := inst.screen.Take(c.CurrentApplicationState.StateManager.TextureStarved(mesh.Derive()))
+			c.MeshScreen(mesh, float32(w), float32(h), base, revision, opacity, data).Send()
+			return
+		}
 		pixels := inst.images.PixelsToSendFor(screenKey, id.Derive(), inst.version, pic.Pixels)
 		c.Image(id, uint32(pic.W), uint32(pic.H), inst.version,
 			uint8(c.FitFixedE), w, h, uint8(filter), tint, pixels).Send()

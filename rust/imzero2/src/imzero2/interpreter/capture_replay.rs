@@ -480,6 +480,7 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         self.capture_tip_zones.clear();
         self.image_cache.read_only = true;
         self.paint_image_cache.read_only = true;
+        self.mesh_screens.read_only = true;
         self.scrolling_texture.read_only = true;
         self.consoles.read_only = true;
         self.input_areas.read_only = true;
@@ -523,6 +524,7 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         self.io.capture_replay = false;
         self.image_cache.read_only = false;
         self.paint_image_cache.read_only = false;
+        self.mesh_screens.read_only = false;
         self.scrolling_texture.read_only = false;
         self.consoles.read_only = false;
         self.input_areas.read_only = false;

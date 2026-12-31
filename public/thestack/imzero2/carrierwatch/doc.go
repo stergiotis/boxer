@@ -1,9 +1,10 @@
 // Package carrierwatch watches the screen of a running imzero2 headless host:
-// it holds the connection to the host's carrier, decodes the video lane and
-// keeps the newest picture. Asked for control, it also sends the host input. It
+// it holds the connection to the host's carrier and keeps the newest screen: the
+// decoded picture of a host that sends video, or the textures and meshes of one
+// that sends drawing commands. Asked for control, it also sends the host input. It
 // draws nothing, so any window can be built on it.
 //
-// Three rules of the lane shape it:
+// Three rules of the video lane shape it:
 //
 //   - A viewer that is alone on a host gets one keyframe, at the start. Every
 //     access unit is therefore decoded, in order, also while nobody looks.

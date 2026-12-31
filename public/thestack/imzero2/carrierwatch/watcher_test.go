@@ -55,6 +55,9 @@ func (inst peer) video(index uint64, keyframe bool, au []byte) {
 	inst.send(1, &carrierclient.VideoChunk{FrameIndex: index, Keyframe: keyframe, Data: au})
 }
 
+// mesh sends a message of the mesh lane.
+func (inst peer) mesh(msg []byte) { inst.frame(2, append([]byte{4}, msg...)) }
+
 // play sends a codec's stored stream under a hello of its own.
 func (inst peer) play(hello string) {
 	codec, err := videodecode.CodecOf(hello)
@@ -230,7 +233,8 @@ func TestAHelloStartsANewStream(t *testing.T) {
 		p.play("")
 		<-step
 		p.hello("mesh", 64, 64)
-		p.frame(2, []byte{4, 1, 2, 3})
+		p.mesh(texMsg(0, 1, 1, 0, 0, 1, 1, 1))
+		p.mesh(frameMsg([]uint64{1}, map[uint64]string{1: "one"}))
 		<-step
 		p.play("av01.1.00M.08")
 		p.hold()
@@ -238,13 +242,19 @@ func TestAHelloStartsANewStream(t *testing.T) {
 	w := start(t, Config{Open: dial(address)})
 	eventually(t, "H.264", func() bool { return isBlue(w) })
 	step <- struct{}{}
-	eventually(t, "no video", func() bool { return w.Status().State == StateNoVideo })
+	eventually(t, "the meshes", func() bool {
+		_, ok := w.Mesh()
+		return ok && w.Status().Mesh && w.Status().State == StateWatching
+	})
 	step <- struct{}{}
 	eventually(t, "AV1", func() bool {
 		_, v, _ := w.Picture()
 		return w.Status().State == StateWatching && v == 6
 	})
 	assert.Equal(t, videodecode.CodecAV1Hi444, w.Status().Codec)
+	assert.False(t, w.Status().Mesh)
+	_, ok := w.Mesh()
+	assert.False(t, ok, "the meshes are not the screen any more")
 	assert.Equal(t, int64(1), connections.Load())
 }
 
@@ -295,9 +305,9 @@ func TestSilenceIsNotAQuietScreen(t *testing.T) {
 		}
 	})
 	w := start(t, Config{Open: dial(address), Silence: silence})
-	eventually(t, "the connection", func() bool { return w.Status().State == StateNoVideo })
+	eventually(t, "the connection", func() bool { return w.Status().State == StateWaiting })
 	time.Sleep(4 * silence)
-	assert.Equal(t, StateNoVideo, w.Status().State)
+	assert.Equal(t, StateWaiting, w.Status().State)
 	assert.Equal(t, int64(1), connections.Load())
 	close(stop)
 	eventually(t, "the silence", func() bool { return errors.Is(w.Status().Err, carrierclient.ErrSilent) })

@@ -40,7 +40,6 @@ func TestThePhaseFollowsTheWatcher(t *testing.T) {
 		{true, carrierwatch.Status{State: carrierwatch.StateConnecting, Err: lost, Connects: 1}, phaseLost},
 		{true, carrierwatch.Status{State: carrierwatch.StateWaiting, Err: lost}, phaseWaiting},
 		{true, carrierwatch.Status{State: carrierwatch.StateWatching}, phaseWatching},
-		{true, carrierwatch.Status{State: carrierwatch.StateNoVideo}, phaseNoVideo},
 		{true, carrierwatch.Status{State: carrierwatch.StateLost, Err: lost, Connects: 1}, phaseLost},
 		{true, carrierwatch.Status{State: carrierwatch.StateStopped, Err: lost}, phaseRefused},
 		{true, carrierwatch.Status{State: carrierwatch.StateStopped, Err: errors.Join(carrierwatch.ErrNoDecoder, lost)}, phaseFailed},

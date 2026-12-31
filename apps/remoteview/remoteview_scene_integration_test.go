@@ -65,7 +65,16 @@ func clipboard(t *testing.T, cl *carrierclient.Client) (text string) {
 // host's own widget tree.
 func TestOperatesAnotherHost(t *testing.T) {
 	t.Parallel()
-	remote := scenetest.Launch(t, scene.Spec{Launch: "hello", Size: "800x500", Env: map[string]string{"IMZERO2_HEADLESS_CODEC": "vp9"}})
+	for _, lane := range []string{"vp9", "mesh"} {
+		t.Run(lane, func(t *testing.T) {
+			t.Parallel()
+			operatesAnotherHost(t, lane)
+		})
+	}
+}
+
+func operatesAnotherHost(t *testing.T, lane string) {
+	remote := scenetest.Launch(t, scene.Spec{Launch: "hello", Size: "800x500", Env: map[string]string{"IMZERO2_HEADLESS_CODEC": lane}})
 	field := node(t, remote.Client, "the name field", func(n *carrierclient.TreeNode) bool {
 		return n.Role == "text_input"
 	})

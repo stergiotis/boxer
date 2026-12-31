@@ -110,6 +110,10 @@ func structDockAreaDummy() ir.ConcreteType {
 	return ir.NewConcreteType("dockAreaDummy")
 }
 
+func structMeshScreen() ir.ConcreteType {
+	return ir.NewConcreteType("meshScreen", traitWidget())
+}
+
 func structImage() ir.ConcreteType {
 	return ir.NewConcreteType("image", traitWidget())
 }

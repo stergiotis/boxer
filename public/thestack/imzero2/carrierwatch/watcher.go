@@ -37,9 +37,6 @@ const (
 	StateWaiting
 	// StateWatching: the newest picture is the host's screen.
 	StateWatching
-	// StateNoVideo: connected to a host that sends drawing commands instead
-	// of video. It turns into StateWaiting if the host switches.
-	StateNoVideo
 	// StateLost: the connection ended and is opened again after a while.
 	StateLost
 	// StateStopped: Run has returned.
@@ -54,8 +51,6 @@ func (inst StateE) String() (s string) {
 		return "waiting"
 	case StateWatching:
 		return "watching"
-	case StateNoVideo:
-		return "no video"
 	case StateLost:
 		return "lost"
 	case StateStopped:
@@ -104,6 +99,11 @@ type Status struct {
 	// all of them.
 	Connects uint64
 	Units    uint64
+	// Bytes are those of the pictures, over all connections.
+	Bytes uint64
+	// Mesh says that the host sends drawing commands; the screen is then
+	// [Watcher.Mesh], not [Watcher.Picture].
+	Mesh bool
 	// Err is why the last connection ended, until a picture arrives.
 	Err error
 }
@@ -157,6 +157,11 @@ type Watcher struct {
 	shown uint64
 	// since is when the current connection gave its first picture, or zero.
 	since time.Time
+
+	// mesh is the screen of the current stream, touched only by Run, and
+	// meshShown the newest one that had a frame.
+	mesh      *MeshScreen
+	meshShown *MeshScreen
 
 	// stall ends a stream without a picture; only Run touches it.
 	stall *time.Timer
@@ -319,6 +324,10 @@ func (inst *Watcher) session(ctx context.Context) (err error) {
 					inst.cfg.OnClipboard(ctl.Clipboard.GetText())
 				}
 			}
+		case msg.Mesh != nil:
+			if err = inst.meshArrived(msg.Mesh); err != nil {
+				return err
+			}
 		case msg.Video != nil:
 			v := msg.Video
 			if inst.dec == nil {
@@ -338,6 +347,7 @@ func (inst *Watcher) session(ctx context.Context) (err error) {
 			started, next = true, v.GetFrameIndex()+1
 			inst.mu.Lock()
 			inst.status.Units++
+			inst.status.Bytes += uint64(len(v.GetData()))
 			inst.mu.Unlock()
 			if err = inst.dec.Decode(v.GetData()); err != nil {
 				return err
@@ -360,17 +370,17 @@ func (inst *Watcher) foldRoster(r *carrierclient.Roster) {
 // startStream replaces the decoder by one for the stream a hello announces.
 func (inst *Watcher) startStream(ctx context.Context, hello *carrierclient.SessionHello) (err error) {
 	inst.closeDecoder()
+	inst.mesh = nil
 	codec, err := videodecode.CodecOf(hello.GetCodec())
-	noVideo := errors.Is(err, videodecode.ErrNoVideo)
+	mesh := errors.Is(err, videodecode.ErrNoVideo)
 	w, h := int(hello.GetWidthPx()), int(hello.GetHeightPx())
 	inst.update(func(st *Status) {
 		st.State = StateWaiting
-		if noVideo {
-			st.State, st.Err = StateNoVideo, nil
-		}
+		st.Mesh = mesh
 		st.Codec, st.WidthPx, st.HeightPx, st.PixelsPerPoint = codec, w, h, saneScale(hello.GetPixelsPerPoint())
 	})
-	if noVideo {
+	if mesh {
+		inst.mesh = newMeshScreen()
 		return nil
 	}
 	if err != nil {
@@ -425,6 +435,7 @@ func (inst *Watcher) pictureArrived() {
 		inst.since = time.Now()
 	}
 	inst.status.State, inst.status.Err = StateWatching, nil
+	inst.meshShown = nil
 	inst.mu.Unlock()
 	inst.changed()
 }
