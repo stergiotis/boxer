@@ -2,7 +2,7 @@ package jackstay
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha256" //boxer:lint disable=CS009 reason="jackstay pack manifests record chunk integrity and portable chunk paths as SHA-256 digests"
 	"encoding/hex"
 	"errors"
 	"io"

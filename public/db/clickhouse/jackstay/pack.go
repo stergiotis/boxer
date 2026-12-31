@@ -2,7 +2,7 @@ package jackstay
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha256" //boxer:lint disable=CS009 reason="jackstay pack manifests verify chunk integrity against recorded SHA-256 digests"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"

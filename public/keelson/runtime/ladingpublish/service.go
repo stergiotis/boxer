@@ -3,7 +3,7 @@ package ladingpublish
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
+	"crypto/sha256" //boxer:lint disable=CS009 reason="lading publish trail rows record file digests as SHA-256 for external sha256sum comparability"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"

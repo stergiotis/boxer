@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha1" //boxer:lint disable=CS009 reason="RFC 6455 mandates SHA-1 for the Sec-WebSocket-Accept WebSocket handshake"
 	"encoding/base64"
 	"encoding/binary"
 	"io"

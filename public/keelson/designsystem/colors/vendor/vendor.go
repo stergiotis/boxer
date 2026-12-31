@@ -32,7 +32,7 @@ package vendor
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
+	"crypto/sha256" //boxer:lint disable=CS009 reason="records upstream vendored colormap file provenance as UpstreamSHA256"
 	"encoding/hex"
 	"fmt"
 	"io"

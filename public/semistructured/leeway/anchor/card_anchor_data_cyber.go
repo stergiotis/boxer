@@ -1,7 +1,7 @@
 package anchor
 
 import (
-	"crypto/sha256"
+	"crypto/sha256" //boxer:lint disable=CS009 reason="synthetic anchor fixture bytes are pinned in card_anchor_integration3_test_e2e_gold.out.txt"
 	"strconv"
 	"time"
 

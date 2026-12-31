@@ -18,7 +18,6 @@ package queryrunsvc
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,6 +31,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/rs/zerolog"
+	"lukechampine.com/blake3"
 
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
@@ -456,7 +456,7 @@ func (s *Service) servePull(w http.ResponseWriter, r *http.Request, rows []query
 	// to tell it is reading a different answer. The content hash as ETag
 	// makes a stale If-Range fall back to a full 200 instead of splicing
 	// two streams (the /table precedent, ADR-0134 update 2026-08-01).
-	sum := sha256.Sum256(buf.Bytes())
+	sum := blake3.Sum256(buf.Bytes())
 	w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:16])+`"`)
 	w.Header().Set("Content-Type", "application/vnd.apache.arrow.stream")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(buf.Bytes()))

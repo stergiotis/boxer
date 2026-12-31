@@ -2,7 +2,7 @@ package swisstopo
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha256" //boxer:lint disable=CS009 reason="upstream swisstopo STAC catalog publishes SHA-256 file checksums"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"

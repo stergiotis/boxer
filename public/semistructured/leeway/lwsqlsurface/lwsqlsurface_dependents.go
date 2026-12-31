@@ -2,7 +2,7 @@ package lwsqlsurface
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha256" //boxer:lint disable=CS009 reason="persisted SQL surface dependent digest matches lwsqlsurface_stamp.go SHA-256 stamp format"
 	"encoding/hex"
 	"slices"
 	"strconv"

@@ -2,7 +2,7 @@ package lwsqlsurface
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha256" //boxer:lint disable=CS009 reason="persisted SQL surface digest contract (TestSurfaceDigestPinned and contracts/BASELINE) is pinned as SHA-256"
 	"encoding/hex"
 	"slices"
 	"strconv"

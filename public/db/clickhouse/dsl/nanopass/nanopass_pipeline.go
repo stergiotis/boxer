@@ -5,7 +5,7 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/google/uuid"
+	"github.com/google/uuid" //boxer:lint disable=CS009 reason="exported ControlFlow.Sentinel API uses uuid.UUID for fixed compile-time control-flow sentinels"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
