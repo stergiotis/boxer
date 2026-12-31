@@ -17,7 +17,7 @@ import (
 // to call [LibraryI.Register] explicitly.
 //
 // Manual registration is supported for tests, special-purpose
-// libraries built around a [Registry] other than DefaultRegistry, and
+// libraries built around an [app.Registry] other than DefaultRegistry, and
 // runtime-injected docs (e.g. bundled "About Keelson" content that
 // isn't owned by any single app).
 type LibraryI interface {

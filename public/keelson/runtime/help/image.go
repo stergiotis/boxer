@@ -33,7 +33,7 @@ var _ resolver.ResolverI = FSImageResolver{}
 
 // NewFSImageResolver constructs a resolver that loads images from
 // fsys and inherits NoopResolver's URL behaviour for wikilinks /
-// embeds. A nil fsys is valid — [LoadImage] returns ok=false for any
+// embeds. A nil fsys is valid — [FSImageResolver.LoadImage] returns ok=false for any
 // ref, which matches NoopResolver's "no images" baseline.
 func NewFSImageResolver(fsys fs.FS) (r FSImageResolver) {
 	r = FSImageResolver{fsys: fsys}

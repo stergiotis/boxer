@@ -59,7 +59,7 @@ var testDriverState testDriverStateS
 // registered demo to $IMZERO2_SCREENSHOT_DIR. Flips the Rust-side
 // animation_freeze flag at startup so animated widgets snap to their
 // target pose for pixel-stable captures. The seed comes from
-// SeededFuncApp — see [RenderLoopHandlerInteractive] for the
+// SeededFuncApp — see [App] for the
 // multi-instance rationale; in tour mode the tour is single-instance
 // in practice, but the seed scope guards against drift.
 func RenderLoopHandlerTestDriver(seed uint64) (err error) {

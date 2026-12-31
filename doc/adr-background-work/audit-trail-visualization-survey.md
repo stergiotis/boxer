@@ -316,7 +316,7 @@ unanchored seals ([seals.go](../../public/keelson/runtime/trail/seals.go)).
 A generated store over three tables — the run row (compare-and-set
 rewritten), the append-only entry ledger `ORDER BY (id, ordinal,
 revision)`, and the vault
-([agentrunstore](../../public/keelson/runtime/agentrun/agentrunstore)) —
+([`github.com/stergiotis/boxer/public/keelson/runtime/agentrun/agentrunstore`](../../public/keelson/runtime/agentrun/agentrunstore)) —
 built over the same facts data sections with an envelope of run id, ordinal
 and revision (ADR-0308 §SD1 and Updates). Entry kinds are a closed,
 golden-pinned enum ([kinds.go](../../public/keelson/runtime/agentrun/kinds.go)):
@@ -364,7 +364,7 @@ R**; **gap** (rows no seal names); **fork** (`SealBreakOrder`);
 ADR-0327 §SD7 and Update) — and anchors as `keelson('anchors')`
 ([headstore/introspect.go](../../public/keelson/runtime/headstore/introspect.go)),
 with a durable anchor store behind `BOXER_ANCHOR_STORE_URL`
-([anchorsql](../../public/storage/recordstore/evidence/anchor/anchorsql)).
+([`github.com/stergiotis/boxer/public/storage/recordstore/evidence/anchor/anchorsql`](../../public/storage/recordstore/evidence/anchor/anchorsql)).
 The journal laws as SQL over `dm_journal_entries` run in the integration
 lane only ([ADR-0309](../adr/0309-context-projection-as-sql-over-the-journal-in-a-local-worker.md)
 Update 2026-10-25).
@@ -424,7 +424,7 @@ runs", ADR-0308 §SD10;
 `my_conversation`, the content-free `agent_history`) is what a *model* may
 read; its DDL is generated and, on the compile date, "no host executes it
 yet" (ADR-0313 §SD1, §SD8;
-[agentschema](../../public/keelson/runtime/agentschema)).
+[`github.com/stergiotis/boxer/public/keelson/runtime/agentschema`](../../public/keelson/runtime/agentschema)).
 
 **Labels.** Journal entries and run rows carry `label_level` (`person`,
 `system`, `external`, `own-model`, `other-model`), `label_tier` (`CLEAR` <
@@ -533,26 +533,26 @@ helper. Where a package doc does not state the shape it is *(inference)*.
 
 | Widget | Shape | Input | Scale | Interaction |
 |---|---|---|---|---|
-| [recordtable](../../public/thestack/imzero2/egui2/widgets/recordtable) | IM | Arrow record + `SortState`/`GroupState` ([ADR-0336](../adr/0336-recordtable-row-grouping-a-line-sequence-over-the-permutation.md)) | virtualised over the held record; cells replay under `CellsKey` | sort, full-cell select, group expand, `Reveal`; widths persist ([ADR-0151](../adr/0151-table-column-width-overrides.md)) |
-| [timeline](../../public/thestack/imzero2/egui2/widgets/timeline) | SR | interval/point/annotation slices, epoch ms ([ADR-0043](../adr/0043-imzero2-timeline-widget.md)) | painted; greedy lane packing; lanes are packing-derived, not caller-assigned *(inference)* | pan, select (interval/bucket/annotation/lane), brush; events lag a frame |
-| [timescrubber](../../public/thestack/imzero2/egui2/widgets/timescrubber) | SR | stepped series ([ADR-0251](../adr/0251-a-time-strip-for-stepped-series.md)) | painted | scrub, playhead, `Settled` |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable`](../../public/thestack/imzero2/egui2/widgets/recordtable) | IM | Arrow record + `SortState`/`GroupState` ([ADR-0336](../adr/0336-recordtable-row-grouping-a-line-sequence-over-the-permutation.md)) | virtualised over the held record; cells replay under `CellsKey` | sort, full-cell select, group expand, `Reveal`; widths persist ([ADR-0151](../adr/0151-table-column-width-overrides.md)) |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline`](../../public/thestack/imzero2/egui2/widgets/timeline) | SR | interval/point/annotation slices, epoch ms ([ADR-0043](../adr/0043-imzero2-timeline-widget.md)) | painted; greedy lane packing; lanes are packing-derived, not caller-assigned *(inference)* | pan, select (interval/bucket/annotation/lane), brush; events lag a frame |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timescrubber`](../../public/thestack/imzero2/egui2/widgets/timescrubber) | SR | stepped series ([ADR-0251](../adr/0251-a-time-strip-for-stepped-series.md)) | painted | scrub, playhead, `Settled` |
 | timerangepicker | F-ish *(inference)* | `TimeRange` → epoch ms (ADR-0016) | — | presets, tz, apply; auto-refresh interval exposed, no runner |
-| [badge](../../public/thestack/imzero2/egui2/widgets/badge) | F | label + `Tone` | — | click (filter chip), hover |
-| [bandscale](../../public/thestack/imzero2/egui2/widgets/bandscale) | IM | bands + markers ([ADR-0280](../adr/0280-a-ceiling-on-what-a-chats-model-may-do-scored-on-a-ladder.md)) | painted inline | read-only |
-| [graphview](../../public/thestack/imzero2/egui2/widgets/graphview) | SR | nodes/edges per frame ([ADR-0224](../adr/0224-graphview-go-graph-widget-painter-lane.md)) | painted; retains layout | select, drag, zoom, legend; **not in the accessibility tree** |
-| [layeredgraph](../../public/thestack/imzero2/egui2/widgets/layeredgraph) | layout + view | DAG/FSM ([ADR-0069](../adr/0069-imzero2-layeredgraph-widget.md)) | painted, host-side layout | colour hooks, click |
-| [sankey](../../public/thestack/imzero2/egui2/widgets/sankey) | layout + implot items | staged flow model ([ADR-0159](../adr/0159-imzero2-sankey-flow-widget.md)) | painted | implot hover/zoom *(inference)* |
-| [icicle](../../public/thestack/imzero2/egui2/widgets/icicle) | layout + implot items | tree ([ADR-0160](../adr/0160-imzero2-icicle-flamegraph-widget.md)) | painted | hit tests |
-| [tree](../../public/thestack/imzero2/egui2/widgets/tree) | IM | columnar tree + `State` ([ADR-0176](../adr/0176-native-tree-widget.md)) | flattened per frame | expand, select, keys, reveal |
-| [heatmapscroll](../../public/thestack/imzero2/egui2/widgets/heatmapscroll) | SR | `PushColumn` per step | GPU texture ring | hover *(inference)* |
-| [implot](../../public/thestack/imzero2/egui2/widgets/implot) | plot handle | float64 slices ([ADR-0149](../adr/0149-implot-core-port-painter-lane.md)) | painted | pan, zoom, box, legend, tags |
-| [codeview](../../public/thestack/imzero2/egui2/widgets/codeview) | retained builders | SQL/JSON/Go/markdown text | memo bounded by bytes | selectable text; **no diff mode** |
-| [fieldview](../../public/thestack/imzero2/egui2/widgets/fieldview) | IM | typed key/value tree | collapsible | expand |
-| [componentview](../../public/thestack/imzero2/egui2/widgets/componentview) | IM | decoded leeway components ([ADR-0075](../adr/0075-leeway-typed-component-views.md)) | one record | fold panels |
-| [errorview](../../public/thestack/imzero2/egui2/widgets/errorview) | IM | error chain | — | fold |
-| [chatview](../../public/thestack/imzero2/egui2/widgets/chatview) | IM/SR | columnar transcript model (ADR-0239) | tail window | select, follow, jump |
-| [legend](../../public/thestack/imzero2/egui2/widgets/legend) | P | items | painted | toggle hidden |
-| [pager](../../public/thestack/imzero2/egui2/widgets/pager) | SR | a total count | client-side | page, jump |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge`](../../public/thestack/imzero2/egui2/widgets/badge) | F | label + `Tone` | — | click (filter chip), hover |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bandscale`](../../public/thestack/imzero2/egui2/widgets/bandscale) | IM | bands + markers ([ADR-0280](../adr/0280-a-ceiling-on-what-a-chats-model-may-do-scored-on-a-ladder.md)) | painted inline | read-only |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/graphview`](../../public/thestack/imzero2/egui2/widgets/graphview) | SR | nodes/edges per frame ([ADR-0224](../adr/0224-graphview-go-graph-widget-painter-lane.md)) | painted; retains layout | select, drag, zoom, legend; **not in the accessibility tree** |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/layeredgraph`](../../public/thestack/imzero2/egui2/widgets/layeredgraph) | layout + view | DAG/FSM ([ADR-0069](../adr/0069-imzero2-layeredgraph-widget.md)) | painted, host-side layout | colour hooks, click |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sankey`](../../public/thestack/imzero2/egui2/widgets/sankey) | layout + implot items | staged flow model ([ADR-0159](../adr/0159-imzero2-sankey-flow-widget.md)) | painted | implot hover/zoom *(inference)* |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/icicle`](../../public/thestack/imzero2/egui2/widgets/icicle) | layout + implot items | tree ([ADR-0160](../adr/0160-imzero2-icicle-flamegraph-widget.md)) | painted | hit tests |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/tree`](../../public/thestack/imzero2/egui2/widgets/tree) | IM | columnar tree + `State` ([ADR-0176](../adr/0176-native-tree-widget.md)) | flattened per frame | expand, select, keys, reveal |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/heatmapscroll`](../../public/thestack/imzero2/egui2/widgets/heatmapscroll) | SR | `PushColumn` per step | GPU texture ring | hover *(inference)* |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot`](../../public/thestack/imzero2/egui2/widgets/implot) | plot handle | float64 slices ([ADR-0149](../adr/0149-implot-core-port-painter-lane.md)) | painted | pan, zoom, box, legend, tags |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview`](../../public/thestack/imzero2/egui2/widgets/codeview) | retained builders | SQL/JSON/Go/markdown text | memo bounded by bytes | selectable text; **no diff mode** |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fieldview`](../../public/thestack/imzero2/egui2/widgets/fieldview) | IM | typed key/value tree | collapsible | expand |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/componentview`](../../public/thestack/imzero2/egui2/widgets/componentview) | IM | decoded leeway components ([ADR-0075](../adr/0075-leeway-typed-component-views.md)) | one record | fold panels |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/errorview`](../../public/thestack/imzero2/egui2/widgets/errorview) | IM | error chain | — | fold |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/chatview`](../../public/thestack/imzero2/egui2/widgets/chatview) | IM/SR | columnar transcript model (ADR-0239) | tail window | select, follow, jump |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/legend`](../../public/thestack/imzero2/egui2/widgets/legend) | P | items | painted | toggle hidden |
+| [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pager`](../../public/thestack/imzero2/egui2/widgets/pager) | SR | a total count | client-side | page, jump |
 
 **What is missing for a trail viewer (2026-10-30):** (1) a swimlane/Gantt
 with caller-fixed lanes and parent→child connectors — a span tree; the
@@ -594,7 +594,7 @@ OKLCh, low chroma, and colour is never the only channel
 [palette.out.go](../../public/keelson/designsystem/styletokens/palette.out.go));
 data encodings use published scientific colormaps. Every IM/SR widget opens
 one id scope; a mismatched stack panics at render (ADR-0267;
-[conformance](../../public/thestack/imzero2/egui2/widgets/conformance)). A
+[`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/conformance`](../../public/thestack/imzero2/egui2/widgets/conformance)). A
 system app declares **queries over what it shows** and **commands only over
 its view** — "a catalog carries only what no `keelson()` table carries"
 (ADR-0345 §SD1–SD2); a viewer that called other windows' operations would be

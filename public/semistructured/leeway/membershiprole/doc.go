@@ -3,7 +3,7 @@
 //
 // The classifier sits on the consumer side of [streamreadaccess.SinkI]. It
 // consumes value-level membership instances (mirroring SinkI.AddMembership*
-// shapes via [MembershipValue]) and returns a [MembershipRoleE] plus a
+// shapes via [membership.MembershipValue]) and returns a [MembershipRoleE] plus a
 // [ParamTreatmentE]. A consumer such as a card emitter or schema-document
 // writer uses the role to decide attribute keys ("byAttribute") versus
 // annotations ("labels") in its output.

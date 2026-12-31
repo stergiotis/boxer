@@ -20,8 +20,8 @@ import (
 //     e.g. because both carry SETTINGS, it falls back to
 //     `SELECT * FROM (body) tail`; callers still require inner to parse, so
 //     unparseable tails fail closed);
-//   - a question about a named object — `EXISTS …` or `DESCRIBE [TABLE]
-//     <name>` — for which catalogue is true.
+//   - a question about a named object — `EXISTS …`, `DESCRIBE <name>`, or
+//     `DESCRIBE TABLE <name>` — for which catalogue is true.
 //
 // ok is false for anything else, among them a DESCRIBE of a table function
 // (it may reach beyond the endpoint, and nothing here reads its arguments),

@@ -11,7 +11,7 @@
 //     same BlockDevice via [sysmsnap.DiskMount.BlockName].
 //
 // The collector is stateful: I/O rate fields are derived from the prior
-// [Sample]'s sector counters and io_ticks. The first call after [New]
+// [Collector.Sample]'s sector counters and io_ticks. The first call after [New]
 // reports zero rates; subsequent calls report deltas / wall-clock.
 //
 // Provenance: btop src/linux/btop_collect.cpp:2210-2521. The "real fs"

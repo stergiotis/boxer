@@ -13,7 +13,7 @@ status: draft
 `canonicaltypeedit` edits a single primitive leeway **canonical type**
 (`canonicaltypes`) — `u32l`, `sx128`, `vc`, … . It is the editor half of
 [ADR-0067](../../../../../../doc/adr/0067-imzero2-canonicaltype-entry-and-tethered-inspector.md);
-the read-only inspector half is [`canonicaltypesummary`](../canonicaltypesummary/),
+the read-only inspector half is [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/canonicaltypesummary`](../canonicaltypesummary/),
 whose level-1 chip this widget embeds.
 
 ## Two synchronised views, one source of truth

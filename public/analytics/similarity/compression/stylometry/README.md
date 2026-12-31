@@ -9,7 +9,7 @@ status: draft
 # stylometry — Compression-Based Authorship and Text Analysis
 
 Streaming text-similarity analysis built on [`compression`](../) and
-[`stats`](../../../stats/). Compares a fixed reference text against candidate
+[`github.com/stergiotis/boxer/public/analytics/stats`](../../../stats/). Compares a fixed reference text against candidate
 text streams in two modes.
 
 ## Measurement modes

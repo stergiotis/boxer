@@ -47,7 +47,7 @@ const (
 
 // buildJob dispatches to the mode's codeview builder. The Build*
 // flavour (uncached) is correct for an editor path — content is new on
-// every keystroke, the ADR-0125 memo would only churn — and [Edit]
+// every keystroke, the ADR-0125 memo would only churn — and [Cache.TextEdit]
 // carries its own single-slot cache for the idle frames in between.
 func buildJob(text string, mode ModeE) (job typed.RetainedFffiHolderTyped[c.CodeViewJobS]) {
 	switch mode {

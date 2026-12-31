@@ -17,7 +17,7 @@ const MinConvergenceSamples = 4
 //	Var(s²) ≈ (1/n) · (μ̂₄ − ((n−3)/(n−1)) · s⁴)
 //	RelHalfWidth = t_{n−1, 0.975} · sqrt(Var(s²)) / s²
 //
-// Unlike a fixed-window spread heuristic, [IsConverged] is strictly read-only,
+// Unlike a fixed-window spread heuristic, [ConvergenceDetector.IsConverged] is strictly read-only,
 // never mutates state, and never declares convergence on a constant/zero-variance
 // prefix (where the relative uncertainty of s² is undefined).
 type ConvergenceDetector struct {

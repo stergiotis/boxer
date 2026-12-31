@@ -100,7 +100,7 @@ var typographyFolds = strings.NewReplacer(
 // FoldTypography returns s with typographic quotes, dashes and the
 // ellipsis replaced by the characters an author types for them; a heading
 // set by the typographer and a link naming it by its source text meet in
-// one fragment. Exported so the markdown widget's [SlugHeading] applies
+// one fragment. Exported so the markdown widget's [github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown.SlugHeading] applies
 // the same fold the resolver does.
 func FoldTypography(s string) string {
 	return typographyFolds.Replace(s)

@@ -2,7 +2,7 @@
 // [github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass]: the
 // canonicalize family that brings a statement into the function-call form
 // later passes expect ([CanonicalizeFull] composes them into one pass), and
-// rewrites such as [QualifyTables], [ExtractLiterals] with [InjectParams],
+// rewrites such as [QualifyTables], [ExtractLiterals] with [InjectParamsAsCTE],
 // [SetFormat], [StripComments], [ValidateColumnNames] and
 // [ResolveColumnNames].
 //

@@ -1,6 +1,6 @@
 // Package cpu samples Linux CPU state — totals, per-core utilization,
 // load averages, frequency, RAPL power, and the cgroup-effective cpuset
-// — into a single [Snapshot] per sample.
+// — into a single [sysmsnap.CPUSnapshot] per sample.
 //
 // The collector is stateful: utilization percentages and watts are derived
 // from /proc/stat and /sys/class/powercap deltas against the prior call.

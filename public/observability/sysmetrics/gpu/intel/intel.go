@@ -114,8 +114,8 @@ type CollectorI interface {
 // inject deterministic counters.
 type CounterOpener func(pmuType uint32, config uint64) (Counter, error)
 
-// Counter abstracts one open perf event. [Read] returns the cumulative
-// counter value; [Close] releases the underlying fd.
+// Counter abstracts one open perf event. [Counter.Read] returns the cumulative
+// counter value; [Counter.Close] releases the underlying fd.
 type Counter interface {
 	Read() (value uint64, err error)
 	Close() (err error)
@@ -137,7 +137,7 @@ type Options struct {
 
 // Collector samples Intel GPU state via the i915 PMU. Construction opens
 // one perf event per (device, engine) tuple and per-device frequency
-// counters; [Close] releases all of them.
+// counters; [Collector.Close] releases all of them.
 type Collector struct {
 	sys     *sysfs.Reader
 	nowFn   func() time.Time

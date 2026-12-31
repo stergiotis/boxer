@@ -16,8 +16,8 @@ You have nodes with coordinates — sites, sensors, stations — and edges betwe
 them, and you want the graph over a basemap with the map still panning and
 zooming and the nodes still hoverable, clickable and draggable.
 
-One canvas does it: [portolan](../../public/thestack/imzero2/egui2/widgets/portolan/)
-owns it, [graphview](../../public/thestack/imzero2/egui2/widgets/graphview/)
+One canvas does it: [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan`](../../public/thestack/imzero2/egui2/widgets/portolan/)
+owns it, [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/graphview`](../../public/thestack/imzero2/egui2/widgets/graphview/)
 paints and picks inside it
 ([ADR-0228](../adr/0228-hosted-canvas-rendering-and-graph-widget-sharing.md)).
 Read [egui2_hl_graphonmap_demo.go](../../public/thestack/imzero2/egui2/demo/apps/widgets/egui2_hl_graphonmap_demo.go)

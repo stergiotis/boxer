@@ -41,17 +41,17 @@
 // # State management
 //
 // The widget is composite, not an FFFI2 primitive — popup-open / selected-
-// renderer state lives on the *[Widget] receiver and the caller holds
+// renderer state lives on the *[View] receiver and the caller holds
 // the pointer across frames. Multiple instances coexist safely (each
 // scopes its emitted ids by scopeKey).
 //
 // # Concurrency
 //
-// Both [Machine] and [Widget] expect single-goroutine access from the
+// Both [Machine] and [View] expect single-goroutine access from the
 // render thread. The underlying [statetrooper.FSM] is mutex-protected,
 // but [Machine]'s local mirrors (rules, edge labels, node-id cache,
 // display order) are not — calling [Machine.AddRule] from one goroutine
-// while another reads via [Machine.Edges] or [Widget.Render] races on
+// while another reads via [Machine.Edges] or [View.Render] races on
 // the unsynchronised maps. Typical IM usage (setup on the main
 // goroutine, render on the render goroutine, no cross-thread mutation)
 // is safe.

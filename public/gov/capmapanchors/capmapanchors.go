@@ -6,7 +6,7 @@
 // reading the decision corpus, the app registry, the introspection roster and
 // the doc tree, and that package is a pure library over markdown. This one is
 // the implementation: [TreeResolver] answers for every anchor kind, and
-// [Signals] turns the resolved anchors into the rows the `competenceevidence`
+// [TreeResolver.SignalsFor] turns the resolved anchors into the rows the `competenceevidence`
 // table serves.
 //
 // # Reachability, not correctness

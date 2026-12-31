@@ -94,7 +94,7 @@ type topoStep struct {
 }
 
 // readCPUSteps builds the outermost-first containment chain for one logical
-// CPU: Package, [NUMANode], caches (level-descending), Core, PU. The fixed
+// CPU: Package, [sysmsnap.TopoKindNUMANode], caches (level-descending), Core, PU. The fixed
 // order respects physical CPU-set inclusion on standard topologies.
 func readCPUSteps(sys *sysfs.Reader, cpu int32, numaByCPU map[int32]int32, nodeMem map[int32]uint64) (steps []topoStep, err error) {
 	base := "devices/system/cpu/cpu" + strconv.FormatInt(int64(cpu), 10)

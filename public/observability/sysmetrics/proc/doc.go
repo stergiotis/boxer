@@ -1,9 +1,9 @@
 // Package proc samples the Linux process table by walking
-// /proc/[pid]/{comm,cmdline,stat,statm,status,io} and yielding one [Info]
+// /proc/[pid]/{comm,cmdline,stat,statm,status,io} and yielding one [sysmsnap.ProcInfo]
 // per visible process.
 //
 // The collector is stateful: per-process CPU percentages are derived
-// from the prior [Sample]'s utime+stime delta vs. wall-clock. The first
+// from the prior [Collector.Sample]'s utime+stime delta vs. wall-clock. The first
 // call after [New] reports zero CPU%; subsequent calls produce
 // meaningful per-CPU rates (a process pegging one core reads as 100%).
 // Per-process I/O rates are derived the same way from /proc/[pid]/io,
@@ -27,7 +27,7 @@
 //     we drop them as soon as /proc no longer lists them. A consumer
 //     that needs zombie tracking can diff successive snapshots.
 //   - No process tree / sort / filter helpers. Consumers build trees
-//     from [Info.PID]/[Info.PPID] downstream.
+//     from [sysmsnap.ProcInfo.PID]/[sysmsnap.ProcInfo.PPID] downstream.
 //
 // # See also
 //

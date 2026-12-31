@@ -22,7 +22,7 @@ import (
 // leeway physical column names carry the whole authored structure (sections,
 // membership roles, co-section groups, canonical types, encoding hints), and
 // EnsureFor recovers the [common.TableDesc] from them via
-// DiscoverTableFromColumnNames. That TableDesc is exposed through [TableDesc]
+// DiscoverTableFromColumnNames. That TableDesc is exposed through [CardDriver.TableDesc]
 // so schema-only consumers (the Schema pane) share this one derivation instead
 // of re-running discovery — the Driver they don't need is built once anyway for
 // the Detail card.

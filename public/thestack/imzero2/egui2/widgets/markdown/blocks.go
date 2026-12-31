@@ -92,13 +92,13 @@ func (inst *Doc) Blocks() (out []BlockInfo) {
 // FrontmatterSpan is the byte range of the YAML frontmatter block, opening
 // and closing delimiter lines included and the newline after the closing
 // delimiter excluded, and whether the source had one. The block is not a
-// segment: the parser consumes it, so [Blocks] never lists it.
+// segment: the parser consumes it, so [Doc.Blocks] never lists it.
 func (inst *Doc) FrontmatterSpan() (start, stop int, ok bool) {
 	return inst.fmStart, inst.fmStop, inst.fmOk
 }
 
 // RenderBlock emits one top-level block — the segment at index into
-// [Blocks] — into the current Ui scope, under an IdScope keyed by
+// [Doc.Blocks] — into the current Ui scope, under an IdScope keyed by
 // Input.ScopeKey. The caller varies the key per block: a block's embedded
 // widgets take ids in order within that scope, so two blocks under one key
 // would share them. The block renders as if it opened the document (no gap

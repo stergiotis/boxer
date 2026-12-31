@@ -1,8 +1,8 @@
 // Package rocm samples AMD GPU state via the kernel's amdgpu sysfs
-// surface. Each [Sample] reads the per-card scalars and emits one
+// surface. Each [Collector.Sample] reads the per-card scalars and emits one
 // [Device] per detected AMD GPU. Every call performs a fresh sysfs read;
 // the only state kept between calls is each card's limit counters, whose
-// growth says what held the clocks down. [Close] is a no-op.
+// growth says what held the clocks down. [Collector.Close] is a no-op.
 //
 // # Build tag
 //

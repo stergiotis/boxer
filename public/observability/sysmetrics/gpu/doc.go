@@ -1,4 +1,4 @@
-// Package gpu hosts the vendor-neutral GPU types — [Device], [Snapshot],
+// Package gpu hosts the vendor-neutral GPU types — [sysmsnap.GPUDevice], [sysmsnap.GPUSnapshot],
 // and the [SamplerI] interface — that [sysmetrics.Bundle] wires for
 // cross-vendor consumers. Vendor-specific richness (per-engine breakdown
 // for Intel, encoder utilization for NVIDIA, ...) stays in the per-
@@ -6,11 +6,11 @@
 //
 // The flow is:
 //
-//   - The richer per-vendor [Collector] returns a vendor-specific
+//   - The richer per-vendor `Collector` returns a vendor-specific
 //     Snapshot from its Sample method.
 //   - A `GenericSampler` adapter (e.g. [intel.GenericSampler]) wraps
 //     the collector and exposes a [gpu.SamplerI]-shaped Sample that
-//     returns the unified [Snapshot]. Vendor-specific fields are
+//     returns the unified [sysmsnap.GPUSnapshot]. Vendor-specific fields are
 //     collapsed (Intel per-engine busy% becomes a single BusyPercent
 //     equal to the max across engines).
 //   - Bundle wires the adapter via [sysmetrics.BundleOptions.GPU].

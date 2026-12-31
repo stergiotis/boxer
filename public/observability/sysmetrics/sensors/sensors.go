@@ -54,7 +54,7 @@ var _ CollectorI = (*Collector)(nil)
 
 // All iterates discovered temperature sensors. Discovery is repeated each
 // call (cheap on a typical machine — one or two hwmon entries with a
-// handful of inputs); a hot loop should call [Sample] and reuse the slice.
+// handful of inputs); a hot loop should call [Collector.Sample] and reuse the slice.
 //
 // A missing /sys/class/hwmon directory yields nothing without error; this
 // matches low-end / virtualized hardware that expose no hwmon class.

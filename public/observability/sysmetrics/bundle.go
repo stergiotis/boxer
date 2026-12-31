@@ -62,9 +62,9 @@ type BundleOptions struct {
 // serialized internally so stateful collectors are never invoked concurrently.
 //
 // Hard errors — [context.Canceled] and [context.DeadlineExceeded] —
-// are returned as the [Sample] function's error and also recorded in
+// are returned as the [Bundle.Sample] function's error and also recorded in
 // the per-domain error map. All other domain errors are partial:
-// [Sample] returns them in the Errors map but does not abort.
+// [Bundle.Sample] returns them in the Errors map but does not abort.
 type Bundle struct {
 	sampleMu sync.Mutex
 	opts     BundleOptions

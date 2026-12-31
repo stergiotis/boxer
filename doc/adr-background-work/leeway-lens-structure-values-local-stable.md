@@ -37,8 +37,8 @@ sliders:
   so an attribute sits in the same place in every row).
 
 The prototype is the `lens` sink of play's Experiments pane:
-[`lwlens`](../../public/semistructured/leeway/lwlens) (model, analysis, plan)
-and `LensView` in [leewaywidgets](../../public/thestack/imzero2/egui2/widgets/leewaywidgets)
+[`github.com/stergiotis/boxer/public/semistructured/leeway/lwlens`](../../public/semistructured/leeway/lwlens) (model, analysis, plan)
+and `LensView` in [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/leewaywidgets`](../../public/thestack/imzero2/egui2/widgets/leewaywidgets)
 (drawing). The scenario
 `60_mixed_kinds` (a vizeval scenario, removed with the harness) was
 written for it; it was also run against the facts store and three other

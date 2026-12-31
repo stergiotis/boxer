@@ -2,7 +2,7 @@
 // optionally, the ZFS ARC accounting at /proc/spl/kstat/zfs/arcstats.
 //
 // Provenance: btop src/linux/btop_collect.cpp:2118 (Mem::collect). The
-// shape of the [Snapshot] tracks the fields btop populates plus an
+// shape of the [sysmsnap.MemSnapshot] tracks the fields btop populates plus an
 // explicit Buffers field btop folds into "cached" on the UI side; we keep
 // it separate because callers may want either grouping.
 //

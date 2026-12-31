@@ -16,8 +16,8 @@ WebAssembly (`WASMCompiles`).
 
 | Package | Stability | Purpose |
 | --- | --- | --- |
-| [`limit`](./limit/) | Experimental | Shared truncation record (`Truncation`) and budget vocabulary (`LimitE`) across bounded algorithms. |
-| [`explain`](./explain/) | Experimental | Post-clustering threshold trees, per-feature Mann–Whitney AUC contrasts, and binary itemset rule discovery (`ExplainItems`). |
+| [`github.com/stergiotis/boxer/public/analytics/limit`](./limit/) | Experimental | Shared truncation record (`Truncation`) and budget vocabulary (`LimitE`) across bounded algorithms. |
+| [`github.com/stergiotis/boxer/public/analytics/explain`](./explain/) | Experimental | Post-clustering threshold trees, per-feature Mann–Whitney AUC contrasts, and binary itemset rule discovery (`ItemContrasts`, `FindSubgroup`). |
 | [`graph/csr`](./graph/csr/) | Experimental | Immutable compressed sparse row (CSR) graph container with deterministic ascending-ID slot ordering and binary framing. |
 | [`graph/engine`](./graph/engine/) | Experimental | Deterministic Ligra-style vertex/edge iteration engine (`Subset`, `EdgeMap`, chunked `ParallelFor` / `ReduceFloat64`). |
 | [`graph/knn`](./graph/knn/) | Experimental | Exact $k$-nearest-neighbour graph builder with UMAP smooth-kNN bandwidths and fuzzy-union symmetrisation. |
@@ -25,7 +25,7 @@ WebAssembly (`WASMCompiles`).
 | [`graph/rutter`](./graph/rutter/) | Experimental | Road-network routing: Dijkstra oracle, Inertial Flow nested-dissection ordering, Customizable Contraction Hierarchy (CCH), many-to-many buckets, grid snapping (`SnapQuery`), and HMM map matching. |
 | [`similarity/compression`](./similarity/compression/) | Experimental | Compressor-agnostic exact concatenation `Measurer` (NCD, CCC, relative compression, cross-entropy rate) and explicit opt-in zstd raw-dictionary `DictReference`. |
 | [`similarity/compression/stylometry`](./similarity/compression/stylometry/) | Experimental | Streaming Instance-mode and equal-length Profile-mode authorship/text comparison over `compression` with `context.Context` cancellation and convergence detection. |
-| [`stats`](./stats/) | Experimental | Compensated Welford streaming moments (`StreamStats` with Pébay parallel merge) and $M_4$-based variance CI `ConvergenceDetector`. |
+| [`github.com/stergiotis/boxer/public/analytics/stats`](./stats/) | Experimental | Compensated Welford streaming moments (`StreamStats` with Pébay parallel merge) and $M_4$-based variance CI `ConvergenceDetector`. |
 | [`stats/distsql`](./stats/distsql/) | Experimental | ClickHouse `descriptiveStatistics` SQL macro expansion, fixed probability grid, claim validation, and `GridOracle` adapter. |
 | [`stats/ecdfbands`](./stats/ecdfbands/) | Experimental | Finite-sample exact simultaneous ECDF confidence bands (Berk–Jones, DKW, Equal Precision, Higher Criticism) via Moscovich–Nadler DP (`n <= ExactMaxN`) plus $O(|\text{grid}|)$ `DkwBandForGrid`. |
 | [`stats/letterval`](./stats/letterval/) | **Stable** | Letter-value (boxenplot) summaries and outlier budgets decoupled through `QuantileOracleI`. |

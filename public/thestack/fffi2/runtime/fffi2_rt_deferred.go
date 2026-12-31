@@ -433,7 +433,7 @@ func (inst *DeferredBlockScope) Reset() {
 // where N = deferredHintDecayShift (≈30-frame half-life at the
 // default shift of 5). The scope is recycled to its pool when within
 // the adaptive ceiling, or released to GC otherwise; it must not be
-// touched afterwards. Defensive: if [End] was forgotten
+// touched afterwards. Defensive: if [DeferredBlockScope.End] was forgotten
 // (capturing == true), EndCapture is invoked to restore Fffi2
 // routing so the next frame does not write into a buffer that has
 // been handed to GC.

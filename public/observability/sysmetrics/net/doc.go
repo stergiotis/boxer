@@ -4,7 +4,7 @@
 // (a thin wrapper over getifaddrs(3)).
 //
 // The collector is stateful: rate fields are derived from byte-counter
-// deltas vs. the prior [Sample] call. The first call after [New] reports
+// deltas vs. the prior [Collector.Sample] call. The first call after [New] reports
 // the cumulative byte counters with rates of zero; subsequent calls
 // report meaningful per-second rates.
 //
