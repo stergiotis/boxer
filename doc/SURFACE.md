@@ -22,8 +22,8 @@ itself; ADR-0389 states its tier.
 
 | Section | Packages |
 | --- | ---: |
-| [Stable](#stable) | 78 |
-| [Experimental](#experimental) | 325 |
+| [Stable](#stable) | 79 |
+| [Experimental](#experimental) | 324 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -129,6 +129,7 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 - `public/thestack/imzero2/egui2/widgets/cardgrid` — Package cardgrid is an imzero2 widget that renders a page of items as a responsive grid of uniform cards — hero, overline, title, subtitle, body, facts, tags, footer.
 - `public/thestack/imzero2/egui2/widgets/cbordiag` — Package cbordiag is an immediate-mode widget (ADR-0267) that shows CBOR bytes as RFC 8949 §8 diagnostic notation — ADR-0219 §SD6: a toolbar (byte count, a compact / expanded toggle, a copy button, an optional verdict line the host sets) over a codeview job built from the cbor/diag printer's spans.
 - `public/thestack/imzero2/egui2/widgets/chatview` — Package chatview is an imzero2 widget that renders a conversation — a sequence of timestamped, attributed messages — as a transcript of bubbles: a two-party dialogue laid out like a phone's SMS view (the viewer's messages on the right, the other party's on the left), or a group chat (every message on the left under its sender's name and colour, the viewer's on the right), or a thread (every message a full-width block from the left edge, the viewer's tinted — for long bodies, and with nothing right-aligned to measure).
+- `public/thestack/imzero2/egui2/widgets/cmdwidget` — Package cmdwidget draws a command the person can give: an item of a menu, a setting a menu shows as a checked item, and a button of a toolbar.
 - `public/thestack/imzero2/egui2/widgets/colorscale` — Package colorscale renders a value-axis legend for a colormap.Config — the same colormap type the scientific texture widgets (heatmapscroll) and treemap use.
 - `public/thestack/imzero2/egui2/widgets/console` — Package console is a terminal screen: a semi-retained widget (ADR-0267) over the client's console opcode, decided in ADR-0359.
 - `public/thestack/imzero2/egui2/widgets/editexternally` — Package editexternally draws the gesture that hands a window's text to the host's editor app and brings each save back (externaledit): one button while idle, and while the text is handed over the edit's status, a way to stop, and the choice when a save arrives after the person edited the text here.
@@ -493,12 +494,11 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/browserhost/tabhost` — Package tabhost is a browser-tab binary's body as a library (ADR-0278 SD1, proposed): the program that mounts one registered keelson app on an in-process bus, runs it as a wasip1 reactor inside the page's worker (ADR-0263), runs the same app natively against a client binary over the pipe, builds a bundle and serves one, and reports what its apps declare that a tab does not serve.
 - `public/thestack/imzero2/browserhost/web` — Package web is what the page loads beside the two wasm modules: the worker that runs them and the WASI shim between them (ADR-0263), the file manager of a tab that serves files (ADR-0418, proposed), plus the viewer page itself, gathered so a server can hand them out of the binary that serves the bundle (ADR-0278 SD3).
 - `public/thestack/imzero2/browserhost/web/treecheck` — Package treecheck holds the checks of the tab's file tree (ADR-0418, proposed): the in-memory tree in bridge.mjs and the WASI file and path calls the shim answers from it.
-- `public/thestack/imzero2/carrierwatch` — Package carrierwatch watches the screen of a running imzero2 headless host: it holds the connection to the host's carrier, decodes the video lane and keeps the newest picture.
+- `public/thestack/imzero2/carrierwatch` — Package carrierwatch watches the screen of a running imzero2 headless host: it holds the connection to the host's carrier and keeps the newest screen: the decoded picture of a host that sends video, or the textures and meshes of one that sends drawing commands.
 - `public/thestack/imzero2/egui2/widgets/bgjobrow` — Package bgjobrow draws a running bgjob as the standard job row — bar, share and time left, the job's note, Cancel — and cancels the job when Cancel is clicked.
 - `public/thestack/imzero2/egui2/widgets/boxenplot` — Package boxenplot is a painter helper (ADR-0267) for letter-value (Hofmann, Wickham & Kafadar 2017) plots.
 - `public/thestack/imzero2/egui2/widgets/canonicaltypeedit` — Package canonicaltypeedit is an immediate-mode widget (ADR-0267): an editor for a single primitive leeway canonical type ([canonicaltypes]), and for a signature of them.
 - `public/thestack/imzero2/egui2/widgets/canonicaltypesummary` — Package canonicaltypesummary is an immediate-mode widget (ADR-0267): a tethered value-inspector for a single leeway canonical type ([canonicaltypes]).
-- `public/thestack/imzero2/egui2/widgets/cmdwidget` — Package cmdwidget draws a command the person can give: an item of a menu, a setting a menu shows as a checked item, and a button of a toolbar.
 - `public/thestack/imzero2/egui2/widgets/componentview` — Package componentview is an immediate-mode widget (ADR-0267), the typed per-component complement to the generic leewaywidgets.RecordCard (ADR-0075).
 - `public/thestack/imzero2/egui2/widgets/decision` — Package decision is an immediate-mode widget (ADR-0267) that draws one question the person settles with a button: what is asked, the thing it is asked about, what follows from answering, notes that the question has gone stale or cannot be granted, and the options.
 - `public/thestack/imzero2/egui2/widgets/distsummary` — Package distsummary is an immediate-mode widget (ADR-0267) summarising a single statistical distribution on two levels.
