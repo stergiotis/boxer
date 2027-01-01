@@ -9,6 +9,8 @@ pub mod audiolane;
 pub mod browser;
 #[cfg(feature = "capture_raster")]
 pub mod captureraster;
+#[cfg(feature = "headless")]
+pub mod carrierhost;
 pub mod clock;
 pub mod code_view;
 #[cfg(feature = "headless")]
