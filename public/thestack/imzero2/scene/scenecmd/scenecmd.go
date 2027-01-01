@@ -33,6 +33,7 @@ const (
 	flagClient  = "clientBinary"
 	flagRoot    = "repoRoot"
 	flagHostDir = "hostDir"
+	flagHost    = "hostBinary"
 	flagIgnore  = "ignoreRequires"
 	flagSlow    = "slow"
 	flagLayout  = "layout"
@@ -73,6 +74,7 @@ func NewCommand() *cli.Command {
 			&cli.StringFlag{Name: flagClient, Usage: "headless Rust client; default: the CPU rasterizer build, then the wgpu build", TakesFile: true},
 			&cli.StringFlag{Name: flagRoot, Usage: "checkout holding rust/imzero2 (the client, the fonts); default: found from the working directory", TakesFile: true},
 			&cli.StringFlag{Name: flagHostDir, Usage: "working directory of the launched host; default: --" + flagRoot, TakesFile: true},
+			&cli.StringFlag{Name: flagHost, Usage: "host program to launch, one that takes the command imzero2 demo as this one does; default: this program", TakesFile: true},
 		},
 		Action: run,
 	}
@@ -150,6 +152,7 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 			OutDir:         out,
 			RepoRoot:       root,
 			HostDir:        cmd.String(flagHostDir),
+			HostBinary:     cmd.String(flagHost),
 			ClientBinary:   cmd.String(flagClient),
 			Timeout:        cmd.Duration(flagTimeout),
 			SettleMs:       cmd.Int(flagSettle),

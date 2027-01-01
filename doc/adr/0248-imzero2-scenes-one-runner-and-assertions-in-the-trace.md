@@ -399,6 +399,16 @@ format moves when a scene written for a newer build would not run, or would
 run differently, under an older one; a key added inside the spec is such a
 change, because the strict decode refuses it.
 
+### 2027-01-01 — the command launches a host other than itself
+
+`Options.HostBinary` had no flag: the `scene` command launched the program it
+is part of, and only a Go test could name another host. A downstream program
+that links other apps, or gives its apps something the command's own program
+does not, could therefore not be the host of a scene document. `--hostBinary`
+names it. Such a host takes `imzero2 demo` with the client's flags and
+`--launch`, as the command's own program does. The default is unchanged. No
+decision changes.
+
 ## References
 
 - [ADR-0154](./0154-headless-carrier-tree-and-driver.md) — the carrier, the
