@@ -2648,8 +2648,8 @@ mod tests {
     }
 
     /// Two viewers of generation 5, both past the key frame at index 2, with
-    /// 12 frames sent. Returns the active one and the passive one.
-    fn two_viewers_at_frame_12(inner: &Inner) -> (u64, u64) {
+    /// `sent` frames sent. Returns the active one and the passive one.
+    fn two_viewers_at_frame(inner: &Inner, sent: u64) -> (u64, u64) {
         inner.generation.store(5, std::sync::atomic::Ordering::Release);
         let (active, passive) = {
             let mut reg = inner.registry.lock().unwrap();
@@ -2657,14 +2657,14 @@ mod tests {
         };
         keyframe_delivered(inner, active, 5, 2);
         keyframe_delivered(inner, passive, 5, 2);
-        inner.pace.record_sent(5, 12);
+        inner.pace.record_sent(5, sent);
         (active, passive)
     }
 
     #[test]
     fn the_active_viewer_sets_the_pace_once_it_reports() {
         let inner = mk_inner();
-        let (active, passive) = two_viewers_at_frame_12(&inner);
+        let (active, passive) = two_viewers_at_frame(&inner, 12);
         assert!(!inner.pace.is_behind(5), "a viewer that reports nothing");
         frame_shown(&inner, passive, 3);
         assert!(!inner.pace.is_behind(5), "a passive one");
@@ -2688,8 +2688,7 @@ mod tests {
     #[test]
     fn a_join_counts_from_its_key_frame() {
         let inner = mk_inner();
-        let (active, _) = two_viewers_at_frame_12(&inner);
-        inner.pace.record_sent(5, 5);
+        let (active, _) = two_viewers_at_frame(&inner, 5);
         inner.registry.lock().unwrap().conns[0].reports_shown = true;
         broadcast_roster(&inner);
         assert!(
@@ -2705,7 +2704,7 @@ mod tests {
     #[test]
     fn a_report_about_the_stream_before_does_not_count() {
         let inner = mk_inner();
-        let (active, _) = two_viewers_at_frame_12(&inner);
+        let (active, _) = two_viewers_at_frame(&inner, 12);
         frame_shown(&inner, active, 11);
         inner.generation.store(6, std::sync::atomic::Ordering::Release);
         broadcast_hello(&inner, pb::SessionHello::default());

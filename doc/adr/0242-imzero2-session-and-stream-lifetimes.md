@@ -159,6 +159,12 @@ skipped after encoding, so the stream has no gaps.
   behind and is closed; otherwise it would slow down the person who operates
   the host. Passive viewers report too, so that a takeover starts with what the
   new owner has.
+- **What is on the way.** A picture counts from the moment the encoder is given
+  it. Counting it when it comes out, as the first version did, let several in
+  before the first was counted; the feeder then paused until the viewer had
+  worked them off, and motion arrived in bursts. With a decoder of 31 ms a
+  picture the pictures arrived 9 to 59 ms apart (tenth and ninetieth
+  percentile), and 32 to 36 ms apart since, at the same rate.
 - **Counting.** A viewer that joins in the middle owes nothing from before its
   key frame. A new stream counts anew, and a report about the one before it is
   ignored.

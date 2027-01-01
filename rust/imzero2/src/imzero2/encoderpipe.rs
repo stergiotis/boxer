@@ -142,9 +142,11 @@ const PACE_AHEAD: u64 = 4;
 const PACE_STALL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Keeps the encoder from running ahead of the viewer that looks at its
-/// pictures (ADR-0242 SD6). The drain counts what was encoded, the carrier
-/// says what the viewer has got to, and the feeder waits while the two are too
-/// far apart. What it holds back stays in the [`FrameMailbox`], where a newer
+/// pictures (ADR-0242 SD6). The feeder counts what it gives the encoder, the
+/// carrier says what the viewer has got to, and the feeder waits while the two
+/// are too far apart. What is still in the encoder has to count: the feeder
+/// would otherwise put several frames in before the first comes out, and then
+/// pause until the viewer has worked them off. What it holds back stays in the [`FrameMailbox`], where a newer
 /// frame replaces it: a slow viewer gets fewer pictures, each of them recent,
 /// and still gets the last one of a screen that comes to rest.
 #[derive(Default)]
@@ -155,8 +157,11 @@ pub struct Pace {
 
 #[derive(Default)]
 struct PaceInner {
-    /// The encoder `sent` counts for.
+    /// The encoder `fed` and `sent` count for.
     generation: u64,
+    /// Frames given to the encoder. Each becomes one picture.
+    fed: u64,
+    /// Pictures that came out of it.
     sent: u64,
     /// The generation a viewer watches and how many of its frames are behind
     /// it. `None` while nobody sets the pace.
@@ -164,11 +169,17 @@ struct PaceInner {
 }
 
 impl PaceInner {
+    fn start(&mut self, generation: u64) {
+        if self.generation != generation {
+            (self.generation, self.fed, self.sent) = (generation, 0, 0);
+        }
+    }
+
     fn is_behind(&self, generation: u64) -> bool {
         self.generation == generation
             && self
                 .shown
-                .is_some_and(|(g, n)| g == generation && self.sent.saturating_sub(n) >= PACE_AHEAD)
+                .is_some_and(|(g, n)| g == generation && self.fed.saturating_sub(n) >= PACE_AHEAD)
     }
 }
 
@@ -193,8 +204,16 @@ impl Pace {
     /// The encoder of `generation` has produced `sent` frames so far.
     pub fn record_sent(&self, generation: u64, sent: u64) {
         let mut g = self.inner.lock().expect("pace poisoned");
-        g.generation = generation;
+        g.start(generation);
         g.sent = sent;
+        g.fed = g.fed.max(sent);
+    }
+
+    /// The encoder of `generation` is given one more frame.
+    fn record_fed(&self, generation: u64) {
+        let mut g = self.inner.lock().expect("pace poisoned");
+        g.start(generation);
+        g.fed += 1;
     }
 
     #[cfg(test)]
@@ -214,6 +233,9 @@ impl Pace {
                     generation,
                     "the viewer is behind and reports nothing — sending on"
                 );
+                // What the encoder has not given back by now does not come, and
+                // must not count against the viewer for good.
+                g.fed = g.sent;
                 return;
             }
             g = self.cv.wait_timeout(g, left).expect("pace poisoned").0;
@@ -357,6 +379,9 @@ fn run_feeder<W: std::io::Write>(
             pace.wait_for_room(*generation, || mailbox.is_closed());
         }
         let Some(buf) = mailbox.take() else { continue };
+        if let Some((pace, generation)) = &pace {
+            pace.record_fed(*generation);
+        }
         if let Err(e) = std::io::Write::write_all(&mut stdin, &buf) {
             tracing::warn!(error=%e, "ffmpeg stdin write failed — feeder stopping (render thread will respawn)");
             mailbox.dead.store(true, Ordering::Release);
@@ -1149,6 +1174,53 @@ mod tests {
         mailbox.close();
         feeder.join().expect("the feeder ends");
         assert!(written.recv().is_err(), "each frame is written once");
+    }
+
+    /// An encoder takes frames in before it gives the first one back.
+    #[test]
+    fn frames_inside_the_encoder_count() {
+        let (mailbox, pace) = (FrameMailbox::new(), Arc::new(Pace::default()));
+        pace.follow(Some((1, 0)));
+        let (tx, written) = std::sync::mpsc::channel();
+        let feeder = {
+            let (mailbox, pace) = (mailbox.clone(), pace.clone());
+            std::thread::spawn(move || run_feeder(mailbox, Some(Written(tx)), Some((pace, 1))))
+        };
+        for i in 0..PACE_AHEAD as u8 {
+            mailbox.submit(&[i]);
+            assert_eq!(written.recv_timeout(Duration::from_secs(5)), Ok(vec![i]));
+        }
+        mailbox.submit(&[100]);
+        assert!(
+            written.recv_timeout(PACE_STALL / 4).is_err(),
+            "the encoder has given none back yet"
+        );
+        pace.record_sent(1, 1);
+        pace.follow(Some((1, 1)));
+        assert_eq!(written.recv_timeout(Duration::from_secs(5)), Ok(vec![100]));
+        mailbox.submit(&[101]);
+        assert!(
+            written.recv_timeout(PACE_STALL / 4).is_err(),
+            "one picture shown makes room for one"
+        );
+        mailbox.close();
+        pace.wake();
+        feeder.join().expect("the feeder ends");
+    }
+
+    /// A frame the encoder swallows slows the viewer down once, not for good.
+    #[test]
+    fn a_frame_that_never_comes_out_is_forgiven() {
+        let pace = Pace::default();
+        for _ in 0..PACE_AHEAD {
+            pace.record_fed(1);
+        }
+        pace.record_sent(1, 1);
+        pace.follow(Some((1, 1)));
+        pace.record_fed(1);
+        assert!(pace.is_behind(1));
+        pace.wait_for_room(1, || false);
+        assert!(!pace.is_behind(1));
     }
 
     #[test]
