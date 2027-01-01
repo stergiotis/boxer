@@ -86,6 +86,34 @@ func TestChangesTheLane(t *testing.T) {
 	}
 }
 
+// The person chooses the video codec in the window. The host's own control
+// offers the same codecs, because the window has said that it decodes them.
+func TestChoosesTheCodec(t *testing.T) {
+	t.Parallel()
+	remote := scenetest.Launch(t, scene.Spec{Launch: "hello", Size: "800x500", Env: map[string]string{"IMZERO2_HEADLESS_CODEC": "vp9"}})
+	_ = remote.Client.Close()
+	here := scenetest.Launch(t, scene.Spec{Launch: "remoteview", Size: "1100x760",
+		Env: map[string]string{"BOXER_REMOTEVIEW_ADDRESS": carrier(remote)}}).Client
+	node(t, here, "the picture", valued("800×500 · VP9"))
+	require.NoError(t, here.ClickNode(node(t, here, "the switch", named("Control")).Id))
+	node(t, here, "control", valued("in control"))
+	choose(t, here, "View", "AV1")
+	require.NoError(t, here.PressKey("Escape", 0))
+	node(t, here, "the chosen codec", valued("800×500 · AV1 · in control"))
+
+	there, err := carrierclient.Connect(carrierclient.Config{URL: remote.URL, Label: "another viewer", DecodesVideo: true})
+	require.NoError(t, err)
+	defer func() { _ = there.Close() }()
+	require.NoError(t, there.PostControl(&carrierclient.SessionControl{Control: &carrierclient.SessionControl_TakeSession{TakeSession: &carrierclient.TakeSession{}}}))
+	require.NoError(t, there.Idle(200*time.Millisecond))
+	require.NoError(t, there.ClickNode(node(t, there, "the menu", named("System")).Id))
+	require.NoError(t, there.ClickNode(node(t, there, "the control", func(n *carrierclient.TreeNode) bool {
+		return strings.HasPrefix(n.Name, "Video output (")
+	}).Id))
+	require.NoError(t, there.ClickNode(node(t, there, "the codec", named("VP9")).Id))
+	node(t, here, "the host's choice", valued("800×500 · VP9"))
+}
+
 // The meshes of a host appear in the window as that host draws them itself,
 // and again in a second session.
 func TestSplicesTheScreen(t *testing.T) {

@@ -1104,7 +1104,7 @@ type SessionControl_CaptureDone struct {
 }
 
 type SessionControl_SetLane struct {
-	// ADR-0445 SD5: which lane the host sends its screen on.
+	// ADR-0445 SD6: which lane and codec the host sends its screen on.
 	SetLane *SetLane `protobuf:"bytes,15,opt,name=set_lane,json=setLane,proto3,oneof"` // client→server
 }
 
@@ -2105,15 +2105,18 @@ func (x *SetCadence) GetCadence() uint32 {
 	return 0
 }
 
-// Client→server (ADR-0445 SD5): send the screen as drawing commands (the
+// Client→server (ADR-0445 SD6): send the screen as drawing commands (the
 // mesh lane, ADR-0128) or as video. Honoured from the active connection only.
 // Scope is the host: every viewer gets the lane, and it outlives the session.
-// The host chooses the video codec: the one it sent last, else one it can
-// encode. It answers with a new hello, or not at all where nothing changes or
-// it has no encoder. A host from before this message ignores it.
+// It answers with a new hello, or not at all where nothing changes or it
+// cannot encode what is asked for. A host from before this message ignores it.
 type SetLane struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Meshes        bool                   `protobuf:"varint,1,opt,name=meshes,proto3" json:"meshes,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Meshes bool                   `protobuf:"varint,1,opt,name=meshes,proto3" json:"meshes,omitempty"`
+	// The video codec, a name from SessionHello.video_codecs; without meshes
+	// only. Empty leaves it to the host: the one it sent last, else one it can
+	// encode. A host from before this field reads any name as empty.
+	Codec         string `protobuf:"bytes,2,opt,name=codec,proto3" json:"codec,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2155,6 +2158,13 @@ func (x *SetLane) GetMeshes() bool {
 	return false
 }
 
+func (x *SetLane) GetCodec() string {
+	if x != nil {
+		return x.Codec
+	}
+	return ""
+}
+
 // Server→client: stream geometry the viewer needs to size its canvas and
 // map pointer coordinates. Sent as the first message after connect AND
 // re-announced whenever the host applies a viewport resize — geometry
@@ -2172,7 +2182,11 @@ type SessionHello struct {
 	// Empty for H.264 (the viewer derives avc1.* from the in-band SPS);
 	// VP9/AV1 are named here (e.g. "vp09.00.41.08", "av01.0.08M.08"). A
 	// codec switch re-announces the hello with the new string.
-	Codec         string `protobuf:"bytes,5,opt,name=codec,proto3" json:"codec,omitempty"`
+	Codec string `protobuf:"bytes,5,opt,name=codec,proto3" json:"codec,omitempty"`
+	// The video codecs this host can encode, as IMZERO2_HEADLESS_CODEC names
+	// them (h264, vp9, av1, av1-444), for SetLane.codec. Empty from a host that
+	// encodes none, and from one before this field (ADR-0445 SD6).
+	VideoCodecs   []string `protobuf:"bytes,6,rep,name=video_codecs,json=videoCodecs,proto3" json:"video_codecs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2240,6 +2254,13 @@ func (x *SessionHello) GetCodec() string {
 		return x.Codec
 	}
 	return ""
+}
+
+func (x *SessionHello) GetVideoCodecs() []string {
+	if x != nil {
+		return x.VideoCodecs
+	}
+	return nil
 }
 
 // Client→server. ADR-0024 SD7/SD8 (amended at acceptance): the client's
@@ -2554,15 +2575,17 @@ const file_boxer_imzero2_v1_input_proto_rawDesc = "" +
 	"\x0fpower_efficient\x18\x04 \x01(\bR\x0epowerEfficient\"&\n" +
 	"\n" +
 	"SetCadence\x12\x18\n" +
-	"\acadence\x18\x01 \x01(\rR\acadence\"!\n" +
+	"\acadence\x18\x01 \x01(\rR\acadence\"7\n" +
 	"\aSetLane\x12\x16\n" +
-	"\x06meshes\x18\x01 \x01(\bR\x06meshes\"\xa0\x01\n" +
+	"\x06meshes\x18\x01 \x01(\bR\x06meshes\x12\x14\n" +
+	"\x05codec\x18\x02 \x01(\tR\x05codec\"\xc3\x01\n" +
 	"\fSessionHello\x12\x19\n" +
 	"\bwidth_px\x18\x01 \x01(\rR\awidthPx\x12\x1b\n" +
 	"\theight_px\x18\x02 \x01(\rR\bheightPx\x12(\n" +
 	"\x10pixels_per_point\x18\x03 \x01(\x02R\x0epixelsPerPoint\x12\x18\n" +
 	"\acadence\x18\x04 \x01(\rR\acadence\x12\x14\n" +
-	"\x05codec\x18\x05 \x01(\tR\x05codec\"}\n" +
+	"\x05codec\x18\x05 \x01(\tR\x05codec\x12!\n" +
+	"\fvideo_codecs\x18\x06 \x03(\tR\vvideoCodecs\"}\n" +
 	"\x0eViewportResize\x12#\n" +
 	"\rlogical_width\x18\x01 \x01(\x02R\flogicalWidth\x12%\n" +
 	"\x0elogical_height\x18\x02 \x01(\x02R\rlogicalHeight\x12\x1f\n" +

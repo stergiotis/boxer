@@ -46,6 +46,7 @@ and has it send drawing commands instead of video. Choosing another host changes
 {"do":"note","text":"--- the host lays its screen out for this window ---"}
 {"do":"click","name":"View","role":"button"}
 {"do":"wait","name":"Resize the host","settleMs":300}
+{"do":"wait","value":"Video codec","role":"label","comment":"the host lists what it encodes"}
 {"do":"capture","text":"remoteview-view"}
 {"do":"click","name":"Resize the host","settleMs":1500}
 {"do":"wait","valueContains":"in control","role":"label"}

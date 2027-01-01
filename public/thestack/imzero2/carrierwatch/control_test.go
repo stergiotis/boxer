@@ -56,6 +56,12 @@ func (inst peer) receive(got chan<- outgoing) {
 			if m.control.GetClientHello() != nil {
 				continue
 			}
+			if caps := m.control.GetDecodeCapabilities(); caps != nil {
+				if inst.caps != nil {
+					inst.caps <- caps
+				}
+				continue
+			}
 		}
 		got <- m
 	}

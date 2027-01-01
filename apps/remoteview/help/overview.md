@@ -50,6 +50,12 @@ Which one is in use stands beside the state. The numbers are from one machine an
 two applications. A host that cannot encode video, or one from before this
 choice existed, keeps what it does, and the window says so.
 
+With *Sent as video* the host chooses the codec: the one it used last, or else
+one it can encode. Under **Video codec** you choose it yourself, among those the
+host can encode. One that the `ffmpeg` on this machine does not decode is greyed.
+Without that part of the menu, the host encodes no video or is from before the
+choice existed.
+
 Drawing commands gain the most when this application itself runs without a
 display and is set to send drawing commands: the picture then passes through it
 as it is, neither decoded nor encoded again.
@@ -126,9 +132,10 @@ with what is wrong with an entry, in `keelson('stream_endpoints')`.
 
 A host's video is decoded by `ffmpeg`. Its location is taken from
 `IMZERO2_FFMPEG_BIN`, or it is looked up in the usual places. If that ffmpeg
-cannot decode what the host sends, the window says so and stops trying. Set the
-host to *mesh*, which are the drawing commands, in its own video output window
-then, or start it with `IMZERO2_HEADLESS_CODEC=mesh`.
+cannot decode what the host sends, the window says so and stops trying. Open the
+host's page in a browser then and choose *mesh*, which are the drawing commands,
+in the host's menu under **System**, **Video output**, or start the host with
+`IMZERO2_HEADLESS_CODEC=mesh`.
 
 ## What the states mean
 

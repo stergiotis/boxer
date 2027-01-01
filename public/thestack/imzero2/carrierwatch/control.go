@@ -196,16 +196,6 @@ func (inst *Watcher) Resize(width, height, scale float32) (sent bool) {
 	}})
 }
 
-// SetLane asks the host to send its screen as drawing commands or as video, to
-// every viewer. Without control it does nothing and returns false. A host that
-// follows answers with a new stream, whose lane Status.Mesh then has; one that
-// cannot, or does not know the request, does not answer.
-func (inst *Watcher) SetLane(meshes bool) (sent bool) {
-	return inst.queue(outgoing{control: &carrierclient.SessionControl{
-		Control: &carrierclient.SessionControl_SetLane{SetLane: &carrierclient.SetLane{Meshes: meshes}},
-	}})
-}
-
 func (inst *Watcher) queue(msgs ...outgoing) (sent bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()

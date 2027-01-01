@@ -37,6 +37,53 @@ func (inst CodecE) String() (s string) {
 	return "unknown"
 }
 
+// Codecs lists the codecs of the video lane.
+func Codecs() (codecs []CodecE) {
+	return []CodecE{CodecH264, CodecVP9, CodecAV1, CodecAV1Hi444}
+}
+
+// Name is the codec as IMZERO2_HEADLESS_CODEC and the carrier's lists of
+// codecs name it; "" for CodecUnknown.
+func (inst CodecE) Name() (name string) {
+	switch inst {
+	case CodecH264:
+		return "h264"
+	case CodecVP9:
+		return "vp9"
+	case CodecAV1:
+		return "av1"
+	case CodecAV1Hi444:
+		return "av1-444"
+	}
+	return ""
+}
+
+// CodecNamed is the inverse of [CodecE.Name].
+func CodecNamed(name string) (codec CodecE, ok bool) {
+	for _, codec = range Codecs() {
+		if codec.Name() == name {
+			return codec, true
+		}
+	}
+	return CodecUnknown, false
+}
+
+// WebCodec is a WebCodecs string of the codec, as a viewer reports what it
+// decodes. Its profile is the host's; its level says nothing.
+func (inst CodecE) WebCodec() (s string) {
+	switch inst {
+	case CodecH264:
+		return "avc1.640028"
+	case CodecVP9:
+		return "vp09.00.40.08"
+	case CodecAV1:
+		return "av01.0.08M.08"
+	case CodecAV1Hi444:
+		return "av01.1.08H.08"
+	}
+	return ""
+}
+
 // ErrNoVideo is returned by [CodecOf] for a host that sends its drawing
 // commands instead of video.
 var ErrNoVideo = errors.New("the host sends no video")
@@ -111,7 +158,7 @@ const (
 
 // fixture returns the access units of a codec's stored stream.
 func fixture(codec CodecE) (units [][]byte, err error) {
-	name := map[CodecE]string{CodecH264: "h264", CodecVP9: "vp9", CodecAV1: "av1", CodecAV1Hi444: "av1-444"}[codec]
+	name := codec.Name()
 	if name == "" {
 		return nil, eb.Build().Uint8("codec", uint8(codec)).Errorf("no stored stream for this codec")
 	}

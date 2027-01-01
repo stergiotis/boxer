@@ -196,15 +196,27 @@ fn build_video_caps(
     out
 }
 
-/// The codec for a viewer that asks for video: the one sent last, else the
+/// The video codecs this host encodes, in software or hardware.
+fn encodable(host: &[(VideoCodec, LaneProbe, LaneProbe)]) -> impl Iterator<Item = VideoCodec> + '_ {
+    host.iter().filter(|(_, sw, hw)| sw.is_ok() || hw.is_ok()).map(|&(codec, _, _)| codec)
+}
+
+/// The codec for a viewer's lane request: meshes, the video codec it names if
+/// this host encodes that one, or for no name the one sent last, else the
 /// first this host encodes.
-fn video_codec_for_request(
+fn codec_for_request(
+    req: &pb::SetLane,
     last: Option<VideoCodec>,
     host: &[(VideoCodec, LaneProbe, LaneProbe)],
 ) -> Option<VideoCodec> {
-    last.or_else(|| {
-        host.iter().find(|(_, sw, hw)| sw.is_ok() || hw.is_ok()).map(|&(codec, _, _)| codec)
-    })
+    if req.meshes {
+        return Some(VideoCodec::Mesh);
+    }
+    if req.codec.is_empty() {
+        return last.or_else(|| encodable(host).next());
+    }
+    let wanted = VideoCodec::parse(&req.codec)?;
+    encodable(host).find(|&codec| codec == wanted)
 }
 
 /// Validate and clamp a viewer resize request into applicable physical
@@ -346,7 +358,8 @@ impl CarrierHost {
         lane: CodecLane,
         waker: std::sync::mpsc::Sender<()>,
     ) -> std::io::Result<Self> {
-        let carrier = WsCarrier::start(
+        #[cfg_attr(not(feature = "headless_raster"), allow(unused_mut))]
+        let mut carrier = WsCarrier::start(
             listen,
             geometry.width_px,
             geometry.height_px,
@@ -369,6 +382,9 @@ impl CarrierHost {
             tracing::info!(
                 encode = ?caps.iter().map(|(c, sw, hw)| format!("{}:sw={:?}hw={:?}", c.as_str(), sw, hw)).collect::<Vec<_>>(),
                 "host video-encode probe"
+            );
+            carrier.announce_video_codecs(
+                encodable(&caps).map(|codec| codec.as_str().to_owned()).collect(),
             );
             caps
         };
@@ -408,19 +424,18 @@ impl CarrierHost {
     /// Lane switch (wire `SetLane` — a viewer that shows either). Reports
     /// whether the lane changed, so the host draws its next frame at once.
     pub fn take_lane(&mut self) -> bool {
-        let Some(meshes) = self.carrier.take_lane_request() else {
+        let Some(req) = self.carrier.take_lane_request() else {
             return false;
         };
-        let codec = if meshes {
-            Some(VideoCodec::Mesh)
-        } else {
-            video_codec_for_request(self.carrier.last_video_codec(), &self.encode_caps)
-        };
-        if let Some(codec) = codec {
+        let last = self.carrier.last_video_codec();
+        if let Some(codec) = codec_for_request(&req, last, &self.encode_caps) {
             self.carrier.set_video_codec(codec);
             true
         } else {
-            tracing::warn!("a viewer asked for video, which this host cannot encode");
+            tracing::warn!(
+                codec = req.codec,
+                "a viewer asked for video this host cannot encode"
+            );
             false
         }
     }
@@ -862,13 +877,38 @@ mod tests {
             (VideoCodec::H264, LaneProbe::NotBuilt, LaneProbe::NoDevice),
             (VideoCodec::Vp9, LaneProbe::Ok, LaneProbe::NoDevice),
         ];
+        let any = pb::SetLane::default();
         assert_eq!(
-            video_codec_for_request(Some(VideoCodec::Av1), &host),
+            codec_for_request(&any, Some(VideoCodec::Av1), &host),
             Some(VideoCodec::Av1)
         );
-        assert_eq!(video_codec_for_request(None, &host), Some(VideoCodec::Vp9));
-        assert_eq!(video_codec_for_request(None, &host[..1]), None);
-        assert_eq!(video_codec_for_request(None, &[]), None);
+        assert_eq!(codec_for_request(&any, None, &host), Some(VideoCodec::Vp9));
+        assert_eq!(codec_for_request(&any, None, &host[..1]), None);
+        assert_eq!(codec_for_request(&any, None, &[]), None);
+    }
+
+    #[test]
+    fn a_request_for_a_codec_gets_that_one_or_nothing() {
+        let host = [
+            (VideoCodec::H264, LaneProbe::NotBuilt, LaneProbe::NoDevice),
+            (VideoCodec::Vp9, LaneProbe::Ok, LaneProbe::NoDevice),
+            (VideoCodec::Av1Hi444, LaneProbe::NotBuilt, LaneProbe::Ok),
+        ];
+        let ask = |meshes, codec: &str| {
+            let req = pb::SetLane {
+                meshes,
+                codec: codec.to_owned(),
+            };
+            codec_for_request(&req, Some(VideoCodec::Vp9), &host)
+        };
+        for codec in encodable(&host) {
+            assert_eq!(ask(false, codec.as_str()), Some(codec));
+        }
+        assert_eq!(encodable(&host).count(), 2);
+        assert_eq!(ask(false, "h264"), None, "not encoded here");
+        assert_eq!(ask(false, "mesh"), None, "no video codec");
+        assert_eq!(ask(false, "vp10"), None, "unknown");
+        assert_eq!(ask(true, "vp9"), Some(VideoCodec::Mesh));
     }
 
     // ADR-0128: build_video_caps appends the mesh lane (id 4) even though it

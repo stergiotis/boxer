@@ -192,3 +192,16 @@ func BenchmarkPublish(b *testing.B) {
 		inst.publish(raw)
 	}
 }
+
+func TestCodecNames(t *testing.T) {
+	for _, codec := range Codecs() {
+		got, ok := CodecNamed(codec.Name())
+		require.True(t, ok)
+		assert.Equal(t, codec, got)
+		got, err := CodecOf(codec.WebCodec())
+		require.NoError(t, err)
+		assert.Equal(t, codec, got)
+	}
+	_, ok := CodecNamed("")
+	assert.False(t, ok)
+}

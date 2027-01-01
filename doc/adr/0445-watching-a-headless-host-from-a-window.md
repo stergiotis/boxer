@@ -84,13 +84,27 @@ this lane.
 
 `SessionControl.SetLane` asks a host for meshes or for video. It is honoured
 from the active viewer only and holds for the host, like a resize: every viewer
-gets the lane, and it stays when the viewer leaves. The host names the codec:
-the one it sent last, else the first it can encode. It answers with a new hello,
-or not at all if it has no encoder. A host from before the message ignores it.
-The window says when no answer comes.
+gets the lane, and it stays when the viewer leaves. The request may name a video
+codec. Without a name the host chooses: the one it sent last, else the first it
+can encode. It answers with a new hello, or not at all if it cannot encode what
+is asked for. A host from before the message ignores it. The window says when no
+answer comes.
+
+The hello lists the video codecs the host can encode, so a window offers no
+others. An empty list, which an older host sends too, offers none.
 
 The window offers the choice in its *View* menu and recommends meshes for fast
 connections only.
+
+### SD7 — The viewer says what it decodes
+
+The host's own codec control
+([ADR-0088](./0088-imzero2-runtime-codec-pipeline-and-viewer-capabilities.md))
+accepts only what its active viewer reports it can decode. `carrierwatch` tries
+each codec once per session, in the background after the first stream began, and
+reports the result whenever it becomes the active viewer. It reports meshes as
+decodable always. A codec that fails the trial cannot be chosen in the window,
+because a stream in it would end the watch.
 
 ## Surfaces
 
@@ -98,7 +112,7 @@ connections only.
 | --- | --- | --- |
 | `carrierclient` | `Config.DecodesVideo`, `Client.Next`, `Message`, `ErrSilent` | existing drivers are unchanged |
 | `carrierwatch`, `videodecode` | new packages | |
-| `input.proto` | `SessionControl.set_lane` | the generated Go and Rust types; the browser viewer does not send it |
+| `input.proto` | `SessionControl.set_lane`, `SessionHello.video_codecs` | the generated Go and Rust types; the browser viewer sends and reads neither |
 | bindings | node `meshScreen` | generated code, `mesh_screen.rs` |
 | `apps/remoteview` | new app; `BOXER_REMOTEVIEW_ADDRESS` | app lists, environment catalogue |
 | host's software lanes | VP9 and AV1 without look-ahead | `verify-ffmpeg-lanes.sh`, `bench-ffmpeg-lanes.sh` |
@@ -175,13 +189,15 @@ and the end of the process on damage, for all four codecs. Those of
 between video and meshes, a silent host, meshes that do not hold together, and a
 renderer that falls behind. The scene of `apps/remoteview` watches a second host
 on both lanes. Its integration tests operate a host on each, compare the spliced
-screen with the host's own capture pixel by pixel, also in a second session, and
-change the lane in both directions.
+screen with the host's own capture pixel by pixel, also in a second session,
+change the lane in both directions, and change the codec in the window and in the
+host's own control.
 
 ## Status
 
 Proposed 2026-12-30. Revised 2026-12-31, before acceptance: SD5 and SD6 are new,
-and a host that sends meshes is shown instead of reported.
+and a host that sends meshes is shown instead of reported. Revised 2027-01-01,
+before acceptance: a viewer can name the codec, and SD7 is new.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 

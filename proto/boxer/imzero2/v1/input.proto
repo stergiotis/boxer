@@ -167,7 +167,7 @@ message SessionControl {
     TreeSnapshot tree_snapshot = 12;    // server→client
     CaptureRequest capture_request = 13;  // client→server
     CaptureDone capture_done = 14;      // server→client
-    // ADR-0445 SD5: which lane the host sends its screen on.
+    // ADR-0445 SD6: which lane and codec the host sends its screen on.
     SetLane set_lane = 15;              // client→server
   }
 }
@@ -384,14 +384,17 @@ message SetCadence {
   uint32 cadence = 1;
 }
 
-// Client→server (ADR-0445 SD5): send the screen as drawing commands (the
+// Client→server (ADR-0445 SD6): send the screen as drawing commands (the
 // mesh lane, ADR-0128) or as video. Honoured from the active connection only.
 // Scope is the host: every viewer gets the lane, and it outlives the session.
-// The host chooses the video codec: the one it sent last, else one it can
-// encode. It answers with a new hello, or not at all where nothing changes or
-// it has no encoder. A host from before this message ignores it.
+// It answers with a new hello, or not at all where nothing changes or it
+// cannot encode what is asked for. A host from before this message ignores it.
 message SetLane {
   bool meshes = 1;
+  // The video codec, a name from SessionHello.video_codecs; without meshes
+  // only. Empty leaves it to the host: the one it sent last, else one it can
+  // encode. A host from before this field reads any name as empty.
+  string codec = 2;
 }
 
 // Server→client: stream geometry the viewer needs to size its canvas and
@@ -411,6 +414,10 @@ message SessionHello {
   // VP9/AV1 are named here (e.g. "vp09.00.41.08", "av01.0.08M.08"). A
   // codec switch re-announces the hello with the new string.
   string codec = 5;
+  // The video codecs this host can encode, as IMZERO2_HEADLESS_CODEC names
+  // them (h264, vp9, av1, av1-444), for SetLane.codec. Empty from a host that
+  // encodes none, and from one before this field (ADR-0445 SD6).
+  repeated string video_codecs = 6;
 }
 
 // Client→server. ADR-0024 SD7/SD8 (amended at acceptance): the client's

@@ -151,6 +151,7 @@ func TestEveryPhaseDraws(t *testing.T) {
 		assert.NotEmpty(t, body, ph.String())
 		for _, pic := range []*videodecode.Picture{nil, {W: 2, H: 2, Pixels: make([]uint32, 4)}} {
 			inst.picture, inst.keyboard = pic, true
+			inst.status.HostCodecs = videodecode.Codecs()[:3*(i%2)]
 			inst.RenderMenus(tourFrameCtx)
 			inst.renderControls()
 			inst.renderStatus()

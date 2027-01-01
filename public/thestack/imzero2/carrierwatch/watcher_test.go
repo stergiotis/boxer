@@ -30,6 +30,8 @@ import (
 type peer struct {
 	t    *testing.T
 	conn net.Conn
+	// caps gets what receive reads about the viewer's decoders, if set.
+	caps chan<- *carrierclient.DecodeCapabilities
 }
 
 func (inst peer) frame(opcode byte, payload []byte) {

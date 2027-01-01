@@ -90,6 +90,13 @@ type Status struct {
 	// TakenAt is when another viewer last took the session while this one had
 	// control, which ended it; zero after control was asked for again.
 	TakenAt time.Time
+	// HostCodecs are the video codecs the host says it can send, for
+	// [Watcher.SetCodec]; none from a host that encodes none, or that is from
+	// before it said so.
+	HostCodecs []videodecode.CodecE
+	// Decodes says of each codec tried so far whether this machine decodes it.
+	// The rest is tried once the first stream has begun. Read only.
+	Decodes map[videodecode.CodecE]bool
 	// Cursor is the pointer shape the host asks for, a code of the carrier's
 	// CursorShape. The host says it only to its active viewer.
 	Cursor uint32
@@ -141,8 +148,10 @@ type Config struct {
 type Watcher struct {
 	cfg Config
 
-	// tried holds the codecs whose trial passed; only Run touches it.
-	tried map[videodecode.CodecE]bool
+	// trials is the one goroutine that runs [Watcher.tryRest], and
+	// startTrials starts it; only Run touches startTrials.
+	trials      sync.WaitGroup
+	startTrials func()
 
 	mu     sync.Mutex
 	status Status
@@ -181,7 +190,7 @@ func New(cfg Config) (inst *Watcher, err error) {
 	if cfg.Silence <= 0 {
 		cfg.Silence = defaultSilence
 	}
-	return &Watcher{cfg: cfg, tried: map[videodecode.CodecE]bool{}}, nil
+	return &Watcher{cfg: cfg}, nil
 }
 
 // Status returns the current status.
@@ -216,6 +225,12 @@ func (inst *Watcher) Run(ctx context.Context) (err error) {
 			st.Control, st.InControl = false, false
 		})
 	}()
+	trialCtx, endTrials := context.WithCancel(ctx)
+	defer inst.trials.Wait()
+	defer endTrials()
+	inst.startTrials = sync.OnceFunc(func() {
+		inst.trials.Go(func() { inst.tryRest(trialCtx) })
+	})
 	wait := firstRetry
 	for {
 		inst.update(func(st *Status) { st.State = StateConnecting })
@@ -297,6 +312,7 @@ func (inst *Watcher) session(ctx context.Context) (err error) {
 	if err = inst.startStream(ctx, client.Hello()); err != nil {
 		return err
 	}
+	inst.startTrials()
 	inst.foldRoster(client.Roster())
 	var next uint64
 	started := false
@@ -361,7 +377,11 @@ func (inst *Watcher) foldRoster(r *carrierclient.Roster) {
 		return
 	}
 	inst.mu.Lock()
+	was := inst.status.Active
 	inst.setRole(r.GetYouRole() == carrierclient.Role_ROLE_ACTIVE)
+	if !was {
+		inst.reportDecoders()
+	}
 	inst.status.Viewers = int(r.GetCount())
 	inst.mu.Unlock()
 	inst.changed()
@@ -378,22 +398,17 @@ func (inst *Watcher) startStream(ctx context.Context, hello *carrierclient.Sessi
 		st.State = StateWaiting
 		st.Mesh = mesh
 		st.Codec, st.WidthPx, st.HeightPx, st.PixelsPerPoint = codec, w, h, saneScale(hello.GetPixelsPerPoint())
+		st.HostCodecs = hostCodecs(hello.GetVideoCodecs())
 	})
 	if mesh {
 		inst.mesh = newMeshScreen()
 		return nil
 	}
 	if err != nil {
-		return errors.Join(ErrNoDecoder, err)
+		return noDecoder(err)
 	}
-	if !inst.tried[codec] {
-		tctx, cancel := context.WithTimeout(ctx, trialTimeout)
-		err = videodecode.Trial(tctx, codec, inst.cfg.Decoder)
-		cancel()
-		if err != nil {
-			return errors.Join(ErrNoDecoder, err)
-		}
-		inst.tried[codec] = true
+	if err = inst.try(ctx, codec); err != nil {
+		return noDecoder(err)
 	}
 	dec, err := videodecode.Open(ctx, codec, w, h, videodecode.Options{Command: inst.cfg.Decoder, OnPicture: inst.pictureArrived})
 	if err != nil {

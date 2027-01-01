@@ -598,8 +598,8 @@ struct Inner {
     /// Latest runtime cadence request (0 continuous / 1 reactive) from the
     /// active connection, drained by the render thread.
     cadence_request: std::sync::Mutex<Option<u32>>,
-    /// Latest lane request (true = meshes) from the active connection.
-    lane_request: std::sync::Mutex<Option<bool>>,
+    /// Latest lane request from the active connection.
+    lane_request: std::sync::Mutex<Option<pb::SetLane>>,
     /// Wakes the render thread out of its reactive sleep when anything
     /// arrives that wants a pass soon: input, resize, cadence change,
     /// connect/disconnect, takeover, paste. Sends are fire-and-forget.
@@ -748,6 +748,7 @@ impl WsCarrier {
                 pixels_per_point,
                 cadence,
                 codec: lane.webcodecs_codec_string(width_px, height_px),
+                video_codecs: Vec::new(),
             }),
             decode_caps: std::sync::Mutex::new(None),
             cursor_sent: std::sync::atomic::AtomicU32::new(CURSOR_UNSENT),
@@ -871,14 +872,28 @@ impl WsCarrier {
         c.take()
     }
 
-    /// Latest pending lane request from the active connection; true = meshes.
-    pub fn take_lane_request(&mut self) -> Option<bool> {
+    /// Latest pending lane request from the active connection.
+    pub fn take_lane_request(&mut self) -> Option<pb::SetLane> {
         self.inner.lane_request.lock().ok()?.take()
     }
 
     /// The video codec sent last, if any was.
     pub fn last_video_codec(&self) -> Option<crate::imzero2::codeclane::VideoCodec> {
         self.last_video
+    }
+
+    /// Name the video codecs a viewer can ask for, once they are known. For
+    /// the time before the first frame: a viewer that is already there gets
+    /// the hello again, which starts its stream anew.
+    pub fn announce_video_codecs(&mut self, codecs: Vec<String>) {
+        let Ok(hello) = self.inner.hello.lock().map(|mut h| {
+            h.video_codecs = codecs;
+            (*h).clone()
+        }) else {
+            return;
+        };
+        advance_generation(&self.inner.generation);
+        broadcast_hello(&self.inner, hello);
     }
 
     /// Record the applied cadence so future hellos report it.
@@ -1031,9 +1046,12 @@ impl WsCarrier {
             pixels_per_point,
             cadence: 0,
             codec: self.lane.webcodecs_codec_string(width_px, height_px),
+            video_codecs: Vec::new(),
         };
         if let Ok(mut guard) = self.inner.hello.lock() {
-            hello.cadence = guard.cadence; // geometry changes don't touch cadence
+            // A geometry change touches neither of these.
+            hello.cadence = guard.cadence;
+            hello.video_codecs.clone_from(&guard.video_codecs);
             *guard = hello.clone();
         }
         // Stop the producer, then retire its generation. Already queued old
@@ -2110,7 +2128,7 @@ fn handle_client_message(data: &[u8], inner: &Inner, id: u64) {
                 Some(pb::session_control::Control::SetLane(l)) => {
                     if active {
                         if let Ok(mut pending) = inner.lane_request.lock() {
-                            *pending = Some(l.meshes);
+                            *pending = Some(l);
                         }
                         let _ = inner.waker.send(());
                     }
