@@ -109,8 +109,24 @@ func (inst *InlineIoChannel[U]) SendSingleUseMsg(msg []byte) {
 	}
 }
 
+// SendFramedBatch implements [ChannelBatchSenderI]: writes a pre-framed
+// little-endian batch verbatim in one WriteVerbatim call when deferFlush is
+// active and the channel's byte order is little-endian.
+func (inst *InlineIoChannel[U]) SendFramedBatch(raw []byte) (handled bool) {
+	if !inst.deferFlush || !isLittleEndian(inst.bin) {
+		return false
+	}
+	if len(raw) > 0 {
+		inst.marshall.WriteVerbatim(raw)
+	}
+	return true
+}
+
 func (inst *InlineIoChannel[U]) Marshaller() *Marshaller {
 	return inst.marshall
 }
 
-var _ ChannelI[UnmarshallReaderI] = (*InlineIoChannel[UnmarshallReaderI])(nil)
+var (
+	_ ChannelI[UnmarshallReaderI] = (*InlineIoChannel[UnmarshallReaderI])(nil)
+	_ ChannelBatchSenderI         = (*InlineIoChannel[UnmarshallReaderI])(nil)
+)

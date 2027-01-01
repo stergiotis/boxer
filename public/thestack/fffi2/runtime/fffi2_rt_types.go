@@ -22,9 +22,26 @@ type ChannelI[U UnmarshallReaderI] interface {
 	FlushMessages()
 }
 
+// ChannelBatchSenderI is the optional bulk half of a [ChannelI]: a channel
+// whose wire framing matches staged frames ([u32 LE len][payload]...) can
+// write an entire staged batch verbatim in one call instead of re-framing each
+// message through SendSingleUseMsg.
+//
+// SendFramedBatch returns true when it wrote raw verbatim and false when the
+// caller must fall back to per-message SendSingleUseMsg (for example when the
+// channel uses big-endian framing or flushes after every message).
+type ChannelBatchSenderI interface {
+	SendFramedBatch(raw []byte) (handled bool)
+}
+
 type captureFrame struct {
 	buf *bytes.Buffer
 	end binary.ByteOrder
+}
+
+type stagedTraceMsg struct {
+	payload []byte
+	depth   int
 }
 
 type Fffi2[U UnmarshallReaderI] struct {
@@ -50,6 +67,16 @@ type Fffi2[U UnmarshallReaderI] struct {
 	// trace, when set, sees every message SendIntermediate takes; see
 	// SetSendTrace.
 	trace func(payload []byte, depth int)
+	// Transactional frame-isolation staging (BeginStaging / CommitStaging /
+	// RollbackStaging). Kept distinct from captureStack so deferred-block
+	// captures (DockArea, ETable, CaptureStream, TeeStream) nest cleanly
+	// inside a staged window body.
+	staging           bool
+	stageCaptureDepth int
+	stageBuf          []byte
+	stageQuietFrames  int
+	stageMsgs         uint64
+	stageTrace        []stagedTraceMsg
 }
 
 type MarshallWriterI interface {

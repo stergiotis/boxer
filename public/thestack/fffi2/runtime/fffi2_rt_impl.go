@@ -26,6 +26,10 @@ func (inst *Fffi2[U]) SyncRetained(id uint64, buf []byte) (err error) {
 }
 func (inst *Fffi2[U]) SendIntermediate(buf []byte) (err error) {
 	inst.checkOwner()
+	if inst.staging {
+		inst.sendStaged(buf)
+		return
+	}
 	inst.msgs++
 	if inst.trace != nil {
 		inst.trace(buf, len(inst.captureStack))
@@ -74,10 +78,10 @@ func (inst *Fffi2[U]) BeginRecording() {
 
 // RecordingPosition is the length of the open recording: a message
 // boundary, since messages are recorded whole. It is -1 while no recording
-// is open, or inside a deferred-block capture, where the next message does
-// not reach the pipe on its own.
+// is open, inside a deferred-block capture, or inside a staging scope, where
+// the next message does not reach the pipe on its own.
 func (inst *Fffi2[U]) RecordingPosition() (pos int) {
-	if !inst.recordingOn || len(inst.captureStack) > 0 {
+	if !inst.recordingOn || len(inst.captureStack) > 0 || inst.staging {
 		return -1
 	}
 	return len(inst.recording)
@@ -121,6 +125,10 @@ func (inst *Fffi2[U]) EndCapture() {
 	if n == 0 {
 		panic("EndCapture without matching BeginCapture")
 	}
+	if inst.staging && n <= inst.stageCaptureDepth {
+		panic("EndCapture popped past active staging boundary")
+	}
+	inst.captureStack[n-1] = captureFrame{}
 	inst.captureStack = inst.captureStack[:n-1]
 }
 
@@ -134,6 +142,9 @@ func (inst *Fffi2[U]) AppendRawToCapture(raw []byte) {
 	n := len(inst.captureStack)
 	if n == 0 {
 		panic("AppendRawToCapture requires an active capture scope")
+	}
+	if inst.staging && n <= inst.stageCaptureDepth {
+		panic("AppendRawToCapture cannot write past active staging boundary")
 	}
 	top := &inst.captureStack[n-1]
 	_, _ = top.buf.Write(raw)
