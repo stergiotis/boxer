@@ -115,7 +115,8 @@ them. The **Facets** list shows, for kind, status, app, domain.action and
 principal, the values in the case and window with their counts. A click
 keeps only rows with the value, a right-click or a click with Ctrl, Cmd or
 Alt removes them, and a click on a value already in the filter takes it
-out. The filter is always written at the top of the pane.
+out. A value whose rows are kept is highlighted, and one whose rows are
+removed says *left out*. The filter is always written at the top of the pane.
 
 ## The evidence line
 
@@ -214,8 +215,8 @@ worth a look, with a one-line reason:
 The rules run over the rows the window holds: its case, range and filter,
 up to `BOXER_TRAILVIEWER_ROWS`. **Rules** shows each rule's predicate,
 written over the marts' column names, and how many open exceptions it
-raised. **Exceptions** lists them newest first. Click one to select its
-row. The table's **exceptions** column shows a row's rules, or its mark once it
+raised. **Exceptions** lists them newest first; a click on a header
+sorts them by it. Click one to select its row. The table's **exceptions** column shows a row's rules, or its mark once it
 has one. The rules make a reading list. They decide nothing and do
 nothing.
 

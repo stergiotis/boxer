@@ -148,8 +148,10 @@ type App struct {
 
 	// The grid's record and state; the record is rebuilt when the cache's
 	// generation or the exceptions move.
-	grid   gridState
-	stripW float32
+	grid gridState
+	// excGrid is the exception list's record and state.
+	excGrid exceptionGrid
+	stripW  float32
 
 	// Time navigation (navigation.go): the context extent the reads use,
 	// the windows Back returns to and the one it is returning to, the
@@ -230,6 +232,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.detail.close()
 	inst.picker.close()
 	inst.grid.release()
+	inst.excGrid.release()
 	inst.an.close()
 	inst.views.runner.Invalidate()
 	// The write the runner dropped is adopted by no frame.
@@ -882,32 +885,51 @@ func (inst *App) renderFacets() {
 					if len(vs) == 0 {
 						c.Label("(none in the case and window)").Send()
 					}
-					for i, v := range vs {
-						label := v.Value
-						if label == "" {
-							label = "(empty)"
-						}
-						excluded, has := inst.filter.term(f, v.Value)
-						prefix := ""
-						if has && excluded {
-							prefix = "≠ "
-						} else if has {
-							prefix = "= "
-						}
-						resp := c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().Text(fmt.Sprintf("%s%s  %d", prefix, label, v.N)).Keep()).
-							Selected(has && !excluded).SendResp()
-						switch {
-						case resp.HasSecondaryClicked() || (resp.HasPrimaryClicked() && modified):
-							inst.setFilterGesture(inst.filter.with(f, v.Value, true))
-						case resp.HasPrimaryClicked() && has:
-							inst.setFilterGesture(inst.filter.without(f, v.Value))
-						case resp.HasPrimaryClicked():
-							inst.setFilterGesture(inst.filter.with(f, v.Value, false))
+					for range listrow.Rows() {
+						for _, v := range vs {
+							inst.renderFacetValue(f, v, modified)
 						}
 					}
 				}
 			}
 		}
+	}
+}
+
+// facetValueRunes is how much of a value its row shows, about what the lists'
+// strip has room for beside the count.
+const facetValueRunes = 30
+
+// renderFacetValue is one value of a facet, marked while the filter includes
+// it; one the filter leaves out says so in words.
+func (inst *App) renderFacetValue(f FacetE, v FacetValue, modified bool) {
+	// App ids are alike at the front, so a long value loses that end here
+	// rather than the other one in the row.
+	label, full := cutHead(v.Value, facetValueRunes), ""
+	switch {
+	case v.Value == "":
+		label = "(empty)"
+	case label != v.Value:
+		full = v.Value + "\n"
+	}
+	excluded, has := inst.filter.term(f, v.Value)
+	row := listrow.New(inst.ids.PrepareStr("v-"+v.Value), label, has && !excluded).Right(strconv.FormatUint(v.N, 10))
+	switch {
+	case has && excluded:
+		row = row.State("left out").StateTone(styletokens.ToneInfo).Tip(full + "Left out by the filter; click to take it out of the filter")
+	case has:
+		row = row.Tip(full + "Click to take it out of the filter; right-click to leave its rows out")
+	default:
+		row = row.Tip(full + "Click to keep the rows with this value; right-click to leave them out")
+	}
+	resp := row.SendResp()
+	switch {
+	case resp.HasSecondaryClicked() || (resp.HasPrimaryClicked() && modified):
+		inst.setFilterGesture(inst.filter.with(f, v.Value, true))
+	case resp.HasPrimaryClicked() && has:
+		inst.setFilterGesture(inst.filter.without(f, v.Value))
+	case resp.HasPrimaryClicked():
+		inst.setFilterGesture(inst.filter.with(f, v.Value, false))
 	}
 }
 
@@ -1608,40 +1630,6 @@ func parseSide(s string) (side sideE, ok bool) {
 }
 
 func sideNameList() string { return strings.Join(sideNames[:], ", ") }
-
-// exceptionsShown bounds the exception list's drawn lines.
-const exceptionsShown = 500
-
-// renderExceptions is the exception list: each open exception with its
-// rule and reason; a click selects the row in the table.
-func (inst *App) renderExceptions(exc exceptionSet) {
-	for range c.ScrollArea().Vscroll(true).Hscroll(false).AutoShrink(false, false).KeepIter() {
-		c.Label(fmt.Sprintf("%d open among the %d rows held; %d cleared by a review mark. A click selects the row.",
-			len(exc.open), len(inst.cache.rows), exc.cleared)).Wrap().Send()
-		byId := make(map[uint64]*Row, len(inst.cache.rows))
-		for i := range inst.cache.rows {
-			byId[inst.cache.rows[i].Id] = &inst.cache.rows[i]
-		}
-		for range c.IdScope(inst.ids.PrepareStr("exc")) {
-			for range listrow.Rows() {
-				for i, e := range exc.open[:min(len(exc.open), exceptionsShown)] {
-					when := ""
-					if r, ok := byId[e.Id]; ok {
-						when = inst.picker.format(r.Ts(), "15:04:05")
-					}
-					sel := inst.hasSelected && inst.selected.Id == e.Id
-					if listrow.New(inst.ids.PrepareSeq(uint64(i)), e.Rule, sel).State(e.Reason).Right(when).
-						SendResp().HasPrimaryClicked() && !sel {
-						inst.selectGesture(e.Id)
-					}
-				}
-			}
-		}
-		if more := len(exc.open) - exceptionsShown; more > 0 {
-			c.Label(fmt.Sprintf("… and %d more", more)).Send()
-		}
-	}
-}
 
 // renderRules is every rule with its description, its predicate and how
 // many open exceptions it raised: a highlight whose rule is hidden is

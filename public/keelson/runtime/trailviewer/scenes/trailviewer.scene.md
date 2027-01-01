@@ -54,7 +54,7 @@ honest outcome.
 {"do":"click","contains":"Exceptions ("}
 {"do":"read","valueContains":"open among the","role":"label","pattern":"(?P<open>\\d+) open among the \\d+ rows held; (?P<cleared>\\d+) cleared"}
 {"do":"expect","of":"open","min":1}
-{"do":"wait","contains":"trail-row, trail.config row","role":"button"}
+{"do":"wait","name":"trail.config row","role":"button","comment":"the reason's cell in the exception list"}
 {"do":"type","name":"Reason for the mark","role":"text_input","text":"the host's own configuration, seen in a scene"}
 {"do":"click","name":"Reviewed","role":"button"}
 {"do":"read","valueContains":"Marked reviewed","role":"label","pattern":"Marked (?P<mark>reviewed)"}
