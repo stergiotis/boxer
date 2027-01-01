@@ -68,6 +68,7 @@ func (inst *StateManager) ScriptModifiers(v ModifiersValue) { inst.r17Modifiers 
 // seen-id set, as Sync does.
 func (inst *StateManager) ScriptReset() {
 	seenIds.Clear()
+	seenIdsCommitStaging()
 	inst.responseFlags.Reset()
 	inst.etColWidths.Reset()
 	clear(inst.r21UiRects)

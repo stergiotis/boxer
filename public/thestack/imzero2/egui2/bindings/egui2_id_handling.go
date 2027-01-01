@@ -14,6 +14,36 @@ import (
 
 var seenIds = containers.NewHashSet[uint64](10000)
 
+// seenIdsStaging and seenIdsStaged journal ids first inserted during an active
+// frame-isolation scope (RunIsolated). Rollback removes only ids first added
+// inside the rolled-back scope so host fallback UI in the same frame triggers
+// no spurious duplicate-id warnings. Render goroutine only, as seenIds is.
+var (
+	seenIdsStaging bool
+	seenIdsStaged  []uint64
+)
+
+func seenIdsBeginStaging() {
+	seenIdsStaging = true
+	seenIdsStaged = seenIdsStaged[:0]
+}
+
+func seenIdsCommitStaging() {
+	seenIdsStaging = false
+	seenIdsStaged = seenIdsStaged[:0]
+}
+
+func seenIdsRollbackStaging() {
+	if !seenIdsStaging {
+		return
+	}
+	seenIdsStaging = false
+	for _, id := range seenIdsStaged {
+		seenIds.Remove(id)
+	}
+	seenIdsStaged = seenIdsStaged[:0]
+}
+
 // idViolationHook hears what checkId and the pops warn about; nil when no
 // one listens. Render goroutine only, as the id stack is.
 var idViolationHook func(what string, id uint64)
@@ -41,6 +71,9 @@ func checkId(id uint64) uint64 {
 		reportIdViolation("id has already been used", id)
 	} else {
 		seenIds.Add(id)
+		if seenIdsStaging {
+			seenIdsStaged = append(seenIdsStaged, id)
+		}
 	}
 	if compiletimeflags.ExtraChecks && id == 0 {
 		log.Panic().Msg("id value 0 is disallowed by egui...")
@@ -332,6 +365,44 @@ func (inst *WidgetIdStack) Reset() {
 	inst.currentName = ""
 	inst.currentId = 0
 	inst.state = WidgetIdStackInitial
+}
+
+// WidgetIdStackCheckpoint records a WidgetIdStack's depth and prepared state
+// so an isolation boundary can unwind it cleanly after a panic.
+type WidgetIdStackCheckpoint struct {
+	depth       int
+	state       WidgetIdStackStateE
+	currentName string
+	currentId   uint64
+}
+
+// Checkpoint captures the stack's current depth and prepared state without
+// allocating. Pair with Restore on panic rollback.
+func (inst *WidgetIdStack) Checkpoint() (cp WidgetIdStackCheckpoint) {
+	if inst == nil {
+		return
+	}
+	cp = WidgetIdStackCheckpoint{
+		depth:       inst.idStack.Depth(),
+		state:       inst.state,
+		currentName: inst.currentName,
+		currentId:   inst.currentId,
+	}
+	return
+}
+
+// Restore unwinds pushed scopes back to cp.depth and restores the stack's
+// prepared state. Safe to call on a nil receiver.
+func (inst *WidgetIdStack) Restore(cp WidgetIdStackCheckpoint) {
+	if inst == nil {
+		return
+	}
+	for inst.idStack.Depth() > cp.depth {
+		_, _ = inst.idStack.Pop()
+	}
+	inst.state = cp.state
+	inst.currentName = cp.currentName
+	inst.currentId = cp.currentId
 }
 
 // IdScope pushes id onto the widget id stack for the duration of the

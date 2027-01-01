@@ -318,6 +318,23 @@ type StateManager struct {
 	// Sync, over keycodes.ShellChords' bits. The window host is its one
 	// poller, as the chrome is for F1; apps must not poll it.
 	shellChords uint64
+
+	// Transactional staging buffers for RunIsolated: while staging is true,
+	// databinding registrations and overrides accumulate here and either flush
+	// on CommitStaging or drop cleanly on RollbackStaging without touching
+	// bindings registered by earlier windows or the host chrome.
+	staging         bool
+	stagedR10       []stagedBinding[bool]
+	stagedR9F64     []stagedBinding[float64]
+	stagedR9U64     []stagedBinding[uint64]
+	stagedR9I64     []stagedBinding[int64]
+	stagedR9S       []stagedBinding[string]
+	stagedOverrides []uint64
+}
+
+type stagedBinding[V any] struct {
+	id  uint64
+	ptr *V
 }
 
 func NewStateManager() *StateManager {
@@ -638,30 +655,124 @@ func (inst *StateManager) TextureStarved(id uint64) bool {
 func (inst *StateManager) GetResponseByIdRaw(id uint64) ResponseFlagsE {
 	return inst.responseFlags.GetDefault(id, NilResponseFlags)
 }
+
+// BeginStaging opens a databinding rollback scope paired with CommitStaging or
+// RollbackStaging (used by RunIsolated).
+func (inst *StateManager) BeginStaging() {
+	inst.staging = true
+	inst.clearStaged()
+}
+
+// CommitStaging flushes staged databindings and overrides into the active frame
+// tables and closes the staging scope.
+func (inst *StateManager) CommitStaging() {
+	if !inst.staging {
+		return
+	}
+	inst.staging = false
+	for _, b := range inst.stagedR10 {
+		inst.r10Databinds.UpsertBatch(b.id, b.ptr)
+	}
+	for _, b := range inst.stagedR9F64 {
+		inst.r9F64Databinds.UpsertBatch(b.id, b.ptr)
+	}
+	for _, b := range inst.stagedR9U64 {
+		inst.r9U64Databinds.UpsertBatch(b.id, b.ptr)
+	}
+	for _, b := range inst.stagedR9I64 {
+		inst.r9I64Databinds.UpsertBatch(b.id, b.ptr)
+	}
+	for _, b := range inst.stagedR9S {
+		inst.r9SDatabinds.UpsertBatch(b.id, b.ptr)
+	}
+	for _, id := range inst.stagedOverrides {
+		inst.overriddenBindingIds.Add(id)
+	}
+	inst.clearStaged()
+}
+
+// RollbackStaging discards staged databindings and overrides and closes the
+// staging scope. Idempotent.
+func (inst *StateManager) RollbackStaging() {
+	if !inst.staging {
+		return
+	}
+	inst.staging = false
+	inst.clearStaged()
+}
+
+func (inst *StateManager) clearStaged() {
+	if len(inst.stagedR10) > 0 {
+		clear(inst.stagedR10)
+		inst.stagedR10 = inst.stagedR10[:0]
+	}
+	if len(inst.stagedR9F64) > 0 {
+		clear(inst.stagedR9F64)
+		inst.stagedR9F64 = inst.stagedR9F64[:0]
+	}
+	if len(inst.stagedR9U64) > 0 {
+		clear(inst.stagedR9U64)
+		inst.stagedR9U64 = inst.stagedR9U64[:0]
+	}
+	if len(inst.stagedR9I64) > 0 {
+		clear(inst.stagedR9I64)
+		inst.stagedR9I64 = inst.stagedR9I64[:0]
+	}
+	if len(inst.stagedR9S) > 0 {
+		clear(inst.stagedR9S)
+		inst.stagedR9S = inst.stagedR9S[:0]
+	}
+	inst.stagedOverrides = inst.stagedOverrides[:0]
+}
+
 func (inst *StateManager) AddR10Databinding(id uint64, ptr *bool) {
+	if inst.staging {
+		inst.stagedR10 = append(inst.stagedR10, stagedBinding[bool]{id: id, ptr: ptr})
+		return
+	}
 	inst.r10Databinds.UpsertBatch(id, ptr)
 }
 func (inst *StateManager) AddR9F64Databinding(id uint64, ptr *float64) {
+	if inst.staging {
+		inst.stagedR9F64 = append(inst.stagedR9F64, stagedBinding[float64]{id: id, ptr: ptr})
+		return
+	}
 	inst.r9F64Databinds.UpsertBatch(id, ptr)
 }
 func (inst *StateManager) AddR9U64Databinding(id uint64, ptr *uint64) {
+	if inst.staging {
+		inst.stagedR9U64 = append(inst.stagedR9U64, stagedBinding[uint64]{id: id, ptr: ptr})
+		return
+	}
 	inst.r9U64Databinds.UpsertBatch(id, ptr)
 }
 func (inst *StateManager) AddR9I64Databinding(id uint64, ptr *int64) {
+	if inst.staging {
+		inst.stagedR9I64 = append(inst.stagedR9I64, stagedBinding[int64]{id: id, ptr: ptr})
+		return
+	}
 	inst.r9I64Databinds.UpsertBatch(id, ptr)
 }
 func (inst *StateManager) AddR9SDatabinding(id uint64, ptr *string) {
+	if inst.staging {
+		inst.stagedR9S = append(inst.stagedR9S, stagedBinding[string]{id: id, ptr: ptr})
+		return
+	}
 	inst.r9SDatabinds.UpsertBatch(id, ptr)
 }
 
 // OverrideDatabinding marks the widget identified by the given handle as overridden,
 // preventing automatic data-binding updates for it.
 func (inst *StateManager) OverrideDatabinding(h widgethandle.WidgetHandle) {
-	inst.overriddenBindingIds.Add(h.Resolve())
+	inst.overrideDatabindingRaw(h.Resolve())
 }
 
 // overrideDatabindingRaw is the package-internal variant.
 func (inst *StateManager) overrideDatabindingRaw(id uint64) {
+	if inst.staging {
+		inst.stagedOverrides = append(inst.stagedOverrides, id)
+		return
+	}
 	inst.overriddenBindingIds.Add(id)
 }
 func (inst *StateManager) IterateDatabindingWidgetsByF64Ptr(ptr *float64) iter.Seq[uint64] {
@@ -669,7 +780,14 @@ func (inst *StateManager) IterateDatabindingWidgetsByF64Ptr(ptr *float64) iter.S
 		for id, p := range inst.r9F64Databinds.IteratePairs() {
 			if p == ptr {
 				if !yield(id) {
-					break
+					return
+				}
+			}
+		}
+		for _, b := range inst.stagedR9F64 {
+			if b.ptr == ptr {
+				if !yield(b.id) {
+					return
 				}
 			}
 		}
@@ -685,7 +803,14 @@ func (inst *StateManager) IterateDatabindingWidgetsByU64Ptr(ptr *uint64) iter.Se
 		for id, p := range inst.r9U64Databinds.IteratePairs() {
 			if p == ptr {
 				if !yield(id) {
-					break
+					return
+				}
+			}
+		}
+		for _, b := range inst.stagedR9U64 {
+			if b.ptr == ptr {
+				if !yield(b.id) {
+					return
 				}
 			}
 		}
@@ -701,7 +826,14 @@ func (inst *StateManager) IterateDatabindingWidgetsByI64Ptr(ptr *int64) iter.Seq
 		for id, p := range inst.r9I64Databinds.IteratePairs() {
 			if p == ptr {
 				if !yield(id) {
-					break
+					return
+				}
+			}
+		}
+		for _, b := range inst.stagedR9I64 {
+			if b.ptr == ptr {
+				if !yield(b.id) {
+					return
 				}
 			}
 		}
@@ -717,7 +849,14 @@ func (inst *StateManager) IterateDatabindingWidgetsBySPtr(ptr *string) iter.Seq[
 		for id, p := range inst.r9SDatabinds.IteratePairs() {
 			if p == ptr {
 				if !yield(id) {
-					break
+					return
+				}
+			}
+		}
+		for _, b := range inst.stagedR9S {
+			if b.ptr == ptr {
+				if !yield(b.id) {
+					return
 				}
 			}
 		}
@@ -733,7 +872,14 @@ func (inst *StateManager) IterateDatabindingWidgetsByBPtr(ptr *bool) iter.Seq[ui
 		for id, p := range inst.r10Databinds.IteratePairs() {
 			if p == ptr {
 				if !yield(id) {
-					break
+					return
+				}
+			}
+		}
+		for _, b := range inst.stagedR10 {
+			if b.ptr == ptr {
+				if !yield(b.id) {
+					return
 				}
 			}
 		}
@@ -813,6 +959,7 @@ func applyDataBindingsConst2[V any](blacklist *containers.HashSet[uint64], bindi
 }
 func (inst *StateManager) Sync() {
 	seenIds.Clear()
+	seenIdsCommitStaging()
 	inst.syncCount++
 	fetcher := inst.fetcher
 

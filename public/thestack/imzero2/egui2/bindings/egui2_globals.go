@@ -20,15 +20,15 @@ func NewFetcher() (inst *Fetcher) {
 // invoke writes a Fetch* opcode and is followed by a synchronous read
 // of the response. For the read to terminate, the opcode must reach
 // Rust — which means it must NOT be buffered into a deferred-block
-// capture frame. The runtime guard panics with a clear, debuggable
-// message when a caller breaks the "fetchers run only from
-// StateManager.Sync" rule (see
+// capture frame or a frame-isolation staging buffer. The runtime guard
+// panics with a clear, debuggable message when a caller breaks the
+// "fetchers run only from StateManager.Sync" rule (see
 // doc/skills/imzero2-fetchers/SKILL.md). Negligible cost — one bool
 // check per fetch; fetches happen O(10) times per frame.
 func (inst *Fetcher) invoke(f FuncProcIdE) {
-	if cap_ := typed.GetCurrentFffiCapture(); cap_ != nil && cap_.IsCapturing() {
+	if fv := typed.GetCurrentFffiVar(); fv != nil && (fv.IsCapturing() || fv.IsStaging()) {
 		panic(fmt.Sprintf(
-			"fffi2: fetcher opcode %d invoked inside a deferred-block capture; "+
+			"fffi2: fetcher opcode %d invoked while FFFI2 output is buffered (capture or staging); "+
 				"this deadlocks (request buffered, response read blocks on empty pipe). "+
 				"Fetchers must run only from StateManager.Sync — see "+
 				"doc/skills/imzero2-fetchers/SKILL.md.", f))
