@@ -280,6 +280,12 @@ type MenuButtonFluid struct {
 	r *typed.RetainedFffiBuilder
 }
 
+type MeshScreenFluid struct {
+	r     *typed.RetainedFffiBuilder
+	id    uint64
+	idGen WidgetIdCreatorI
+}
+
 type ModalFluid struct {
 	r     *typed.RetainedFffiBuilder
 	id    uint64
@@ -731,6 +737,12 @@ type ListRowS struct{}
 func (inst ListRowS) DummyInterfaceImplementationMethodWidgetI() {}
 
 var _ WidgetI = ListRowS{}
+
+type MeshScreenS struct{}
+
+func (inst MeshScreenS) DummyInterfaceImplementationMethodWidgetI() {}
+
+var _ WidgetI = MeshScreenS{}
 
 type NewTableColumnS struct{}
 

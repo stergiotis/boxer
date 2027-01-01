@@ -688,8 +688,8 @@ const regexpAnchorHeight = 24.0
 // cell by a bezier and seeded with this cell's pattern.
 //
 // The explorer is the standalone regex_explorer body, so its haystack, its
-// Test / List / Replace tabs and its clickhouse-local lane come along; the
-// bus is what that lane runs on, and without one the Go-side preview still
+// Regex and Advanced modes and its clickhouse-local lanes come along; the
+// bus is what those lanes run on, and without one the Go-side preview still
 // works. Seeding is one-way — editing the pattern in the explorer does not
 // write back to the result.
 //

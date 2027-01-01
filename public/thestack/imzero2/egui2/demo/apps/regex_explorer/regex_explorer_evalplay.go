@@ -99,12 +99,15 @@ func (inst *App) snapshotEval() (snap evalSnapshot, err error) {
 		err = eh.Errorf("nothing to hand off: the haystack is empty")
 		return
 	}
-	switch a.state {
+	switch inst.standing().state {
 	case patternEmpty:
 		err = eh.Errorf("nothing to hand off: no pattern entered")
 		return
 	case patternInvalid:
-		err = eh.Errorf("nothing to hand off: the pattern does not compile")
+		err = eh.Errorf("nothing to hand off: the pattern is not valid")
+		return
+	case patternClickHouseOnly:
+		err = eh.Errorf("nothing to hand off: only ClickHouse can read the pattern")
 		return
 	}
 

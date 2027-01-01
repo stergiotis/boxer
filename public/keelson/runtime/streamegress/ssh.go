@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -129,7 +128,7 @@ type sshConn struct {
 	stop   context.CancelFunc
 	in     *os.File
 	out    *os.File
-	stderr *tail
+	stderr *extbin.Tail
 
 	// done is closed once the process was reaped; waitErr is valid then.
 	done    chan struct{}
@@ -161,7 +160,12 @@ func startSSH(ctx context.Context, addr address) (conn *sshConn, err error) {
 		_, _ = childIn.Close(), in.Close()
 		return nil, eh.Errorf("unable to make a pipe for ssh: %w", err)
 	}
-	conn = &sshConn{addr: addr, stop: stop, in: in, out: out, stderr: &tail{max: stderrKept}, done: make(chan struct{})}
+	conn = &sshConn{addr: addr, stop: stop, in: in, out: out, stderr: &extbin.Tail{Max: stderrKept}, done: make(chan struct{})}
+	// A jump host is reached by another ssh, which ssh starts without
+	// sshOptions. Without a terminal and an askpass program it cannot stop at a
+	// prompt either.
+	cmd.Env = append(cmd.Environ(), "SSH_ASKPASS_REQUIRE=never")
+	withoutTerminal(cmd)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = childIn, childOut, conn.stderr
 	// SIGTERM lets ssh end the commands it started itself. The delay also
 	// covers one of them that keeps stderr open.
@@ -294,27 +298,4 @@ func lastLines(stderr string) (s string) {
 		s = "…" + string(r[len(r)-detailMax:])
 	}
 	return
-}
-
-// tail keeps the last max bytes written to it.
-type tail struct {
-	max int
-	mu  sync.Mutex
-	b   []byte
-}
-
-func (inst *tail) Write(p []byte) (n int, err error) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	inst.b = append(inst.b, p...)
-	if over := len(inst.b) - inst.max; over > 0 {
-		inst.b = append(inst.b[:0], inst.b[over:]...)
-	}
-	return len(p), nil
-}
-
-func (inst *tail) String() (s string) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	return string(inst.b)
 }

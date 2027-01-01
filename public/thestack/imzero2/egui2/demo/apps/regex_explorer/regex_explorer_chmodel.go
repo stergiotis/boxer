@@ -22,6 +22,9 @@ package regex_explorer
 //     ['ab'] where Go finds "ab" and "cd". When the pattern captures, each
 //     element is capture group 1 (empty when the group did not take part),
 //     not the whole match.
+//   - RE2 looks at every byte. Between the bytes of one character there is no
+//     word boundary, so `\B` holds there and a pattern that can match on it
+//     alone matches the empty string inside "é", where Go never looks.
 //
 // The model is what lets the preview say which of its matches extractAll
 // will return, and what the SD1 tripwire checks ClickHouse against.
@@ -85,7 +88,7 @@ func compileErrorText(err error) (text string) {
 // sentPattern and atIndex find, in a ClickHouse message, the pattern as
 // it was sent and the byte offset VectorScan reports into it.
 var (
-	sentPattern = regexp.MustCompile(`Pattern '(\(\?i?m?(?:s|-s)\))`)
+	sentPattern = regexp.MustCompile(`(?:Pattern '|cannot compile re2: )(\(\?i?m?(?:s|-s)\))`)
 	atIndex     = regexp.MustCompile(`at index (\d+)`)
 )
 
@@ -112,6 +115,33 @@ func rejectionText(msg string) (text string) {
 	return
 }
 
+// refusalReason finds RE2's own reason in ClickHouse's message, which goes on
+// with advice about quoting the pattern in SQL.
+var refusalReason = regexp.MustCompile(`, error: (.*?)\. Look at https?://`)
+
+// refusalText words ClickHouse's refusal of the pattern: the reason alone,
+// and the whole message about the pattern as the person wrote it.
+func refusalText(err error) (reason string, full string) {
+	full = rejectionText(clickHouseMessage(err))
+	reason = withoutCode(full)
+	if m := refusalReason.FindStringSubmatch(full); m != nil {
+		reason = m[1]
+	}
+	return
+}
+
+// parseInlineFlags is the inverse of [inlineFlags]; ok is false for a text
+// that function does not return.
+func parseInlineFlags(prefix string) (caseInsensitive bool, multiline bool, dotAll bool, ok bool) {
+	for i := range 8 {
+		caseInsensitive, multiline, dotAll = i&1 != 0, i&2 != 0, i&4 != 0
+		if ok = inlineFlags(caseInsensitive, multiline, dotAll) == prefix; ok {
+			return
+		}
+	}
+	return
+}
+
 // clickHouseDefaults makes Go read a pattern the way ClickHouse's RE2 does
 // when the pattern states no dot flag: with dot-matches-newline on. An
 // inline flag in the pattern itself still wins, as it does in ClickHouse.
@@ -134,10 +164,24 @@ func clickHouseDefaults(pattern string) (out string) {
 // on. That case is decided by [emptyMatchAt]: if the next FindAll match does
 // not start where the last one ended, any match starting there was a
 // discarded empty one.
+//
+// An empty match inside a character, which FindAll does not see at all, stops
+// extractAll as well ([insideCharStop]).
 func extractAllCount(re *regexp.Regexp, haystack string, all [][]int) (n int, stopAt int) {
 	stopAt = -1
 	var prog *syntax.Prog
+	inside := func(from, to int) int { return -1 }
+	if strings.Contains(re.String(), `\B`) {
+		if prog = compileProg(re); prog != nil && emptyMatchUnder(prog, syntax.EmptyNoWordBoundary) {
+			inside = func(from, to int) int { return insideCharStop(haystack, from, to) }
+		}
+	}
+	from := 0
 	for i, m := range all {
+		if stopAt = inside(from, m[0]); stopAt >= 0 {
+			return
+		}
+		from = m[1]
 		if m[0] == m[1] {
 			stopAt = m[0]
 			return
@@ -158,7 +202,19 @@ func extractAllCount(re *regexp.Regexp, haystack string, all [][]int) (n int, st
 			return
 		}
 	}
+	stopAt = inside(from, len(haystack))
 	return
+}
+
+// insideCharStop returns the first offset in [from, to) that is inside a
+// multi-byte character, -1 without one.
+func insideCharStop(haystack string, from, to int) int {
+	for i := from; i < to; i++ {
+		if !utf8.RuneStart(haystack[i]) {
+			return i
+		}
+	}
+	return -1
 }
 
 // compileProg recompiles re's source the way regexp.Compile does, for the
@@ -190,8 +246,12 @@ func emptyMatchAt(prog *syntax.Prog, haystack string, pos int) bool {
 	if pos < len(haystack) {
 		after, _ = utf8.DecodeRuneInString(haystack[pos:])
 	}
-	ctx := syntax.EmptyOpContext(before, after)
+	return emptyMatchUnder(prog, syntax.EmptyOpContext(before, after))
+}
 
+// emptyMatchUnder reports whether prog can match the empty string where
+// exactly the assertions in ctx hold.
+func emptyMatchUnder(prog *syntax.Prog, ctx syntax.EmptyOp) bool {
 	seen := make([]bool, len(prog.Inst))
 	stack := []uint32{uint32(prog.Start)}
 	for len(stack) > 0 {
@@ -264,7 +324,12 @@ func predictFunctions(a *patternAnalysis) (out fnOutcome) {
 	out.Match = len(a.all) > 0
 	out.Count = uint64(len(a.matches))
 	out.ExtractAll = extractAllFrom(re, haystack, a.all[:a.extractAllN])
-	if len(a.all) > 0 {
+	switch {
+	case a.extractAllN == 0 && a.extractAllStop >= 0:
+		// ClickHouse's first match is an empty one, and may be inside a
+		// character, where a.all has none.
+		out.Match = true
+	case len(a.all) > 0:
 		first := a.all[0]
 		out.RegexpExtract = submatchText(haystack, first, 0)
 		out.Extract = out.RegexpExtract

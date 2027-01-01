@@ -21,6 +21,7 @@ package regex_explorer
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -35,10 +36,12 @@ const (
 	resPatternList = "pattern_list"
 	resFlags       = "flags"
 	resTab         = "tab"
+	resMode        = "mode"
 
 	opGetState       = "get_state"
 	opSetInputs      = "set_inputs"
 	opShowTab        = "show_tab"
+	opSetMode        = "set_mode"
 	opApplyShowcase  = "apply_showcase"
 	opGetMatches     = "get_matches"
 	opGetFunctions   = "get_functions"
@@ -47,7 +50,10 @@ const (
 )
 
 // tabNames spells the result tabs for operations, in resultTabE order.
-var tabNames = [...]string{tabMatches: "matches", tabFunctions: "functions", tabMulti: "multi"}
+var tabNames = [...]string{tabMatches: "matches", tabFunctions: "functions", tabMulti: "multi", tabSyntax: "syntax"}
+
+// modeNames spells the modes for operations, in modeE order.
+var modeNames = [...]string{modeRegex: "regex", modeAdvanced: "advanced"}
 
 // opsSnap is what the queries read: copies and immutable values taken on
 // the render goroutine after the command stage. The analysis' slices and
@@ -57,8 +63,10 @@ type opsSnap struct {
 	pattern, haystack, replacement, patternList string
 	caseInsensitive, multiline, dotAll          bool
 	tab                                         resultTabE
+	mode                                        modeE
 
 	analysis  patternAnalysis
+	standing  patternStanding
 	fnView    laneView[fnOutcome]
 	repView   laneView[replaceOutcome]
 	multiView laneView[[]multiLine]
@@ -72,13 +80,15 @@ func takeOpsSnap(inst *App) (s opsSnap) {
 		pattern: inst.pattern, haystack: inst.haystack, replacement: inst.replacement, patternList: inst.patternList,
 		caseInsensitive: inst.caseInsensitive, multiline: inst.multiline, dotAll: inst.dotAll,
 		tab:      inst.tab,
+		mode:     inst.mode,
 		analysis: *inst.analysis(),
+		standing: inst.standing(),
 	}
-	if s.analysis.state == patternValid {
+	if s.analysis.state != patternEmpty {
 		s.fnView = inst.fnLane.view(inst.singleKey())
 		s.repView = inst.replaceLane.view(inst.replaceKey())
 	}
-	s.multiLines = inst.parseAndValidatePatternList(inst.patternList)
+	s.multiLines = inst.parsedList().lines
 	s.multiView = inst.multiLane.view(inst.multiKey())
 	return
 }
@@ -93,9 +103,12 @@ type State struct {
 	Multiline        bool     `desc:"the (?m) flag"`
 	DotAll           bool     `desc:"the (?s) flag: dot matches a newline, ClickHouse's default"`
 	EffectivePattern string   `desc:"the pattern with the flags applied, as both engines receive it"`
-	CompileError     string   `desc:"why the pattern does not compile; empty when it does or is empty"`
-	Matches          int      `desc:"how many non-empty matches Go's regexp finds"`
-	Tab              string   `desc:"the result tab on screen: matches, functions or multi"`
+	CompileError     string   `desc:"why the pattern is not valid: ClickHouse refuses it, or, until ClickHouse has answered, this window's own engine does; empty when it is valid or empty"`
+	PatternChecked   bool     `desc:"whether ClickHouse has accepted or refused the pattern; until then compile_error may still change"`
+	ClickHouseOnly   bool     `desc:"whether ClickHouse accepts the pattern and this window's own engine cannot read it: no matches are listed then, and get_functions has ClickHouse's results"`
+	Matches          int      `desc:"how many non-empty matches Go's regexp finds; 0 for a pattern that is not valid"`
+	Tab              string   `desc:"the result tab on screen: matches, functions, multi or syntax"`
+	Mode             string   `desc:"what the window offers: regex (one pattern, its matches and the syntax) or advanced (also the ClickHouse functions, a replacement and several patterns)"`
 	Showcases        []string `desc:"the showcase names apply_showcase accepts"`
 }
 
@@ -113,7 +126,12 @@ type SetInputsArgs struct {
 
 // ShowTabArgs is show_tab's argument.
 type ShowTabArgs struct {
-	Tab string `desc:"matches, functions or multi"`
+	Tab string `desc:"matches, functions, multi or syntax"`
+}
+
+// SetModeArgs is set_mode's argument.
+type SetModeArgs struct {
+	Mode string `desc:"regex or advanced"`
 }
 
 // ApplyShowcaseArgs is apply_showcase's argument.
@@ -141,7 +159,7 @@ type Match struct {
 
 // MatchesResult is get_matches' result.
 type MatchesResult struct {
-	Valid           bool    `desc:"whether the pattern compiles; when not, see get_state's compile_error"`
+	Valid           bool    `desc:"whether the matches could be worked out; when not, see get_state's compile_error and click_house_only"`
 	Count           int     `desc:"how many non-empty matches there are"`
 	Matches         []Match `desc:"the matches, at most the first 200"`
 	Truncated       bool    `desc:"whether matches were left out past the cap"`
@@ -163,14 +181,14 @@ type FunctionRow struct {
 
 // FunctionsResult is get_functions' result.
 type FunctionsResult struct {
-	Valid   bool          `desc:"whether the pattern compiles; nothing is asked of ClickHouse until it does"`
+	Valid   bool          `desc:"whether the pattern is valid; when not, see get_state's compile_error"`
 	Pending bool          `desc:"whether any row still waits for ClickHouse — call again shortly"`
 	Rows    []FunctionRow `desc:"one row per function"`
 }
 
 // MultiLine is one line of the multi-pattern input in get_multi.
 type MultiLine struct {
-	Line    int    `desc:"the line's number among the non-empty lines, from 1"`
+	Line    int    `desc:"the line's number in the input, from 1, blank lines counted"`
 	Pattern string `desc:"the line's pattern"`
 	Status  string `desc:"hit, miss, invalid (Go's regexp rejects it, so it is not sent), refused (VectorScan rejects it), failed (the whole set failed — see error) or pending"`
 	Message string `desc:"the reason for invalid or refused"`
@@ -210,23 +228,37 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	text(resReplacement, "the replacement", func(inst *App) *string { return &inst.replacement }, func(inst *App) *widgetEdit { return &inst.replacementEdit })
 	text(resPatternList, "the multi-pattern input", func(inst *App) *string { return &inst.patternList }, func(inst *App) *widgetEdit { return &inst.patternListEdit })
 	s.Resource(resFlags, "the case-insensitive, multiline and dot-all flags", func(inst *App) any { return inst.flagPrefix() })
+	s.Restorable(resFlags, func(inst *App, v any) bool {
+		prefix, _ := v.(string)
+		ci, ml, dot, ok := parseInlineFlags(prefix)
+		if ok {
+			inst.caseInsensitive, inst.multiline, inst.dotAll = ci, ml, dot
+		}
+		return ok
+	})
+	s.Resource(resMode, "what the window offers: regex or advanced", func(inst *App) any { return inst.mode })
 	s.Resource(resTab, "the result tab on screen", func(inst *App) any { return inst.tab })
 
 	allInputs := []string{resPattern, resHaystack, resReplacement, resPatternList, resFlags}
 
 	appops.Query(s, app.OperationSpec{Name: opGetState, Version: 1, Fork: app.OperationForkReadShared,
-		Summary: "read the inputs, the flags, whether the pattern compiles and how many matches it has",
-		Reads:   append(allInputs, resTab), Agents: true, Untrusted: true},
+		Summary: "read the inputs, the flags, whether the pattern is valid and how many matches it has",
+		Reads:   append(slices.Clone(allInputs), resTab, resMode), Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (out State, err error) {
 			out = State{
 				Pattern: sn.pattern, Haystack: sn.haystack, Replacement: sn.replacement, PatternList: sn.patternList,
 				CaseInsensitive: sn.caseInsensitive, Multiline: sn.multiline, DotAll: sn.dotAll,
 				EffectivePattern: sn.analysis.pattern,
-				Matches:          len(sn.analysis.matches),
+				PatternChecked:   sn.standing.settled,
+				ClickHouseOnly:   sn.standing.state == patternClickHouseOnly,
 				Tab:              tabNames[sn.tab],
+				Mode:             modeNames[sn.mode],
 			}
-			if sn.analysis.err != nil {
-				out.CompileError = compileErrorText(sn.analysis.err)
+			switch sn.standing.state {
+			case patternInvalid:
+				out.CompileError = sn.standing.full
+			case patternValid:
+				out.Matches = len(sn.analysis.matches)
 			}
 			for _, sc := range showcaseCases {
 				out.Showcases = append(out.Showcases, sc.Title)
@@ -258,22 +290,36 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opShowTab, Version: 1,
-		Summary: "bring a result tab on screen: matches, functions or multi",
-		Effect:  app.OperationEffectView, Writes: []string{resTab}, Agents: true, Gesture: "clicking a result tab"},
+		Summary: "bring a result tab on screen: matches, functions, multi or syntax; functions and multi also turn on the advanced mode",
+		Effect:  app.OperationEffectView, Writes: []string{resTab, resMode}, Agents: true, Gesture: "clicking a result tab"},
 		func(inst *App, call app.OperationCall, in ShowTabArgs) (out appops.None, err error) {
 			for t, name := range tabNames {
 				if strings.EqualFold(in.Tab, name) {
-					inst.tab = resultTabE(t)
+					inst.showTab(resultTabE(t))
 					return
 				}
 			}
-			err = app.RefuseOperation("the tab is one of matches, functions or multi")
+			err = app.RefuseOperation("the tab is one of matches, functions, multi or syntax")
+			return
+		})
+
+	appops.Command(s, app.OperationSpec{Name: opSetMode, Version: 1,
+		Summary: "offer the regex mode or the advanced mode; the inputs keep their values",
+		Effect:  app.OperationEffectView, Writes: []string{resTab, resMode}, Agents: true, Gesture: "choosing Regex or Advanced"},
+		func(inst *App, call app.OperationCall, in SetModeArgs) (out appops.None, err error) {
+			for m, name := range modeNames {
+				if strings.EqualFold(in.Mode, name) {
+					inst.setMode(modeE(m))
+					return
+				}
+			}
+			err = app.RefuseOperation("the mode is regex or advanced")
 			return
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opApplyShowcase, Version: 1,
 		Summary: "replace the pattern and haystack with a named showcase",
-		Effect:  app.OperationEffectDocument, Writes: []string{resPattern, resHaystack}, Agents: true, Gesture: "clicking a showcase"},
+		Effect:  app.OperationEffectDocument, Writes: []string{resPattern, resHaystack}, Agents: true, Gesture: "choosing an example"},
 		func(inst *App, call app.OperationCall, in ApplyShowcaseArgs) (out appops.None, err error) {
 			for _, sc := range showcaseCases {
 				if strings.EqualFold(in.Name, sc.Title) {
@@ -289,7 +335,10 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		Summary: "read Go's matches of the pattern in the haystack, with byte offsets and capture groups, and where ClickHouse's extractAll stops",
 		Reads:   allInputs, Agents: true, Untrusted: true},
 		func(sn opsSnap, in appops.None) (out MatchesResult, err error) {
-			out = matchesResult(&sn.analysis)
+			out.ExtractAllStop = -1
+			if sn.standing.state == patternValid {
+				out = matchesResult(&sn.analysis)
+			}
 			return
 		})
 
@@ -354,10 +403,6 @@ func gesture[In any](inst *App, op string, in In, fallback func()) {
 }
 
 func matchesResult(a *patternAnalysis) (out MatchesResult) {
-	out.ExtractAllStop = -1
-	if a.state != patternValid {
-		return
-	}
 	out.Valid = true
 	out.Count = len(a.matches)
 	out.ExtractAllCount = a.extractAllN
@@ -384,17 +429,22 @@ func matchesResult(a *patternAnalysis) (out MatchesResult) {
 
 func functionsResult(sn *opsSnap) (out FunctionsResult) {
 	a := &sn.analysis
-	if a.state != patternValid {
+	switch sn.standing.state {
+	case patternEmpty:
+		return
+	case patternInvalid:
+		// What only this window's engine refuses, ClickHouse may accept yet.
+		out.Pending = a.state == patternInvalid && !sn.standing.settled && sn.fnView.Err == nil
 		return
 	}
 	out.Valid = true
-	predicted := predictFunctions(a)
+	predicted := expectedOutcome(a, sn.fnView)
 	for _, fn := range patternFns {
 		if fn == fnExtractAllGroups && !predicted.YieldsGroups {
 			continue
 		}
 		row := FunctionRow{Function: fn.name(), SQL: fn.expr(a.pattern, sn.replacement)}
-		row.Modelled = fn != fnExtractAllGroups || a.groupsModelled()
+		row.Modelled = a.models(fn)
 		if row.Modelled {
 			row.Prediction = fnValue(fn, predicted)
 		}
@@ -438,8 +488,8 @@ func multiResult(sn *opsSnap) (out MultiResult) {
 	default:
 		out.Pending = true
 	}
-	for i, l := range lines {
-		ml := MultiLine{Line: i + 1, Pattern: l.Text}
+	for _, l := range lines {
+		ml := MultiLine{Line: l.Line, Pattern: l.Text}
 		switch {
 		case l.Invalid:
 			ml.Status = "invalid"

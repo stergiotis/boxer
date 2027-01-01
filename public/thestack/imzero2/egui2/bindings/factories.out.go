@@ -918,6 +918,28 @@ func MenuButton(atoms typed.RetainedFffiHolderTyped[AtomsS]) (inst MenuButtonFlu
 	return
 }
 
+func MeshScreen(i WidgetIdCreatorI, widthPt float32, heightPt float32, baseRevision uint64, revision uint64, opacity float32, data []uint8) (inst MeshScreenFluid) {
+	r := typed.NewRetainedFffiBuilder()
+	r.WriteOpCode(uint32(FuncProcIdMeshScreen))
+	v := i.Derive()
+	r.WriteWidgetId(checkId(v))
+	r.WriteFloat32(widthPt)
+	r.WriteFloat32(heightPt)
+	r.WriteUint64(baseRevision)
+	r.WriteUint64(revision)
+	r.WriteFloat32(opacity)
+	runtime.PutUint8SliceArg(r, data)
+
+	inst = MeshScreenFluid{
+		r: r,
+	}
+
+	inst.id = v
+	inst.idGen = i
+
+	return
+}
+
 func Modal(i WidgetIdCreatorI) (inst ModalFluid) {
 	r := typed.NewRetainedFffiBuilder()
 	r.WriteOpCode(uint32(FuncProcIdModal))

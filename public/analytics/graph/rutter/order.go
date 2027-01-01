@@ -164,14 +164,14 @@ type dissector struct {
 // coordinates per node. Disconnected input is fine: components are
 // ordered one after another.
 func InertialFlowOrder(g *Graph, x, y []float64, opts OrderOptions) (o Order) {
-	o, _ = InertialFlowOrderContext(context.Background(), g, x, y, opts)
+	o, _ = InertialFlowOrderContext(context.Background(), g, x, y, opts) //boxer:lint disable=CS020 reason="documented root: the form without cancellation; a caller with a ctx uses InertialFlowOrderContext"
 	return
 }
 
 // InertialFlowOrderContext is [InertialFlowOrder] with context cancellation.
 func InertialFlowOrderContext(ctx context.Context, g *Graph, x, y []float64, opts OrderOptions) (o Order, err error) {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = context.Background() //boxer:lint disable=CS020 reason="a nil ctx is no cancellation"
 	}
 	opts = opts.withDefaults()
 	u := newUndirected(g)

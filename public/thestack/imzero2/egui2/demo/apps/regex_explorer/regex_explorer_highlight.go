@@ -7,23 +7,22 @@ package regex_explorer
 // functions, and how the SD1 tripwire guards against implementation drift
 // between Go's regexp and ClickHouse's libre2.
 //
-// The haystack is painted as a single LabelAtoms with interleaved plain
-// (AtomsFluid.Text) and colored-rich (AtomsFluid.StyledTextColored) segments,
-// one colored scope per match. Compiled patterns are cached on the [App]
+// The matches are marked in the text editor itself: a layout job split at
+// every match boundary, with a background overlay per match ([matchMarks]).
+// Compiled patterns are cached on the [App]
 // keyed by pattern string; an invalid pattern is cached too, so the compile
 // cost is paid once per unique input.
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 )
 
 // compileResult pairs a compiled regexp with any compile error so both
@@ -149,6 +148,7 @@ func (inst *App) analysis() (a *patternAnalysis) {
 	if a.computed && a.pattern == pattern && a.haystack == inst.haystack {
 		return
 	}
+	inst.analysisGen++
 	*a = patternAnalysis{pattern: pattern, haystack: inst.haystack, computed: true, extractAllStop: -1}
 	if pattern == "" {
 		a.state = patternEmpty
@@ -165,157 +165,6 @@ func (inst *App) analysis() (a *patternAnalysis) {
 	a.all = a.re.FindAllStringSubmatchIndex(a.haystack, -1)
 	a.matches = nonEmptySubmatches(a.all)
 	a.extractAllN, a.extractAllStop = extractAllCount(a.re, a.haystack, a.all)
-	return
-}
-
-// renderHighlightedHaystack paints the haystack as one LabelAtoms with the
-// matches highlighted, in monospace like the editor above it, so a matched
-// space or tab has a width to show. Consecutive matches alternate between
-// two accent tones: with one tone, `\w` over "abc" is a single block and
-// reads as one match. The caller handles the empty and invalid pattern.
-//
-// Highlighting stops after maxHighlightedMatches. The haystack itself is
-// still painted in full: the tail simply falls into the trailing plain
-// segment, and a weak note says so.
-func (inst *App) renderHighlightedHaystack() {
-	a := inst.analysis()
-	haystack := a.haystack
-	if haystack == "" {
-		weakLabel("(empty haystack)")
-		return
-	}
-	if len(a.matches) == 0 {
-		weakLabel("No match.")
-		for rt := range c.RichTextLabel(haystack) {
-			rt.Monospace()
-		}
-		return
-	}
-
-	// Match highlight uses the IDS Accent role (ADR-0031 §SD2 reserves
-	// accent for "branded highlights, selection, focus rings") — same
-	// recipe as markdown's inline `==text==` highlighter pen (commit
-	// 85cb26d4). Dark text on the bright accent fill keeps the match
-	// visually pop without the saturation of the pre-IDS yellow.
-	matchFg := color.Hex(styletokens.NeutralBgExtreme.AsHex()).Keep()
-	matchBg := [2]color.Color{
-		color.Hex(styletokens.AccentDefault.AsHex()).Keep(),
-		// Strong, not Subtle: Subtle is the dark palette's near-black
-		// surface tint, and the match text on it is dark too. Default and
-		// Strong are both light under the dark palette and both mid-to-dark
-		// under the light one, so the match text reads on either.
-		color.Hex(styletokens.AccentStrong.AsHex()).Keep(),
-	}
-
-	// Past maxHighlightedMatches the tail falls into the trailing plain
-	// segment below, so the haystack still reads in full — only the
-	// styling stops. Unlike the row caps, this one drops no content.
-	styled := a.matches
-	if len(styled) > maxHighlightedMatches {
-		styled = styled[:maxHighlightedMatches]
-	}
-
-	atoms := c.Atoms()
-	plain := func(text string) {
-		atoms = atoms.BeginRichText(text).Monospace().End()
-	}
-	cursor := 0
-	for i, match := range styled {
-		start, end := match[0], match[1]
-		if start > cursor {
-			plain(haystack[cursor:start])
-		}
-		for rt := range atoms.StyledTextColored(matchFg, matchBg[i%2], haystack[start:end]) {
-			rt.Monospace()
-		}
-		cursor = end
-	}
-	if cursor < len(haystack) {
-		plain(haystack[cursor:])
-	}
-	c.LabelAtoms(atoms.Keep()).Send()
-
-	if len(styled) < len(a.matches) {
-		weakLabel(fmt.Sprintf("highlighting the first %d of %d matches — the rest of the haystack is shown unstyled",
-			len(styled), len(a.matches)))
-	}
-}
-
-// renderCaptureGroups draws the per-match capture-group breakdown under
-// the highlighted haystack: one row per match, one tinted cell per group,
-// with the group's byte range. Capped at maxMatchRows — the heading above
-// still reports the exact match count.
-//
-// This is the half of ADR-0054's premise that had never been built. The
-// ADR chose Go as the offset authority precisely because
-// FindAllStringSubmatchIndex returns offsets "for the full match and each
-// capture group, in one call" — but the painter only ever used
-// FindAllStringIndex, so group offsets were computed nowhere and SD5's
-// capture-group-numbering parity assumption had nothing to compare.
-//
-// Silent when the pattern has no capture group: there is nothing to say,
-// and an empty table below every plain pattern is noise. Rows are the
-// analysis' non-empty matches, the ones the status bar counts.
-func (inst *App) renderCaptureGroups() {
-	a := inst.analysis()
-	if len(a.matches) == 0 || a.re.NumSubexp() == 0 {
-		return
-	}
-	re, matches, haystack := a.re, a.matches, a.haystack
-
-	names := re.SubexpNames()
-	c.Separator().Horizontal().Send()
-	c.Label(fmt.Sprintf("Capture groups (%d per match, %d match(es)):", re.NumSubexp(), len(matches))).Send()
-
-	for mi, m := range matches {
-		if mi >= maxMatchRows {
-			break
-		}
-		for range c.IdScope(inst.ids.PrepareSeq(uint64(mi))) {
-			for range c.Horizontal().KeepIter() {
-				c.Label(fmt.Sprintf("%d:", mi)).Send()
-				// m[0],m[1] is the full match; group k lives at
-				// m[2k],m[2k+1]. A group that did not participate in this
-				// match has -1 for both.
-				for k := 1; k*2+1 < len(m); k++ {
-					start, end := m[2*k], m[2*k+1]
-					label := groupLabel(names, k)
-					if start < 0 || end < 0 {
-						c.Label(label + "=(unset)").Send()
-						continue
-					}
-					// Group k always takes cycle slot k-1, so one group
-					// keeps one colour down the whole haystack and
-					// adjacent groups stay distinguishable. QualitativeCycle
-					// is the IDS categorical palette (ADR-0031), which
-					// wraps on its own past the last entry. The ink is
-					// whichever neutral extreme contrasts more with that
-					// slot: no one ink clears 4.5:1 on every cycle entry
-					// (dark text on Okabe-Ito blue measures 4.0:1).
-					q := styletokens.QualitativeCycle(k - 1).AsHex()
-					fg := color.Hex(groupInk(q)).Keep()
-					bg := color.Hex(q).Keep()
-					atoms := c.Atoms().Text(label + "=")
-					for range atoms.StyledTextColored(fg, bg, haystack[start:end]) {
-					}
-					atoms.Text(fmt.Sprintf(" [%d:%d]", start, end))
-					c.LabelAtoms(atoms.Keep()).Send()
-				}
-			}
-		}
-	}
-	renderTruncationNote(min(maxMatchRows, len(matches)), len(matches))
-}
-
-// groupInk returns the text colour for a capture-group cell filled with
-// fill (0xRRGGBBAA): the neutral extreme with the higher WCAG contrast
-// against it.
-func groupInk(fill uint32) (ink uint32) {
-	dark, light := styletokens.NeutralBgExtreme.AsHex(), styletokens.NeutralTextExtreme.AsHex()
-	ink = dark
-	if implot.ContrastRatio(light, fill) > implot.ContrastRatio(dark, fill) {
-		ink = light
-	}
 	return
 }
 
@@ -348,33 +197,73 @@ type patternStateE uint8
 const (
 	// patternEmpty — no pattern entered; nothing to dispatch, nothing to explain.
 	patternEmpty patternStateE = iota
-	// patternInvalid — entered but rejected by Go's regexp under the current flags.
+	// patternInvalid — entered but rejected, by Go's regexp or by ClickHouse,
+	// under the current flags.
 	patternInvalid
 	// patternValid — compiles; queries may dispatch.
 	patternValid
+	// patternClickHouseOnly — rejected by Go's regexp and accepted by
+	// ClickHouse, which reads a little more, `(?P<é>a)` or `\C`: ClickHouse's
+	// results are there, and no matches of the window's own.
+	patternClickHouseOnly
 )
 
-// patternState classifies the single-pattern input under the current flag
-// set — see [App.analysis].
-func (inst *App) patternState() (state patternStateE) {
-	state = inst.analysis().state
+// patternStanding is what is known of the pattern on screen from both
+// engines. Go's answer is there at once; ClickHouse's follows and is the one
+// that counts, since it is ClickHouse the pattern is for. So a pattern only
+// Go accepts, `\p{Letter}` say, is not valid.
+type patternStanding struct {
+	state patternStateE
+	// reason is why the pattern is not valid, for a line beside it, and full
+	// the whole message. For patternClickHouseOnly full is Go's error.
+	reason, full string
+	// settled is whether ClickHouse has accepted or refused the pattern, and
+	// byClickHouse whether reason is its and not Go's.
+	settled, byClickHouse bool
+
+	gen, rev uint64
+}
+
+// standingOf combines Go's analysis with what the pattern functions' lane
+// holds for the same inputs.
+func standingOf(a *patternAnalysis, v laneView[fnOutcome]) (s patternStanding) {
+	s.state = a.state
+	refused := isPatternRejection(v.Err)
+	s.settled = v.Fresh || refused
+	switch a.state {
+	case patternValid:
+		if refused {
+			s.state, s.byClickHouse = patternInvalid, true
+			s.reason, s.full = refusalText(v.Err)
+			s.reason = "ClickHouse refuses this pattern: " + s.reason
+		}
+	case patternInvalid:
+		s.reason, s.full = patternErrorText(a.err), compileErrorText(a.err)
+		if v.Fresh {
+			s.state, s.reason = patternClickHouseOnly, ""
+		}
+	}
 	return
 }
 
-// renderPatternNotReady draws the placeholder a CH-backed result surface
-// shows when there is no valid pattern to have queried, and reports
-// whether it drew anything. Keeps the empty/invalid wording in one place
-// so the tabs cannot drift apart.
-func (inst *App) renderPatternNotReady() (drew bool) {
-	switch inst.patternState() {
-	case patternEmpty:
-		weakLabel("Enter a pattern to ask ClickHouse about it.")
-		drew = true
-	case patternInvalid:
-		weakLabel("The pattern does not compile — the error is under the Pattern input.")
-		drew = true
+// notValidText is what a tab says in place of results: ClickHouse's reason in
+// full, which can be longer than the room beside the flags, or where to look
+// for this window's own.
+func (s patternStanding) notValidText() string {
+	if s.byClickHouse {
+		return s.reason
 	}
-	return
+	return msgNotValid
+}
+
+// standing is [standingOf] the inputs on screen. Render-thread only.
+func (inst *App) standing() patternStanding {
+	a := inst.analysis()
+	if m := &inst.standingMemo; m.gen != inst.analysisGen || m.rev != inst.fnLane.rev {
+		*m = standingOf(a, inst.fnLane.view(inst.singleKey()))
+		m.gen, m.rev = inst.analysisGen, inst.fnLane.rev
+	}
+	return inst.standingMemo
 }
 
 // multiLine is one non-empty line of the multi-pattern input together
@@ -386,9 +275,8 @@ func (inst *App) renderPatternNotReady() (drew bool) {
 // different language from RE2 — so Go-validity is a useful pre-filter, not
 // an authority. Two consequences the UI has to live with:
 //
-//   - a line Go accepts but VectorScan rejects fails the whole query, and
-//     every line loses its hit state behind one error, because
-//     multiMatchAllIndices is a single call over the whole set;
+//   - a line Go accepts but VectorScan rejects fails the whole query,
+//     because multiMatchAllIndices is a single call over the whole set;
 //   - a line Go rejects is skipped, even if VectorScan would have taken it.
 //
 // The SD1 tripwire checks that VectorScan accepts every pattern in its
@@ -396,7 +284,9 @@ func (inst *App) renderPatternNotReady() (drew bool) {
 // agree on any given line. When VectorScan refuses one, the query finds
 // which and says so on that line (Rejected), rather than failing the set.
 type multiLine struct {
-	Text    string
+	Text string
+	// Line is the line's number in the input, from 1, blank lines counted.
+	Line    int
 	Invalid bool
 	Hit     bool
 	// Rejected is ClickHouse's message when VectorScan refused this line
@@ -409,11 +299,14 @@ type multiLine struct {
 // rejects it under the current flag set. Hit is always false; the
 // dispatcher fills it in after ClickHouse's response.
 func (inst *App) parseAndValidatePatternList(raw string) (lines []multiLine) {
+	no := 0
 	for s := range strings.SplitSeq(raw, "\n") {
+		no++
 		if strings.TrimSpace(s) == "" {
 			continue
 		}
-		line := multiLine{Text: s}
+		line := multiLine{Text: strings.TrimSuffix(s, "\r"), Line: no}
+		s = line.Text
 		if _, err := inst.getCompiledRegexp(inst.effectivePattern(s)); err != nil {
 			line.Invalid = true
 		}
@@ -422,64 +315,103 @@ func (inst *App) parseAndValidatePatternList(raw string) (lines []multiLine) {
 	return
 }
 
-// countValidMultiLines returns the number of lines in the slice that
-// compile cleanly. Used by the header summary.
-func countValidMultiLines(lines []multiLine) (n int) {
-	for _, l := range lines {
+// patternLines is the parsed pattern list: its lines, and of those the ones
+// to ask VectorScan about, as they are sent, with the line each came from.
+type patternLines struct {
+	list, flags string
+
+	lines   []multiLine
+	sent    []string
+	origIdx []int
+}
+
+// parsedList is the pattern list as it is now, parsed again only when it or
+// a flag changed. The slices are shared and must not be written to.
+func (inst *App) parsedList() *patternLines {
+	m := &inst.listMemo
+	flags := inst.flagPrefix()
+	if m.list == inst.patternList && m.flags == flags {
+		return m
+	}
+	*m = patternLines{list: inst.patternList, flags: flags, lines: inst.parseAndValidatePatternList(inst.patternList)}
+	for i, l := range m.lines {
 		if !l.Invalid {
-			n++
+			m.sent = append(m.sent, inst.effectivePattern(l.Text))
+			m.origIdx = append(m.origIdx, i)
 		}
 	}
+	return m
+}
+
+// matchMarks is the text editor's highlight: the colour job, which only
+// carries the split points, and the overlay that tints each match. Rebuilt
+// when the analysis changes.
+type matchMarks struct {
+	gen    uint64
+	job    typed.RetainedFffiHolderTyped[c.CodeViewJobS]
+	styled typed.RetainedFffiHolderTyped[c.StyledSectionsS]
+	ok     bool
+}
+
+// Consecutive matches alternate between two strengths of one tint: with one,
+// `\w` over "abc" is a single block and reads as one match. The tints are
+// translucent so the text keeps its colour under them in both themes.
+var matchTintAlphas = [2]uint8{0x40, 0x70}
+
+var matchTints = [2]color.Color{
+	// designlint:ignore=L2 (no mid-tone background token exists)
+	color.RGBA(styletokens.AccentDefault.R, styletokens.AccentDefault.G, styletokens.AccentDefault.B, matchTintAlphas[0]),
+	// designlint:ignore=L2 (no mid-tone background token exists)
+	color.RGBA(styletokens.AccentDefault.R, styletokens.AccentDefault.G, styletokens.AccentDefault.B, matchTintAlphas[1]),
+}
+
+// matchSections are the overlay's sections and the job's split points for
+// the first maxHighlightedMatches of matches; the last cut is the text's end.
+func matchSections(matches [][]int, textLen int) (styled []codeview.StyledSection, cuts []uint32) {
+	shown := matches[:min(len(matches), maxHighlightedMatches)]
+	styled = make([]codeview.StyledSection, 0, len(shown))
+	cuts = make([]uint32, 0, 2*len(shown)+1)
+	at := func(pos int) {
+		if n := len(cuts); pos > 0 && (n == 0 || cuts[n-1] != uint32(pos)) {
+			cuts = append(cuts, uint32(pos))
+		}
+	}
+	for i, m := range shown {
+		at(m[0])
+		at(m[1])
+		styled = append(styled, codeview.StyledSection{
+			Start: uint32(m[0]), Stop: uint32(m[1]), Flags: codeview.StyleBackground, Color: matchTints[i%2],
+		})
+	}
+	at(textLen)
 	return
 }
 
-// renderPatternCompileError draws an error label below the single-pattern
-// input if the pattern fails to compile. Empty patterns are silent (the
-// hint text already communicates "enter something").
-func (inst *App) renderPatternCompileError() {
-	if err := inst.analysis().err; err != nil {
-		regexedit.ErrorLabel("regex compile error: " + compileErrorText(err))
+// markMatches attaches the current matches to the text editor's build. A
+// pattern ClickHouse refuses has none.
+func (inst *App) markMatches(edit c.TextEditFluid) c.TextEditFluid {
+	a := inst.analysis()
+	if inst.standing().state != patternValid {
+		return edit
 	}
-}
-
-// renderPatternListCompileErrors draws a red error label below the
-// multi-pattern input summarising any invalid lines. Reports the first
-// bad line's message plus the count of bad lines overall, so the user
-// has one concrete message to read and the scope of the damage. Per-line
-// ⚠ markers in [App.renderMultiLines] are the visual counterpart; this
-// label carries the full Go regexp error text.
-//
-// Walks the lines [App.parseAndValidatePatternList] already produced
-// rather than re-splitting the textarea. The two used to disagree about
-// nothing in particular, but they each carried their own definition of
-// "which lines count", and only one of them had a test.
-func (inst *App) renderPatternListCompileErrors(lines []multiLine) {
-	var firstBadLine int
-	var firstErr error
-	badCount := 0
-	for i, line := range lines {
-		if !line.Invalid {
-			continue
-		}
-		badCount++
-		if firstErr == nil {
-			firstBadLine = i + 1
-			// Re-fetch from the cache purely for the message text; the
-			// Invalid flag above is the authority on whether it failed.
-			_, firstErr = inst.getCompiledRegexp(inst.effectivePattern(line.Text))
+	m := &inst.marks
+	if m.gen != inst.analysisGen {
+		m.gen, m.ok = inst.analysisGen, false
+		if len(a.matches) > 0 {
+			styled, cuts := matchSections(a.matches, len(a.haystack))
+			m.styled, m.ok = codeview.BuildStyledSections(styled)
+			ink := color.Hex(styletokens.NeutralTextPrimary.AsHex())
+			job := c.CodeViewJob(a.haystack)
+			start := uint32(0)
+			for _, stop := range cuts {
+				job = job.Section(start, stop, ink)
+				start = stop
+			}
+			m.job = job.Keep()
 		}
 	}
-	if badCount == 0 || firstErr == nil {
-		return
+	if !m.ok {
+		return edit
 	}
-	var msg string
-	if badCount == 1 {
-		msg = "line " + strconv.Itoa(firstBadLine) + ": " + compileErrorText(firstErr)
-	} else {
-		msg = "line " + strconv.Itoa(firstBadLine) + ": " + compileErrorText(firstErr) + " (and " + strconv.Itoa(badCount-1) + " more line(s) invalid)"
-	}
-	// The error affordance moved to widgets/regexedit with the editor
-	// itself (ADR-0164 §SD4), so every regex input renders compile
-	// errors the same way.
-	regexedit.ErrorLabel(msg)
+	return edit.HighlightJob(m.job).SectionStyled(m.styled)
 }

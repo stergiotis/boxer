@@ -13,6 +13,8 @@ import (
 	"github.com/stergiotis/boxer/public/extbin"
 )
 
+var allCodecs = []CodecE{CodecH264, CodecVP9, CodecAV1, CodecAV1Hi444}
+
 func TestCodecOf(t *testing.T) {
 	for hello, want := range map[string]CodecE{
 		"": CodecH264, "vp09.00.41.08": CodecVP9, "av01.0.08M.08": CodecAV1, "av01.1.08M.08": CodecAV1Hi444,
@@ -31,7 +33,7 @@ func TestCodecOf(t *testing.T) {
 // The stored streams re-frame to the bytes they were read from, but for the
 // header's frame count.
 func TestIvfFraming(t *testing.T) {
-	for _, codec := range AllCodecs {
+	for _, codec := range allCodecs {
 		units, err := fixture(codec)
 		require.NoError(t, err)
 		require.Len(t, units, 3, codec.String())
@@ -85,7 +87,7 @@ func waitForPicture(t *testing.T, dec *Decoder, seq uint64) (pic *Picture) {
 // Every picture arrives before the next access unit is handed over, in its
 // own colour.
 func TestDecodeShowsEachPictureWithoutTheNext(t *testing.T) {
-	for _, codec := range AllCodecs {
+	for _, codec := range allCodecs {
 		t.Run(codec.String(), func(t *testing.T) {
 			t.Parallel()
 			needsDecoder(t, codec)
@@ -137,7 +139,7 @@ func TestAnotherSizeThanAnnouncedIsScaled(t *testing.T) {
 // Damage ends the decoder with ffmpeg's own words; it does not go on with
 // broken pictures.
 func TestDamageEndsTheDecoder(t *testing.T) {
-	for _, codec := range AllCodecs {
+	for _, codec := range allCodecs {
 		t.Run(codec.String(), func(t *testing.T) {
 			t.Parallel()
 			needsDecoder(t, codec)

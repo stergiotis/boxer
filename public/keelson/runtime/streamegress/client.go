@@ -2,6 +2,7 @@ package streamegress
 
 import (
 	"context"
+	"errors"
 	"net"
 	"time"
 
@@ -34,9 +35,31 @@ type RefusedError struct {
 
 func (inst *RefusedError) Error() (s string) { return inst.Reason }
 
+// ErrUnavailable is wrapped by the error of [Open] when the request reached no
+// service: the app has no bus, may not ask, or nothing serves connections.
+var ErrUnavailable = errors.New("this application opens no connections")
+
+// Final says of an error of [Open], or of the connection it returned, that
+// trying again fails the same way until a person has changed something. A login
+// counts, because servers lock out who repeats it.
+func Final(err error) (yes bool) {
+	if refused := (*RefusedError)(nil); errors.Is(err, ErrUnavailable) || errors.As(err, &refused) {
+		return true
+	}
+	if ssh := (*SSHError)(nil); errors.As(err, &ssh) {
+		switch ssh.Kind {
+		case SSHFailureHostKeyUnknown, SSHFailureHostKeyChanged, SSHFailureLogin, SSHFailureForwardRefused:
+			return true
+		case SSHFailureTarget, SSHFailureOther:
+		}
+	}
+	return false
+}
+
 // Open asks the host for a connection to an endpoint and opens it. The caller
-// owns the connection and closes it. A refusal is a *[RefusedError]; an
-// endpoint the manifest does not declare is the bus's permission error.
+// owns the connection and closes it. A refusal is a *[RefusedError]; a request
+// that got no answer, as for an endpoint the manifest does not declare, wraps
+// [ErrUnavailable].
 //
 // ctx bounds opening, not the connection. Over SSH the connection is returned
 // while ssh is still connecting: see [ConnectBudget] for the first read, whose
@@ -45,10 +68,10 @@ func (inst *RefusedError) Error() (s string) { return inst.Reason }
 // It waits on the bus and the network, so it is called off the render path.
 func Open(ctx context.Context, bus app.BusI, protocol string, endpoint string, r Request) (c net.Conn, err error) {
 	if bus == nil {
-		return nil, eh.Errorf("streamegress: the app has no bus")
+		return nil, eh.Errorf("streamegress: the app has no bus: %w", ErrUnavailable)
 	}
 	if !ValidName(protocol) || !ValidName(endpoint) {
-		return nil, eb.Build().Str("protocol", protocol).Str("endpoint", endpoint).Errorf("streamegress: invalid protocol or endpoint name")
+		return nil, &RefusedError{Reason: "the protocol or the endpoint has a name that none can have"}
 	}
 	req := wireRequest{V: wireVersion, Purpose: r.Purpose, Port: r.Port}
 	if r.OnBehalfOf != nil {
@@ -63,7 +86,7 @@ func Open(ctx context.Context, bus app.BusI, protocol string, endpoint string, r
 	}
 	raw, err := app.RequestWithin(ctx, bus, replyTimeout, Subject(protocol, endpoint), payload)
 	if err != nil {
-		return nil, eb.Build().Str("protocol", protocol).Str("endpoint", endpoint).Errorf("unable to ask the host for a connection: %w", err)
+		return nil, eb.Build().Str("protocol", protocol).Str("endpoint", endpoint).Errorf("unable to ask the host for a connection: %w", errors.Join(ErrUnavailable, err))
 	}
 	rep, err := buscodec.Decode[wireReply](raw)
 	if err != nil {

@@ -5,14 +5,14 @@ package regex_explorer
 // Go's regexp and ClickHouse's libre2 both implement RE2 — same specification,
 // independent implementations. The tripwire runs a small fixed corpus of
 // (haystack, pattern, flags) cases through both engines on startup;
-// divergences are logged and surfaced in the status bar. See ADR-0054
+// divergences are logged, and a mismatch is said in the status row. See ADR-0054
 // section "Subsidiary design decisions" for the rationale.
 //
 // Each case is checked twice against ClickHouse's extractAll. The check
 // that gates is the *model*: what the app predicts extractAll returns
 // (regex_explorer_chmodel.go — Go's matches, ClickHouse's enumeration and
 // defaults) must equal what it returns. A miss there means the app is
-// telling the user something false, and lights DRIFT. The second check is
+// telling the user something false, and is a drift. The second check is
 // the raw engines — Go's FindAllString against the same output — and a
 // difference there is expected only where a [tripwireCase.KnownDrift] note
 // says so: a documented raw difference the model accounts for is counted
@@ -23,7 +23,7 @@ package regex_explorer
 // The tripwire is not gating: a drift does not block the app. Users can
 // still type and run queries; the expectation is that unexpected divergence
 // is rare and informational, and anyone who cares about an exact-match
-// verification is looking for the status-bar indicator.
+// verification finds the outcome in get_engine_check.
 
 import (
 	"context"
@@ -55,7 +55,7 @@ import (
 // and modelled. A case with a non-empty KnownDrift is still evaluated and
 // logged, and its raw disagreement is counted as *known* rather than
 // reported as drift — otherwise every widened corpus permanently pins the
-// status bar to "DRIFT" and the indicator stops carrying information. An
+// status row to a warning, which then stops carrying information. An
 // empty KnownDrift means the raw engines must agree exactly.
 type tripwireCase struct {
 	Name       string
@@ -96,7 +96,7 @@ var tripwireCorpus = []tripwireCase{
 		// strings.
 		//
 		// This case shipped in the original corpus without the note,
-		// which pinned the status-bar indicator to DRIFT from the day it
+		// which pinned the warning on from the day it
 		// was written and left it unable to signal anything else. It is
 		// documented here rather than removed: it is the single most
 		// load-bearing difference between the two engines for this app,
@@ -181,7 +181,7 @@ var tripwireCorpus = []tripwireCase{
 	},
 }
 
-// tripwireState is the SD1 tripwire outcome the status bar renders. The
+// tripwireState is the SD1 tripwire outcome the status row reads. The
 // zero value means "not finished".
 type tripwireState struct {
 	Done   bool
@@ -222,6 +222,11 @@ var sharedTripwire tripwireRun
 // ago; otherwise it does nothing, so it is safe to call every frame. The
 // run goes through this App's bus and compile cache, under
 // tripwireTimeout, and its outcome is shared by every App.
+//
+// ctx is the App's, and the run outlives it. It still goes over the App's
+// bus, which its window takes along: a run that failed after ctx ended says
+// nothing about ClickHouse, so it counts as never started and the next
+// window's frame starts one.
 func (inst *App) RunTripwire(ctx context.Context) {
 	t := &sharedTripwire
 	t.mu.Lock()
@@ -234,11 +239,16 @@ func (inst *App) RunTripwire(ctx context.Context) {
 	t.mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, tripwireTimeout)
+		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tripwireTimeout)
 		defer cancel()
-		drifts, known, err := inst.runTripwireBlocking(ctx)
+		drifts, known, err := inst.runTripwireBlocking(runCtx)
 		t.mu.Lock()
 		t.running = false
+		if err != nil && ctx.Err() != nil {
+			t.started = false
+			t.mu.Unlock()
+			return
+		}
 		t.at = time.Now()
 		t.state = tripwireState{Done: true, Drifts: drifts, Known: known, Err: err}
 		t.mu.Unlock()

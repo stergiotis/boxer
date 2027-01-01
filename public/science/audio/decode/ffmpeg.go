@@ -8,8 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/stergiotis/boxer/public/extbin"
@@ -66,7 +64,7 @@ type FfmpegSource struct {
 	cmd    *exec.Cmd
 	stdout io.ReadCloser
 	reader *bufio.Reader
-	stderr *stderrTail
+	stderr *extbin.Tail
 	asm    f32Assembler
 
 	// pos is the frame the running process will deliver next; a read there
@@ -294,7 +292,7 @@ func (inst *FfmpegSource) startAt(frameOffset int64) (err error) {
 	if handle != nil {
 		cmd.ExtraFiles = []*os.File{handle}
 	}
-	tail := newStderrTail(stderrTailBytes)
+	tail := &extbin.Tail{Max: stderrTailBytes}
 	cmd.Stderr = tail
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -402,40 +400,4 @@ func readBufferBytes(format pcm.Format) (n int) {
 	perSecond := int64(format.SampleRate) * int64(format.Channels) * int64(bytesPerSample)
 	n = int(min(perSecond*readAheadMillis/1000, int64(readBufferMaxBytes)))
 	return max(n, readBufferMinBytes)
-}
-
-// stderrTail keeps the last max bytes written to it. ffmpeg's diagnostics are
-// worth reporting and a broken input must not turn them into unbounded
-// memory. exec writes from a goroutine that cmd.Wait joins, while the error
-// paths read the tail on either side of that join, so the mutex is load
-// bearing.
-type stderrTail struct {
-	mu  sync.Mutex
-	buf []byte
-	max int
-}
-
-func newStderrTail(maxBytes int) (inst *stderrTail) {
-	return &stderrTail{buf: make([]byte, 0, maxBytes), max: maxBytes}
-}
-
-func (inst *stderrTail) Write(p []byte) (n int, err error) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	n = len(p)
-	if n >= inst.max {
-		inst.buf = append(inst.buf[:0], p[n-inst.max:]...)
-		return n, nil
-	}
-	if drop := len(inst.buf) + n - inst.max; drop > 0 {
-		inst.buf = inst.buf[:copy(inst.buf, inst.buf[drop:])]
-	}
-	inst.buf = append(inst.buf, p...)
-	return n, nil
-}
-
-func (inst *stderrTail) String() (s string) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	return strings.TrimSpace(string(inst.buf))
 }

@@ -6,7 +6,7 @@ date: 2026-12-30
 
 > **Status: proposed — pre-human-review.** Not yet accepted; do not treat as a decision in force.
 
-# ADR-0445: Watching a headless host from a window — the video lane, decoded by an ffmpeg process
+# ADR-0445: Watching a headless host from a window — video through an ffmpeg process, or the host's own meshes
 
 ## Context
 
@@ -16,8 +16,13 @@ the way to see it. A window of a keelson host could not show one. The Go client
 of the carrier, `carrierclient`, drives a host and ignores its video.
 
 The carrier offers two pictures of a screen: video, and the drawing commands of
-the mesh lane. Mesh is exact but takes several times the bandwidth and comes in
-bursts.
+the mesh lane ([ADR-0128](./0128-imzero2-mesh-draw-stream-codec-lane.md)). Mesh is
+exact but takes several times the bandwidth and comes in bursts. A host sends
+one of them, to all its viewers.
+
+The window's own host may be headless too. A video shown there is decoded and
+encoded a second time. The meshes of the inner screen are the kind of thing the
+outer host sends anyway.
 
 ## Decision
 
@@ -27,13 +32,16 @@ bursts.
 keeps the newest picture. It draws nothing, so another window can be built on
 it. `apps/remoteview` is an address, a state and a picture.
 
-### SD2 — Video, decoded by an ffmpeg process
+### SD2 — Video by default, decoded by an ffmpeg process
 
 `videodecode` feeds access units to `extbin.Ffmpeg` and reads RGBA pictures
 from it: H.264, VP9, AV1 and AV1 4:4:4. Decoding is software only. The same
 program already encodes on the host, and nothing is linked into the binary.
 Before a codec is used, a short stored stream shows that this ffmpeg decodes
-it. A host that sends mesh is reported as such.
+it.
+
+The window does not change what a host sends by itself. A host sends video
+unless it was set otherwise, so video is what a person gets who chooses nothing.
 
 ### SD3 — Every unit is decoded, and an error starts over
 
@@ -51,22 +59,65 @@ itself served on. The carrier has no role for a client that only watches: the
 first to connect is the active one, and a person who comes later takes the
 session over in the browser.
 
+Input came with [ADR-0446](./0446-operating-a-headless-host-from-a-window.md),
+and other machines, over SSH, with
+[ADR-0447](./0447-connections-to-named-endpoints-as-a-capability.md).
+
+### SD5 — The meshes of a host are spliced into the window
+
+`carrierwatch.MeshScreen` keeps the whole state of the inner screen in Go: its
+textures and the meshes of its newest frame. The node `meshScreen` brings the
+client what changed since the revision it holds. The client keeps the textures
+as its own and paints the meshes as shapes of the window, moved to their place
+and clipped to it. They then take the way of everything else the window draws,
+to a display, a video encoder, or the mesh lane of the outer host.
+
+A client that lacks the revision an update starts from says so on the register
+of starved textures and gets everything again. That covers a hidden window and
+one that shows another session. What waits for a hidden window is bounded by the
+size of the textures.
+
+Shapes a host paints with a callback are missing, as they are for a browser on
+this lane.
+
+### SD6 — The viewer in control may ask for the other lane
+
+`SessionControl.SetLane` asks a host for meshes or for video. It is honoured
+from the active viewer only and holds for the host, like a resize: every viewer
+gets the lane, and it stays when the viewer leaves. The host names the codec:
+the one it sent last, else the first it can encode. It answers with a new hello,
+or not at all if it has no encoder. A host from before the message ignores it.
+The window says when no answer comes.
+
+The window offers the choice in its *View* menu and recommends meshes for fast
+connections only.
+
 ## Surfaces
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
 | `carrierclient` | `Config.DecodesVideo`, `Client.Next`, `Message`, `ErrSilent` | existing drivers are unchanged |
 | `carrierwatch`, `videodecode` | new packages | |
+| `input.proto` | `SessionControl.set_lane` | the generated Go and Rust types; the browser viewer does not send it |
+| bindings | node `meshScreen` | generated code, `mesh_screen.rs` |
 | `apps/remoteview` | new app; `BOXER_REMOTEVIEW_ADDRESS` | app lists, environment catalogue |
 | host's software lanes | VP9 and AV1 without look-ahead | `verify-ffmpeg-lanes.sh`, `bench-ffmpeg-lanes.sh` |
 | `scene` | service `remotehost`, a second host | |
 
-The wire is unchanged.
+The mesh lane itself is unchanged, and so is the browser viewer.
 
 ## Alternatives
 
-- **The mesh lane.** It needs no decoder, but its bandwidth is the reason to
-  look for another way.
+- **The mesh lane only.** It needs no decoder, but its bandwidth rules it out
+  for a slow connection.
+- **Video spliced into video.** An outer video would have to carry the inner
+  one's blocks unchanged. The codecs allow that only for fixed tiles, with the
+  same settings on both sides, and nothing may be drawn over them.
+- **A lane for each viewer.** A slow and a fast viewer would each get what suits
+  them. The host would encode and send meshes at the same time, and the carrier
+  has one lane throughout. Not needed while a host has one viewer at a time.
+- **Choosing the lane automatically.** The window knows neither the connection's
+  speed nor who else watches.
 - **A decoder in the Rust client.** One copy of the pixels fewer, and possibly
   hardware decoding, for a native library linked into every client.
 - **Decoding in Go or WebAssembly.** No external program, and no maintained
@@ -75,7 +126,8 @@ The wire is unchanged.
 ## Consequences
 
 - A picture crosses two pipes and is uploaded whole, so the cost grows with the
-  screen's area and not with what changed on it. Converting a 1280×800 picture
+  screen's area and not with what changed on it. This holds for video only.
+  Converting a 1280×800 picture
   for drawing took about 1 ms on one machine; a 4K screen was not measured.
 - The machine needs an ffmpeg with the decoders, the `ivf` demuxer and the
   `rawvideo` encoder and muxer.
@@ -84,26 +136,52 @@ The wire is unchanged.
   changes rarely. The host's software lanes for VP9 and AV1 did; they now run
   without look-ahead, and a test holds every software lane to it.
 
+- Meshes cost bandwidth. Measured on one machine at 30 frames per second, two
+  hosts in a row, with two applications:
+
+  | | Video (VP9) | Meshes |
+  | --- | --- | --- |
+  | Start | 14 kB | 1,070 kB |
+  | Typing | 7 kB/s | 65 kB/s |
+  | Dragging a small window | 28–39 kB/s | 480 kB/s |
+  | Dragging a dense one | 280 kB/s | 3.4 MB/s |
+  | At rest | nothing | nothing |
+
+- Splicing gains little time: from a key press to the outer viewer took 101–106 ms
+  with meshes on both hosts and 114–122 ms with video on both. The outer host's
+  processor time while dragging fell to about a quarter.
+- A video shown on an outer host that sends meshes is the worst pairing: every
+  picture crosses as uncompressed pixels, 30 MB/s for typing. The other three
+  pairings do not have this.
+- The spliced screen is the host's own to within rounding: 24 of 400,000 pixels
+  differed by more than 8 of 255, by 13 at most.
+
 ## Deferred
+
+- Compressing the mesh lane, and measuring either lane on a slow connection.
 
 - Input: [ADR-0446](./0446-operating-a-headless-host-from-a-window.md).
 - Other machines:
   [ADR-0447](./0447-connections-to-named-endpoints-as-a-capability.md), which
   also moves the connection out of the window.
-- An operations catalog, a launch configuration and a remembered address, until
-  something besides a person opens the window on a host.
+- An operations catalog and a launch configuration, until something besides a
+  person opens the window on a host.
 
 ## Verification
 
 The tests of `videodecode` require each picture before the next unit is sent,
 and the end of the process on damage, for all four codecs. Those of
-`carrierwatch` run against a fake carrier: a loss, a gap, a new hello, a host
-without video, a silent one. The scene of `apps/remoteview` watches a second
-host.
+`carrierwatch` run against a fake carrier: a loss, a gap, a new hello, a change
+between video and meshes, a silent host, meshes that do not hold together, and a
+renderer that falls behind. The scene of `apps/remoteview` watches a second host
+on both lanes. Its integration tests operate a host on each, compare the spliced
+screen with the host's own capture pixel by pixel, also in a second session, and
+change the lane in both directions.
 
 ## Status
 
-Proposed 2026-12-30.
+Proposed 2026-12-30. Revised 2026-12-31, before acceptance: SD5 and SD6 are new,
+and a host that sends meshes is shown instead of reported.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 
@@ -111,5 +189,7 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 
 - [ADR-0086](./0086-imzero2-active-passive-viewers-and-roster.md): roles and
   takeover.
+- [ADR-0088](./0088-imzero2-runtime-codec-pipeline-and-viewer-capabilities.md): the codecs and their
+  choice on the host.
 - [ADR-0243](./0243-imzero2-native-windows-viewer.md): an earlier native viewer
   for Windows.

@@ -25,8 +25,8 @@ expression at two levels of detail in the same cell of UI:
 - **Level 2 (pinned inspector window)** — a draggable `c.Window`
   hosting the full
   [`github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/regex_explorer`](../../demo/apps/regex_explorer/)
-  body: the cheatsheet panel, the pattern / haystack / multi-pattern inputs,
-  the Test / List / Replace tabs, and the bottom status bar. The
+  body: the pattern, the text with its matches marked, the result tabs of the
+  Regex and Advanced modes, and the status row. The
   same widget the standalone `regex_explorer` AppI presents — not a
   forked copy. A bezier tether (via
   [`inspector.AnchorTether`](../inspector/)) visually ties the
@@ -71,8 +71,8 @@ glue:
   instance.
 - **`regexp.Compile`** (stdlib) — drives the green / red compile-
   status dot on the level-1 row. RE2 in Go and libre2 in ClickHouse
-  almost always agree (the SD1 tripwire inside `regex_explorer`
-  surfaces the rare drifts in the inspector's status bar), so the
+  almost always agree (the inspector asks ClickHouse about the pattern
+  and says when it refuses it), so the
   level-1 dot is a Go-only signal — calling out to clickhouse-local
   on every frame to verify compile status would be wasteful.
 - **`inspector.AnchorToggle`** — the canonical "open this inspector
@@ -171,8 +171,9 @@ because the window's close box is a databinding onto it. It carries:
   (pattern, haystack, flags, query results, tripwire) persists
   across close/reopen cycles for as long as the host keeps the
   `State`.
-- the last seeded pattern and a first-seeding guard, which decide
-  whether the current open transition copies the host pattern in.
+- whether the window was open as of the last `Render`, which is how an
+  opening is told apart whoever set `Pinned`: every opening copies the
+  host pattern in.
 
 There is no package-level instance map; dropping the `State` drops
 the instance.
@@ -187,23 +188,23 @@ the instance.
   inside the inspector never write back to the host's pattern.
   Hosts can rely on this when reasoning about their own state.
 - **Bus is optional, and a bus is not the whole grant.** When no
-  `BusI` is attached, the embedded explorer's clickhouse-local-backed
-  tabs (extractAll, replaceRegexpAll, multiMatchAllIndices) return the
-  NoopBus error shape; the Go-side preview and the cheatsheet still
+  `BusI` is attached, what the embedded explorer asks ClickHouse
+  (the functions, replacements and several patterns) says that it cannot
+  be reached; the marked matches and the syntax tab still
   work. The level-1 row is unaffected by bus state. A bus *with* no
   capability behind it fails one step later, in the broker: this
   widget carries no manifest, so the hosting app must declare
   [`ChLocalCapPattern`](./regexsummary.go) in its own `Manifest.Caps`
   or every request — including the SD1 tripwire's — is denied, with the
-  reason in the inspector's status bar.
+  reason in the inspector's status row.
 
 ## Trade-offs
 
 - **Level-1 status uses Go regexp only.** A regex that compiles
   under Go's `regexp` but fails under libre2 (or vice-versa) will
-  show a misleadingly-green dot. The SD1 tripwire inside the
-  embedded explorer surfaces the divergence in the inspector's
-  status bar, so the operator sees the truth as soon as they open
+  show a misleadingly-green dot (`\p{Letter}` is one). The embedded
+  explorer asks ClickHouse and says beside the pattern when it is
+  refused, so the operator sees the truth as soon as they open
   the inspector — but the level-1 row is, by construction, only as
   truthful as one of the two engines. Acceptable because RE2 in Go
   and libre2 in ClickHouse almost always agree.

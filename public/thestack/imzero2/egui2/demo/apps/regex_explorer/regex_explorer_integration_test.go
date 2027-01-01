@@ -11,9 +11,11 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
@@ -199,9 +201,11 @@ func TestPredictFunctions_AgainstClickHouse(t *testing.T) {
 		`a*`, `a*?`, `a+`, `\w*`, `\s*`, `[^a]*`, `.?`, `a?b?`, `(?:ab)*`,
 		`\b`, `\B`, `\b\w*`, `\w*\b`, `^`, `$`, `^a*`, `a*$`,
 		`(?m)^`, `(?m)$`, `(?m)^\w*`, `x*|a`, `a|`, `(a)*`, `(a*)(b*)`, `(b)|a*`, `(x)?a`,
+		`(\w)|\B`, `a|\B`, `\w*\B`, `\B(x?)`, `a\B`,
 	}
 	haystacks := []string{
 		"", "a", "aa", "aax", "xaa", "aaxa", "a a", "ab cd", "ab\ncd", "aba", "\n\n", "ü a", "b", "xyz", "it's",
+		"aéa", "日a", "aé日b", "é",
 	}
 	type cell struct {
 		pattern, haystack string
@@ -408,6 +412,101 @@ func TestIsVectorScanRejection_RealBroker(t *testing.T) {
 	inst.setBus(ctx, nil)
 	if _, err := inst.tripwireVectorScanAccepts(ctx, `(?U)a+`, "xa"); err == nil {
 		t.Errorf("no bus: want a transport error, got nil")
+	}
+}
+
+// TestLongTextsAreAsked goes past ClickHouse's default limit on a query, in
+// bytes and in escapes, on each of the three lanes.
+func TestLongTextsAreAsked(t *testing.T) {
+	inst := newTestApp(t)
+	inst.setBus(t.Context(), setupTestBus(t))
+	for name, text := range map[string]string{"plain": strings.Repeat("a", 3<<20), "escapes": strings.Repeat("\n", 200_000)} {
+		out, err := runPatternFnsBlocking(t.Context(), inst, text, `(?s).`, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if out.Count != uint64(len(text)) {
+			t.Errorf("%s: counted %d of %d", name, out.Count, len(text))
+		}
+		if _, err = runReplaceFnsBlocking(t.Context(), inst, text, `x`, ``); err != nil {
+			t.Errorf("%s: replace: %v", name, err)
+		}
+		if _, err = runMultiMatchBlocking(t.Context(), inst, text, []string{`x`}); err != nil {
+			t.Errorf("%s: several patterns: %v", name, err)
+		}
+	}
+}
+
+// TestPatternsOnlyOneEngineReads pins both directions through the broker: a
+// class name Go knows and RE2 does not, and what only RE2 reads, with the
+// groups Go could not count.
+func TestPatternsOnlyOneEngineReads(t *testing.T) {
+	inst := newTestApp(t)
+	inst.setBus(t.Context(), setupTestBus(t))
+	for _, pattern := range []string{`\p{Letter}+`, `\p{L}{1000}`} {
+		inst.pattern, inst.haystack = pattern, "ab (NASA)"
+		if a := inst.analysis(); a.state != patternValid {
+			t.Fatalf("Go rejects %q, which leaves nothing to test: %v", pattern, a.err)
+		}
+		_, err := runPatternFnsBlocking(t.Context(), inst, inst.haystack, inst.analysis().pattern, 0)
+		if !isPatternRejection(err) {
+			t.Fatalf("%q: %v is not a refusal of the pattern", pattern, err)
+		}
+		if s := standingOf(inst.analysis(), laneView[fnOutcome]{Err: err}); s.state != patternInvalid || strings.Contains(s.reason, "https:") || strings.Contains(s.full, "(?s)") {
+			t.Errorf("%q: worded as %+v", pattern, s)
+		}
+	}
+	out, err := runPatternFnsBlocking(t.Context(), inst, "aba", `(?s)(?P<é>a)`, -1)
+	if err != nil || out.Count != 2 || !reflect.DeepEqual(out.Groups, [][]string{{"a"}, {"a"}}) {
+		t.Errorf("(?P<é>a) = %+v, %v", out, err)
+	}
+	out, err = runPatternFnsBlocking(t.Context(), inst, "é", `(?s)\C`, -1)
+	if err != nil || out.YieldsGroups || !utf8.ValidString(fnValue(fnExtractAll, out)) {
+		t.Errorf("\\C = %+v, %v", out, err)
+	}
+}
+
+// TestRunMultiLines pins what becomes of each line when VectorScan refuses
+// some: those are named, the others keep their own answer, and the search
+// for them does not cost a query per line. A failure that is not about a
+// pattern is no line's.
+func TestRunMultiLines(t *testing.T) {
+	inst := newTestApp(t)
+	inst.setBus(t.Context(), setupTestBus(t))
+	var list strings.Builder
+	for i := range 600 {
+		switch i {
+		case 100, 599:
+			list.WriteString("(?U)a+\n")
+		case 101, 598:
+			list.WriteString("bar\n")
+		case 300:
+			list.WriteString("(x\n")
+		default:
+			list.WriteString("no" + strconv.Itoa(i) + "\n")
+		}
+	}
+	inst.patternList = list.String()
+	l := inst.parsedList()
+	start := time.Now()
+	out, err := runMultiLinesBlocking(t.Context(), inst, "foo bar", l.lines, l.sent, l.origIdx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("600 lines, 2 refused: %s", time.Since(start))
+	for i, line := range out {
+		if want := i == 100 || i == 599; (line.Rejected != "") != want {
+			t.Errorf("line %d rejected = %q; want %v", i, line.Rejected, want)
+		}
+		if want := i == 101 || i == 598; line.Hit != want {
+			t.Errorf("line %d hit = %v; want %v", i, line.Hit, want)
+		}
+	}
+
+	good := []multiLine{{Text: "foo"}, {Text: "bar"}}
+	_, err = runMultiLinesBlocking(t.Context(), inst, strings.Repeat("a", maxQuerySize), good, []string{"foo", "bar"}, []int{0, 1})
+	if err == nil || !strings.HasPrefix(clickHouseMessage(err), "The text is too long") {
+		t.Errorf("a text over the limit: %.300v", err)
 	}
 }
 

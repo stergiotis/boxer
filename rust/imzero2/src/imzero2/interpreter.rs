@@ -900,6 +900,8 @@ pub struct ImZeroFffi<'a, R: std::io::BufRead, W: std::io::Write> {
     // Go-derived image id. Same content-version + starved-report protocol
     // as image_cache.
     pub paint_image_cache: ImageCache,
+    // Screens of other hosts, drawn from their meshes. Module: mesh_screen.
+    pub mesh_screens: crate::imzero2::mesh_screen::MeshScreens,
 
     // ADR-0363 §M2 (proposed): what the `announce` op queued this pass, spoken
     // through two live-region nodes emitted after the body; and the
@@ -1127,6 +1129,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
             input_areas: Default::default(),
             image_cache: ImageCache::new(),
             paint_image_cache: ImageCache::new(),
+            mesh_screens: Default::default(),
             announcer: Default::default(),
             a11y_lists: Vec::new(),
             last_interpret_us: 0,
@@ -1313,6 +1316,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
         self.input_areas.tick();
         self.image_cache.tick();
         self.paint_image_cache.tick();
+        self.mesh_screens.tick();
         self.evict_retained_maps();
         // egui 0.35: root panels (`Panel::{top,bottom,left,right}`, `CentralPanel`)
         // now render *inside* a `Ui` — the `Panel::show(&Context)` that attached
@@ -6943,6 +6947,48 @@ imzero2_egui::style::list_row::ListRow::new(i, label, marked, pad_y);
                     }
                 } else {
                     self.interpret_outer(c, &mut None)?;
+                }
+            }
+            FuncProcId::MeshScreen => {
+                #[cfg(feature = "puffin")]
+                puffin::profile_scope!("match FuncProcId::MeshScreen");
+                // arguments
+                let i = self.read_id()?;
+                let mut width_pt = self.io.read_plain_f32()?;
+                let mut height_pt = self.io.read_plain_f32()?;
+                let mut base_revision = self.io.read_plain_u64()?;
+                let mut revision = self.io.read_plain_u64()?;
+                let mut opacity = self.io.read_plain_f32()?;
+                let mut data = self.io.read_plain_u8h()?;
+                // construct
+
+                let mut w = 0u8;
+                if d == 0 {
+                    self.end_consume_message()?;
+                }
+                // apply
+                // generating location: egui2_definition_d_mesh_screen.go:26 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsMeshScreen(...)
+
+                if u.is_some() {
+                    let ui = u.as_mut().unwrap();
+                    let (resp, starved) = self.mesh_screens.show(
+                        ui,
+                        c,
+                        i.value(),
+                        egui::vec2(width_pt, height_pt),
+                        base_revision,
+                        revision,
+                        opacity,
+                        &data,
+                    );
+                    if starved {
+                        self.r22_starved_texture_ids.push(i.value());
+                    }
+                    if self.r8_response_flags_filter.match_response_any(&resp) {
+                        let mut res = ResponseFlags::empty();
+                        res.populate(&resp);
+                        self.r7_push(i.value(), res);
+                    }
                 }
             }
             FuncProcId::Modal => {

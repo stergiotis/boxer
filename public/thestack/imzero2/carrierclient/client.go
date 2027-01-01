@@ -322,6 +322,8 @@ type Message struct {
 	Control *SessionControl
 	// Video is one access unit of the video lane, in decoding order.
 	Video *VideoChunk
+	// Mesh is one message of the mesh lane, from its kind byte on.
+	Mesh []byte
 }
 
 // Next returns the next message of the stream, for a client that shows it
@@ -357,6 +359,9 @@ func (inst *Client) Next(silence time.Duration) (msg Message, err error) {
 		if err = proto.Unmarshal(body, msg.Video); err != nil {
 			return Message{}, eh.Errorf("unable to decode video chunk: %w", err)
 		}
+	case prefixMesh:
+		inst.framesSeen++
+		msg.Mesh = body
 	case prefixSession:
 		msg.Control, err = inst.foldControl(body)
 	}

@@ -9,21 +9,50 @@ title: Remote viewer
 
 # Remote viewer
 
-This window shows the screen of another application of this toolkit that runs
-headless: without a display, serving its screen over the network. It watches
-until you switch **Control** on, and then you can operate the host through it.
+For someone who has an application of this toolkit running without a display, on
+this machine or another one, and needs to see its screen or operate it from here.
+You need to know the host's port or the name it was given, and nothing about how
+the picture gets here.
+
+The window only watches until you switch **Control** on. It has not been tried
+with people it is for.
 
 ## Watching a host
 
 1. Choose a **Host**. For *This machine* also enter its **Port**, the one the
    host was started with in `IMZERO2_HEADLESS_LISTEN`. Without configured hosts
    this machine is the only choice.
-2. Press **Connect**, or Enter in the port's field.
+2. Press **Connect**, or Enter in the port's field. While the host has not
+   answered yet, **Cancel** stops trying.
 
-**Disconnect** ends it. The last picture stays, dimmed, with the time it is
-from. **Actual size** shows the screen at the size the host lays it out in and
-lets you scroll; otherwise a screen larger than the window is made smaller to
-fit.
+Choosing another host while you watch one connects to that one. **Disconnect**
+ends the connection. The last picture stays, dimmed, with the time it is
+from. A new window is set to the host you connected to last, and waits for you to
+connect.
+
+The **View** menu says how the host's screen and this window come to match:
+
+| Setting | Meaning |
+| --- | --- |
+| Scaled to fit | A screen larger than the window is made smaller. It is never made larger. |
+| Actual size | The size the host lays it out in, with scroll bars. |
+| Resize the host | While you have control, the host lays its screen out for this window and follows it, for everyone who watches. Choosing another setting while in control gives the host its earlier size back. When control ends otherwise, the host keeps the size it has. |
+
+The same menu says how the host sends its screen. You need control to change it,
+because it changes for everyone who watches the host, and stays when you leave:
+
+| Setting | Meaning |
+| --- | --- |
+| Sent as video | Little data whatever happens on the screen. Colours and small text differ slightly from the host's own screen. |
+| Sent as drawing commands | Exactly what the host draws, and no `ffmpeg` is needed. About 1 MB at the start, and about ten times the data of a video while something moves or scrolls. For a fast connection. |
+
+Which one is in use stands beside the state. The numbers are from one machine and
+two applications. A host that cannot encode video, or one from before this
+choice existed, keeps what it does, and the window says so.
+
+Drawing commands gain the most when this application itself runs without a
+display and is set to send drawing commands: the picture then passes through it
+as it is, neither decoded nor encoded again.
 
 Pausing the window ends the connection, and resuming opens it again, without
 control.
@@ -35,8 +64,10 @@ the host, this takes it over; that viewer keeps watching. The state's line says
 *in control* once the host has agreed.
 
 Then click on the picture. That click already goes to the host, and so do your
-keys, the wheel and what you paste, until you click somewhere else. The size of
-the host's screen does not change.
+keys, the wheel and what you paste, until you click somewhere else. While your
+keys go to the host, the picture has a coloured frame and the state's line says
+so; with a grey frame they stay here. The size of the host's screen changes only
+with *Resize the host* chosen in the **View** menu.
 
 These keys stay with this window and cannot be sent: F1, F2, F8, Ctrl+Enter, and
 the Alt shortcuts of the desktop. Text composed with an input method, as for
@@ -46,7 +77,8 @@ Control ends when you switch it off, when the connection ends, when the window
 is paused, and when another viewer takes the host over. It does not come back by
 itself. Keys and buttons you still hold at that moment are released on the host.
 
-**Clipboard** says which way copied text may travel while you have control:
+The **Clipboard** menu says which way copied text may travel while you have
+control:
 
 | Setting | Meaning |
 | --- | --- |
@@ -54,6 +86,15 @@ itself. Keys and buttons you still hold at that moment are released on the host.
 | To the host | Pasting over the picture, with Ctrl+V, pastes your text there. |
 | From the host | What is copied on the host replaces what you copied here. |
 | Off | Neither. |
+
+Copying something on the host and pasting it there again works with every
+setting. The host has no clipboard of its own, so this window remembers the text
+last copied there until it disconnects. A paste on the host takes that text if
+you copied it since the keyboard last came to the remote screen, or if the
+setting keeps your text here. Otherwise it takes the text from here.
+
+A paste needs some text on the clipboard here, whichever text it then takes. A
+text over 1 MiB is not pasted.
 
 The setting is kept for the next window.
 
@@ -83,13 +124,11 @@ The address this window itself is served on is refused. The runtime lists every
 connection with its host, times and bytes in `keelson('streams')`, and the hosts,
 with what is wrong with an entry, in `keelson('stream_endpoints')`.
 
-The host has to send video. One that sends drawing commands instead (the *mesh*
-output) is reported as **no video**; choose a video codec in its video output
-window, or open its page in a browser.
-
-The video is decoded by `ffmpeg`. Its location is taken from
+A host's video is decoded by `ffmpeg`. Its location is taken from
 `IMZERO2_FFMPEG_BIN`, or it is looked up in the usual places. If that ffmpeg
-cannot decode what the host sends, the window says so and stops trying.
+cannot decode what the host sends, the window says so and stops trying. Set the
+host to *mesh*, which are the drawing commands, in its own video output window
+then, or start it with `IMZERO2_HEADLESS_CODEC=mesh`.
 
 ## What the states mean
 
@@ -97,9 +136,9 @@ cannot decode what the host sends, the window says so and stops trying.
 | --- | --- |
 | not connected | No host is watched. |
 | connecting | The host has not answered yet. |
+| not reachable | No host has answered yet. It is tried again until you cancel. |
 | waiting | The host answered; its first picture is on the way. |
 | watching | The picture is the host's screen. |
-| no video | The host is connected but sends drawing commands. |
 | connection lost | The connection ended, and is tried again until you disconnect. The picture is dimmed: it is what the screen was. |
 | refused | The connection was refused: an unknown host key, a login, or a host that is not configured. It is not tried again by itself, because servers lock out who repeats a login. Press **Connect** to try again. |
 | cannot decode | This machine's ffmpeg does not decode the host's video. |
@@ -110,5 +149,3 @@ cannot decode what the host sends, the window says so and stops trying.
   Somebody who then opens the host's page in a browser takes the session over
   there before they can operate it. This window then says *Another viewer took
   control* if it had it.
-- Video is a lossy copy. Colours and small text differ slightly from the
-  host's own screen.

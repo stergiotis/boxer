@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -53,6 +54,9 @@ func (inst peer) hello(codec string, w int, h int) {
 func (inst peer) video(index uint64, keyframe bool, au []byte) {
 	inst.send(1, &carrierclient.VideoChunk{FrameIndex: index, Keyframe: keyframe, Data: au})
 }
+
+// mesh sends a message of the mesh lane.
+func (inst peer) mesh(msg []byte) { inst.frame(2, append([]byte{4}, msg...)) }
 
 // play sends a codec's stored stream under a hello of its own.
 func (inst peer) play(hello string) {
@@ -229,7 +233,8 @@ func TestAHelloStartsANewStream(t *testing.T) {
 		p.play("")
 		<-step
 		p.hello("mesh", 64, 64)
-		p.frame(2, []byte{4, 1, 2, 3})
+		p.mesh(texMsg(0, 1, 1, 0, 0, 1, 1, 1))
+		p.mesh(frameMsg([]uint64{1}, map[uint64]string{1: "one"}))
 		<-step
 		p.play("av01.1.00M.08")
 		p.hold()
@@ -237,13 +242,19 @@ func TestAHelloStartsANewStream(t *testing.T) {
 	w := start(t, Config{Open: dial(address)})
 	eventually(t, "H.264", func() bool { return isBlue(w) })
 	step <- struct{}{}
-	eventually(t, "no video", func() bool { return w.Status().State == StateNoVideo })
+	eventually(t, "the meshes", func() bool {
+		_, ok := w.Mesh()
+		return ok && w.Status().Mesh && w.Status().State == StateWatching
+	})
 	step <- struct{}{}
 	eventually(t, "AV1", func() bool {
 		_, v, _ := w.Picture()
 		return w.Status().State == StateWatching && v == 6
 	})
 	assert.Equal(t, videodecode.CodecAV1Hi444, w.Status().Codec)
+	assert.False(t, w.Status().Mesh)
+	_, ok := w.Mesh()
+	assert.False(t, ok, "the meshes are not the screen any more")
 	assert.Equal(t, int64(1), connections.Load())
 }
 
@@ -294,10 +305,62 @@ func TestSilenceIsNotAQuietScreen(t *testing.T) {
 		}
 	})
 	w := start(t, Config{Open: dial(address), Silence: silence})
-	eventually(t, "the connection", func() bool { return w.Status().State == StateNoVideo })
+	eventually(t, "the connection", func() bool { return w.Status().State == StateWaiting })
 	time.Sleep(4 * silence)
-	assert.Equal(t, StateNoVideo, w.Status().State)
+	assert.Equal(t, StateWaiting, w.Status().State)
 	assert.Equal(t, int64(1), connections.Load())
 	close(stop)
 	eventually(t, "the silence", func() bool { return errors.Is(w.Status().Err, carrierclient.ErrSilent) })
+}
+
+// Pictures that come and go at once do not reset the wait between attempts.
+func TestAStreamThatBreaksIsTriedLessAndLess(t *testing.T) {
+	t.Parallel()
+	needsFfmpeg(t, videodecode.CodecH264)
+	at := make(chan time.Time, 8)
+	var w *Watcher
+	ready := make(chan struct{})
+	address, _ := fakeHost(t, func(_ int, p peer) {
+		at <- time.Now()
+		<-ready
+		_, before, _ := w.Picture()
+		p.play("")
+		eventually(t, "a picture", func() bool { _, v, _ := w.Picture(); return v > before })
+	})
+	w = start(t, Config{Open: dial(address)})
+	close(ready)
+	<-at
+	second, third := <-at, <-at
+	assert.GreaterOrEqual(t, third.Sub(second), 2*firstRetry)
+}
+
+// A decoder that says nothing about a stream does not keep it waiting forever.
+func TestAStreamWithoutAPictureEnds(t *testing.T) {
+	t.Parallel()
+	needsFfmpeg(t, videodecode.CodecH264)
+	const silence = 300 * time.Millisecond
+	address, _ := fakeHost(t, func(_ int, p peer) {
+		p.play("")
+		go p.hold()
+		for range 100 {
+			time.Sleep(silence / 10)
+			p.frame(9, nil)
+		}
+	})
+	var started atomic.Int64
+	w := start(t, Config{Open: dial(address), Silence: silence, Decoder: func(ctx context.Context, args ...string) (*exec.Cmd, error) {
+		if started.Add(1) == 1 { // the trial
+			return videodecode.Ffmpeg(ctx, args...)
+		}
+		return exec.CommandContext(ctx, "sleep", "60"), nil
+	}})
+	eventually(t, "the end", func() bool { return errors.Is(w.Status().Err, ErrNoPicture) })
+}
+
+func TestSaneScale(t *testing.T) {
+	inf := float32(math.Inf(1))
+	for in, want := range map[float32]float32{0: 1, -1: 1, -inf: 1, 1.25: 1.25, 1e-9: 0.25, 1e9: 4, inf: 4} {
+		assert.Equal(t, want, saneScale(in), in)
+	}
+	assert.Equal(t, float32(1), saneScale(float32(math.NaN())))
 }

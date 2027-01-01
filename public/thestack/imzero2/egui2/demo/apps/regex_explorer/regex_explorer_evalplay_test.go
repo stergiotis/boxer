@@ -101,7 +101,7 @@ func TestSnapshotEvalRefusesUnusableInput(t *testing.T) {
 	}{
 		{"empty haystack", "a", "", "haystack is empty"},
 		{"empty pattern", "", "abc", "no pattern entered"},
-		{"invalid pattern", "a(", "abc", "does not compile"},
+		{"invalid pattern", "a(", "abc", "not valid"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

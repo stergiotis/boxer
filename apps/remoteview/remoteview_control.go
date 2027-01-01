@@ -11,7 +11,6 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierclient"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 const (
@@ -23,7 +22,12 @@ const (
 	sourceClipboard = "clipboard"
 
 	tipControl   = "Send the host your keys, pointer and pastes while they are over its screen. If another viewer operates the host, this takes it over. F1, F2, F8, Ctrl+Enter and the desktop's Alt shortcuts stay here."
-	tipClipboard = "Which way copied text travels while you have control. To the host: only when you paste there. From the host: whenever something is copied there, which replaces what you copied here."
+	tipNoControl = "Available once the window is watching a host."
+
+	noteWatching = "You are only watching. Switch Control on to operate this host"
+	noteTooLong  = "The text is too long to paste on the host"
+	noteKept     = "Nothing was pasted: the Clipboard setting keeps your text here"
+	noteOwn      = "Pasted what was last copied on the host: the Clipboard setting keeps your text here"
 )
 
 // clipboardE says which way copied text may travel.
@@ -56,6 +60,20 @@ func (inst clipboardE) String() (s string) {
 		return "Off"
 	}
 	return "?"
+}
+
+func (inst clipboardE) tip() (s string) {
+	switch inst {
+	case clipboardBoth:
+		return "Both of the following."
+	case clipboardToHost:
+		return "Pasting on the host pastes your text there."
+	case clipboardFromHost:
+		return "What is copied on the host replaces what you copied here."
+	case clipboardOff:
+		return "Your text stays here and the host's stays there. Copying and pasting on the host itself works all the same."
+	}
+	return ""
 }
 
 // storedClipboards are the setting's stored forms, which stay when a label
@@ -100,6 +118,15 @@ func (inst *note) set(text string) {
 	inst.text, inst.at = text, time.Now()
 }
 
+// drop takes the line back if it is still text.
+func (inst *note) drop(text string) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.text == text {
+		inst.text = ""
+	}
+}
+
 func (inst *note) get() (text string, at time.Time) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
@@ -125,9 +152,62 @@ func (inst copies) put(text string) {
 	}
 }
 
+// hostCopy is the text last copied on the host. The host has no clipboard of
+// its own, so this is what a paste there takes after a copy there. It lasts as
+// long as its session and never reaches the clipboard here.
+type hostCopy struct {
+	mu   sync.Mutex
+	text string
+	// newest says that nothing can have been copied here since.
+	newest bool
+}
+
+func (inst *hostCopy) copied(text string) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	inst.text, inst.newest = text, true
+}
+
+// keyboardMoved is called when the keyboard came to the remote screen or left
+// it. While it stays there, a copy is one on the host; elsewhere it is one
+// here, which nothing reports.
+func (inst *hostCopy) keyboardMoved() {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	inst.newest = false
+}
+
+// paste is the text a paste on the host takes, given the local clipboard's and
+// whether that may go there. An empty text is no paste; note is for the person.
+func (inst *hostCopy) paste(local string, toHost bool) (text string, note string) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	switch {
+	case inst.text != "" && inst.newest:
+		text = inst.text
+	case toHost:
+		text = local
+	case inst.text == "":
+		return "", noteKept
+	default:
+		text = inst.text
+		if text != local {
+			note = noteOwn
+		}
+	}
+	if len(text) > carrierwatch.MaxPaste {
+		return "", noteTooLong
+	}
+	return text, note
+}
+
 // fromHost is the watcher's OnClipboard.
-func (inst *App) fromHost(queue copies, text string) {
-	if text != "" && inst.clipboardSetting().fromHost() {
+func (inst *App) fromHost(held *hostCopy, queue copies, text string) {
+	if text == "" {
+		return
+	}
+	held.copied(text)
+	if inst.clipboardSetting().fromHost() {
 		queue.put(text)
 	}
 }
@@ -162,17 +242,22 @@ func (inst *App) writeCopies(work context.Context, queue copies) {
 	}
 }
 
-// host is the part of the watcher that takes input.
-type host interface {
+// hostI is the part of the watcher that takes input.
+type hostI interface {
 	Send(events ...*carrierclient.InputEvent) (sent bool)
 	Paste(text string) (sent bool)
 }
 
-var _ host = (*carrierwatch.Watcher)(nil)
+var _ hostI = (*carrierwatch.Watcher)(nil)
 
-// operating says whether the remote screen takes input this frame.
+// operating says whether the remote screen takes input this frame. The host
+// starts a new stream when a viewer comes or goes and when its size changes;
+// until that has a picture the last one takes the input, since an area that is
+// not drawn loses the keyboard.
 func (inst *App) operating() (yes bool) {
-	return inst.session != nil && inst.status.InControl && inst.machine.Current() == phaseWatching
+	ph := inst.machine.Current()
+	return inst.session != nil && inst.status.InControl &&
+		(ph == phaseWatching || (ph == phaseWaiting && inst.picture != nil))
 }
 
 // forwardInput sends last frame's events over the remote screen. It runs in
@@ -181,11 +266,16 @@ func (inst *App) operating() (yes bool) {
 func (inst *App) forwardInput() {
 	handle := widgethandle.Make(inst.ids.PrepareStr(areaKey).Derive())
 	rows := c.CurrentApplicationState.StateManager.GetInputAreaRows(handle)
+	for _, row := range rows {
+		if row.Kind == c.InputAreaKindFocus {
+			inst.keyboard = row.Pressed
+		}
+	}
 	if len(rows) == 0 || inst.session == nil || inst.perAreaX <= 0 || inst.perAreaY <= 0 {
 		return
 	}
-	if !forward(inst.session.watcher, rows, inst.perAreaX, inst.perAreaY, inst.clipboardSetting().toHost()) {
-		inst.note.set("The text is too long to paste on the host")
+	if said := forward(inst.session.watcher, rows, inst.perAreaX, inst.perAreaY, inst.session.held, inst.clipboardSetting().toHost()); said != "" && inst.status.InControl {
+		inst.note.set(said)
 	}
 }
 
@@ -193,10 +283,10 @@ func (inst *App) forwardInput() {
 const modCommand = 2 | 16 // ctrl and the platform's command key
 
 // forward translates events over the area into the host's input. perX and perY
-// are the host's points per point of the area. It returns false when a paste
-// was too long; what else is refused, for want of control, is meant to be.
-func forward(to host, rows []c.InputAreaRow, perX, perY float32, paste bool) (ok bool) {
-	ok = true
+// are the host's points per point of the area; held and toHost decide what a
+// paste takes. said is what the person should know about a paste; what else is
+// refused, for want of control, is meant to be.
+func forward(to hostI, rows []c.InputAreaRow, perX, perY float32, held *hostCopy, toHost bool) (said string) {
 	events := make([]*carrierclient.InputEvent, 0, len(rows))
 	key := func(name string, row c.InputAreaRow, mods uint32) {
 		events = append(events, &carrierclient.InputEvent{Event: &carrierclient.InputEvent_Key{Key: &carrierclient.KeyEvent{
@@ -225,16 +315,15 @@ func forward(to host, rows []c.InputAreaRow, perX, perY float32, paste bool) (ok
 			key(name, row, modCommand)
 			continue
 		case c.InputAreaKindPaste:
-			if !paste {
-				continue
+			text, note := held.paste(row.Text, toHost)
+			if note != "" {
+				said = note
 			}
-			if len(row.Text) > carrierwatch.MaxPaste {
-				ok = false
-				continue
+			if text != "" {
+				to.Send(events...)
+				events = events[len(events):]
+				to.Paste(text)
 			}
-			to.Send(events...)
-			events = events[len(events):]
-			to.Paste(row.Text)
 			continue
 		case c.InputAreaKindText:
 			ev.Event = &carrierclient.InputEvent_Text{Text: &carrierclient.TextInput{Text: row.Text}}
@@ -253,6 +342,7 @@ func forward(to host, rows []c.InputAreaRow, perX, perY float32, paste bool) (ok
 		case c.InputAreaKindZoom:
 			ev.Event = &carrierclient.InputEvent_PinchZoom{PinchZoom: &carrierclient.PinchZoom{Factor: row.X}}
 		case c.InputAreaKindFocus:
+			held.keyboardMoved()
 			ev.Event = &carrierclient.InputEvent_Focus{Focus: &carrierclient.Focus{Focused: row.Pressed}}
 		default:
 			continue
@@ -262,31 +352,25 @@ func forward(to host, rows []c.InputAreaRow, perX, perY float32, paste bool) (ok
 	if len(events) > 0 {
 		to.Send(events...)
 	}
-	return ok
+	return said
 }
 
-// renderControl draws the switch and the clipboard setting.
-func (inst *App) renderControl() {
-	ready := inst.machine.Current() == phaseWatching
-	for range c.HoverText(tipControl).KeepIter() {
+// renderControl draws the switch, which the row and the menu both have. It
+// shows what the session says and reports the click, so the two cannot differ.
+func (inst *App) renderControl(key string) {
+	// Control can be given up in any state that has it.
+	on := inst.status.Control
+	ready, tip := inst.machine.Current() == phaseWatching || on, tipControl
+	if !ready {
+		tip = tipNoControl
+	}
+	box := on
+	for range c.HoverText(tip).KeepIter() {
 		for range c.EnabledUi(ready).KeepIter() {
-			changed := c.Checkbox(inst.ids.PrepareStr("control"), inst.control, "Control").SendRespVal(&inst.control).HasChanged()
-			switch {
-			case inst.session == nil:
-				inst.control = false
-			case changed:
-				inst.session.watcher.SetControl(inst.control)
-			case inst.control != inst.status.Control:
-				// It ended without a click here.
-				inst.control = inst.status.Control
-				c.CurrentApplicationState.StateManager.OverrideDatabindingBPtr(&inst.control)
+			if c.Checkbox(inst.ids.PrepareStr(key), on, "Control").SendRespVal(&box).HasPrimaryClicked() && inst.session != nil {
+				inst.session.watcher.SetControl(!on)
+				inst.note.drop(noteWatching)
 			}
 		}
-	}
-	c.Label("Clipboard").Selectable(false).Send()
-	next := inst.clipboardSetting()
-	if selector.Dropdown(inst.ids, "clipboard", &next).AccessibleName("Clipboard").Tip(tipClipboard).
-		Options(allClipboards, func(v clipboardE) string { return v.String() }).SendResp() {
-		inst.setClipboard(next)
 	}
 }

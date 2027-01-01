@@ -1,7 +1,6 @@
 package videodecode
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -89,7 +88,7 @@ type Decoder struct {
 	index     uint64
 	onPicture func()
 	cancel    context.CancelFunc
-	diag      *tail
+	diag      *diagnostics
 	done      chan struct{}
 	// spare is a picture no caller has seen; only the reading goroutine
 	// touches it.
@@ -136,7 +135,7 @@ func Open(ctx context.Context, codec CodecE, w int, h int, opts Options) (inst *
 	inst = &Decoder{
 		w: w, h: h, stdin: stdin, cancel: cancel, onPicture: opts.OnPicture,
 		scratch: appendIvfHeader(nil, codec, w, h),
-		diag:    &tail{onFirst: func() { _ = stdin.Close() }},
+		diag:    &diagnostics{Tail: extbin.Tail{Max: diagnosticBytes}, onFirst: func() { _ = stdin.Close() }},
 		done:    make(chan struct{}),
 	}
 	cmd.Stderr = inst.diag
@@ -293,32 +292,19 @@ func Trial(ctx context.Context, codec CodecE, command CommandFunc) (err error) {
 	return nil
 }
 
-// tail keeps the last bytes of ffmpeg's error output, and calls onFirst when
+// diagnostics keeps the end of ffmpeg's error output, and calls onFirst when
 // there is any. ffmpeg says at once that a unit is damaged but leaves only
 // after its reader returns, which on a screen at rest waits for a unit nobody
 // sends; ending the input there lets it go.
-type tail struct {
+type diagnostics struct {
+	extbin.Tail
 	onFirst func()
-
-	mu  sync.Mutex
-	buf []byte
+	once    sync.Once
 }
 
-func (inst *tail) Write(p []byte) (n int, err error) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	if len(inst.buf) == 0 && len(p) > 0 && inst.onFirst != nil {
-		inst.onFirst()
+func (inst *diagnostics) Write(p []byte) (n int, err error) {
+	if len(p) > 0 {
+		inst.once.Do(inst.onFirst)
 	}
-	inst.buf = append(inst.buf, p...)
-	if over := len(inst.buf) - diagnosticBytes; over > 0 {
-		inst.buf = append(inst.buf[:0], inst.buf[over:]...)
-	}
-	return len(p), nil
-}
-
-func (inst *tail) String() (s string) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	return strings.TrimSpace(string(bytes.ToValidUTF8(inst.buf, []byte("?"))))
+	return inst.Tail.Write(p)
 }

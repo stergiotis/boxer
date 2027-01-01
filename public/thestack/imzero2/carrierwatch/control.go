@@ -12,9 +12,10 @@ import (
 const (
 	// maxQueued bounds what waits for a connection that does not take it.
 	maxQueued = 4096
-	// MaxPaste is the most text [Watcher.Paste] takes. The host's WebSocket
-	// ends a connection over a message of 16 MiB.
-	MaxPaste = 8 << 20
+	// MaxPaste is the most text [Watcher.Paste] takes. Nothing else gets
+	// through while it is sent, and the host leaves a viewer that does not
+	// answer a ping within five seconds.
+	MaxPaste = 1 << 20
 )
 
 // ErrBehind ends a connection that does not take the input as fast as it is
@@ -180,6 +181,28 @@ func (inst *Watcher) Paste(text string) (sent bool) {
 	}
 	return inst.queue(outgoing{control: &carrierclient.SessionControl{
 		Control: &carrierclient.SessionControl_Clipboard{Clipboard: &carrierclient.ClipboardData{Text: text}},
+	}})
+}
+
+// Resize asks the host to lay its screen out in width by height points at scale
+// pixels per point, for every viewer. Without control it does nothing and
+// returns false. The host bounds what it is asked for, and answers a change
+// with a new stream, whose size the status then has.
+func (inst *Watcher) Resize(width, height, scale float32) (sent bool) {
+	return inst.queue(outgoing{control: &carrierclient.SessionControl{
+		Control: &carrierclient.SessionControl_ViewportResize{ViewportResize: &carrierclient.ViewportResize{
+			LogicalWidth: width, LogicalHeight: height, PixelScale: scale,
+		}},
+	}})
+}
+
+// SetLane asks the host to send its screen as drawing commands or as video, to
+// every viewer. Without control it does nothing and returns false. A host that
+// follows answers with a new stream, whose lane Status.Mesh then has; one that
+// cannot, or does not know the request, does not answer.
+func (inst *Watcher) SetLane(meshes bool) (sent bool) {
+	return inst.queue(outgoing{control: &carrierclient.SessionControl{
+		Control: &carrierclient.SessionControl_SetLane{SetLane: &carrierclient.SetLane{Meshes: meshes}},
 	}})
 }
 

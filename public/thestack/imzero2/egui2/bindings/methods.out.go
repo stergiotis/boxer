@@ -2412,6 +2412,11 @@ func (inst MenuButtonFluid) KeepIter() iter.Seq[functional.NilIteratorValueType]
 		yield(functional.NilIteratorValue)
 	}
 }
+func (inst MeshScreenFluid) Send() {
+	r := inst.r
+
+	r.SendIntermediate()
+}
 func (inst ModalFluid) Send() {
 	r := inst.r
 

@@ -34,8 +34,11 @@ type ExecRequest struct {
 	// non-deterministic queries (now(), rand(), network funcs,
 	// mutable dictionaries).
 	Cacheable bool
-	// Settings is forwarded to the worker via SETTINGS k=v pairs.
-	// Reserved for future use; ignored by the M2 broker.
+	// Settings are ClickHouse settings for this statement, sent as SET
+	// statements ahead of it. The broker takes the execution bounds
+	// (max_threads, max_block_size, max_query_size, max_result_rows,
+	// max_execution_time, result_overflow_mode, readonly) and refuses the
+	// request for any other.
 	Settings map[string]string
 	// Params binds `{name:Type}` placeholders (ADR-0133 §SD2): the broker
 	// validates each name against the input-table identifier charset,

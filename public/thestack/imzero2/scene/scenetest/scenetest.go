@@ -182,8 +182,15 @@ func LaunchOn(t testing.TB, host Host, spec scene.Spec) (s *scene.Session) {
 		t.Fatalf("unable to build the imzero2 host: %v\n%s", b.err, b.out)
 	}
 	out := t.TempDir()
+	name := strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())
+	// The directory goes with the test, so a failure prints the log.
+	logHost := func() {
+		if b, e := os.ReadFile(filepath.Join(out, "logs", name+".host.log")); e == nil {
+			t.Logf("host log:\n%s", b)
+		}
+	}
 	s, err = scene.Launch(spec, scene.Options{
-		Name:       strings.NewReplacer("/", "-", " ", "-").Replace(t.Name()),
+		Name:       name,
 		OutDir:     out,
 		HostBinary: b.path,
 		RepoRoot:   b.host.ClientRoot,
@@ -197,14 +204,13 @@ func LaunchOn(t testing.TB, host Host, spec scene.Spec) (s *scene.Session) {
 		if errors.Is(err, scene.ErrNoHeadlessClient) {
 			t.Skip(err.Error())
 		}
+		logHost()
 		t.Fatalf("unable to launch the scene: %s", scene.PlainError(err))
 	}
 	t.Cleanup(func() {
 		_ = s.Close()
 		if t.Failed() {
-			if b, e := os.ReadFile(filepath.Join(out, "logs", s.Name()+".host.log")); e == nil {
-				t.Logf("host log:\n%s", b)
-			}
+			logHost()
 		}
 	})
 	return s
