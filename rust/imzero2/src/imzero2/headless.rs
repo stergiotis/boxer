@@ -35,7 +35,8 @@
 //!   `CaptureRequest` lands (ADR-0154 SD4) — the request names the file, the
 //!   host owns the directory — so a scripted driver needs this set even when it
 //!   wants no periodic dump at all (pair it with a large `DUMP_EVERY`).
-//! - `IMZERO2_HEADLESS_DUMP_EVERY` — dump every Nth frame (default 60).
+//! - `IMZERO2_HEADLESS_DUMP_EVERY` — dump every Nth frame (default 60). The
+//!   frames between are rasterized only when somebody else takes them.
 //! - `IMZERO2_HEADLESS_PIXELS_PER_POINT` — initial `HiDPI` scale of the
 //!   offscreen target (default 1.0). A connected viewer's reported
 //!   viewport + pixel scale (devicePixelRatio × zoom) take over via
@@ -66,15 +67,17 @@
 
 use crate::imzero2::appconfig::AppConfig;
 use crate::imzero2::apphost;
-use crate::imzero2::codeclane::{CodecLane, LaneProbe, VideoCodec};
+#[cfg(feature = "headless_raster")]
+use crate::imzero2::carrierhost::PixelPath;
+use crate::imzero2::carrierhost::{Cadence, CarrierHost, Geometry, IDLE_HEARTBEAT};
+use crate::imzero2::codeclane::CodecLane;
+#[cfg(feature = "headless_raster")]
+use crate::imzero2::codeclane::VideoCodec;
 #[cfg(feature = "headless_raster")]
 use crate::imzero2::encoderpipe::{EncoderSink, EncoderTarget};
 #[cfg(feature = "headless_raster")]
-use crate::imzero2::framesink::{self, FrameSink, NullSink, PngDumpSink};
-use crate::imzero2::inputmap::{self, InputTranslator};
+use crate::imzero2::framesink::{FrameSink, NullSink, PngDumpSink};
 use crate::imzero2::interpreter::InterpretError;
-use crate::imzero2::treemap;
-use crate::imzero2::wscarrier::{InputItem, WsCarrier};
 
 #[derive(thiserror::Error, Debug)]
 pub enum HeadlessError {
@@ -82,32 +85,40 @@ pub enum HeadlessError {
     Io(#[from] std::io::Error),
 }
 
-/// Env-var configuration of the headless host. See the module doc.
-struct HeadlessOpts {
-    fps: f32,
-    max_frames: u64,
+/// Env-var configuration of the headless host. See the module doc. Public so
+/// that a host with a renderer of its own reads the same variables the same
+/// way.
+pub struct HeadlessOpts {
+    pub fps: f32,
+    pub max_frames: u64,
     /// PNG-dump directory — raster only, so `headless_raster`.
     #[cfg(feature = "headless_raster")]
-    dump_dir: Option<std::path::PathBuf>,
+    pub dump_dir: Option<std::path::PathBuf>,
     #[cfg(feature = "headless_raster")]
-    dump_every: u64,
-    pixels_per_point: f32,
+    pub dump_every: u64,
+    pub pixels_per_point: f32,
     /// H.264 file-sink target — raster + encoder, so `headless_raster`.
     #[cfg(feature = "headless_raster")]
-    h264_out: Option<std::path::PathBuf>,
-    lane: CodecLane,
+    pub h264_out: Option<std::path::PathBuf>,
+    pub lane: CodecLane,
     /// WebSocket carrier bind address (e.g. "127.0.0.1:8089"); the viewer
     /// page is served on port+1. None = carrier disabled.
-    listen: Option<String>,
+    pub listen: Option<String>,
     /// When true, a viewport-close request (app-emitted `ViewportCommand::Close`)
     /// is logged and ignored rather than shutting the host down — so one viewer
     /// of a served deployment cannot terminate the shared host (ADR-0085). The
     /// `PeerClosed` shutdown path (the Go control exiting) is unaffected.
-    ignore_close: bool,
+    pub ignore_close: bool,
+}
+
+/// Whether this value of `IMZERO2_HEADLESS` selects the host without a window
+/// in a build that has one with a window too: `1` or `on`.
+pub fn is_selected_by(value: &str) -> bool {
+    value == "1" || value.eq_ignore_ascii_case("on")
 }
 
 impl HeadlessOpts {
-    fn from_env() -> Self {
+    pub fn from_env() -> Self {
         fn parse<T: std::str::FromStr>(name: &str, default: T) -> T {
             std::env::var(name).ok().and_then(|v| v.parse::<T>().ok()).unwrap_or(default)
         }
@@ -204,96 +215,6 @@ fn build_codec_lane() -> CodecLane {
         );
     }
     CodecLane::best(codec)
-}
-
-/// ADR-0088: combine the host-encode probe with the viewer's reported decode
-/// capabilities into the (codecId, flags) packing `fetchVideoCapabilities`
-/// hands to Go. codecId 0=H.264, 1=VP9, 2=AV1, 3=AV1 4:4:4, 4=mesh
-/// (ADR-0128); flags bit0=sw-encode, bit1=decode-supported, bit2=decode-smooth,
-/// bit3=decode-hardware, bit4=hw-encode, bits5-7=hardware-lane fail reason,
-/// bits8-10=software-lane fail reason (0=ok, see
-/// `codeclane::LaneProbe::reason_code`).
-///
-/// The mesh lane (ADR-0128) is not a probed video codec — it has no encoder,
-/// so it never appears in `host`. It is appended unconditionally (the lane is
-/// compiled in every current build; the M3 appliance build compiles *only* it),
-/// with no encode bits and decode-supported set iff the viewer reported a
-/// usable WebGL2 context — its sole decode requirement.
-fn build_video_caps(
-    host: &[(VideoCodec, LaneProbe, LaneProbe)],
-    decode: Option<&crate::imzero2::inputproto::DecodeCapabilities>,
-) -> Vec<(u8, u32)> {
-    let codec_id = |c: VideoCodec| match c {
-        VideoCodec::H264 => 0u8,
-        VideoCodec::Vp9 => 1,
-        VideoCodec::Av1 => 2,
-        VideoCodec::Av1Hi444 => 3,
-        // ADR-0128: never probed (no encoder) and not yet in the Go video
-        // dialog; selected via IMZERO2_HEADLESS_CODEC=mesh or setVideoPipeline.
-        VideoCodec::Mesh => 4,
-    };
-    let mut out: Vec<(u8, u32)> = host
-        .iter()
-        .map(|&(c, sw, hw)| {
-            let mut f = 0u32;
-            if sw.is_ok() {
-                f |= 1;
-            }
-            if hw.is_ok() {
-                f |= 16;
-            }
-            // bits 5-7: hardware-lane fail reason; bits 8-10: software-lane.
-            f |= ((hw.reason_code() as u32) & 0x7) << 5;
-            f |= ((sw.reason_code() as u32) & 0x7) << 8;
-            (codec_id(c), f)
-        })
-        .collect();
-    let mut webgl2 = false;
-    if let Some(dc) = decode {
-        webgl2 = dc.webgl2;
-        for cap in &dc.codecs {
-            let id = if cap.codec.starts_with("avc") {
-                0u8
-            } else if cap.codec.starts_with("vp9") || cap.codec.starts_with("vp09") {
-                1
-            } else if cap.codec.starts_with("av01.1") {
-                // AV1 High profile = 4:4:4 — must precede the generic av01 arm.
-                3
-            } else if cap.codec.starts_with("av1") || cap.codec.starts_with("av01") {
-                2
-            } else {
-                continue;
-            };
-            if let Some(entry) = out.iter_mut().find(|(cid, _)| *cid == id) {
-                if cap.supported {
-                    entry.1 |= 2;
-                }
-                if cap.smooth {
-                    entry.1 |= 4;
-                }
-                if cap.power_efficient {
-                    entry.1 |= 8;
-                }
-            }
-        }
-    }
-    // ADR-0128: append the mesh draw-stream lane (id 4). No encoder to probe,
-    // so no encode bits; decode-supported (bit1) iff the viewer has WebGL2.
-    // Unconditional here because the lane is always compiled today — M3's
-    // appliance build gates the video lanes instead, leaving this the only one.
-    out.push((4, if webgl2 { 2 } else { 0 }));
-    out
-}
-
-/// The codec for a viewer that asks for video: the one sent last, else the
-/// first this host encodes.
-fn video_codec_for_request(
-    last: Option<VideoCodec>,
-    host: &[(VideoCodec, LaneProbe, LaneProbe)],
-) -> Option<VideoCodec> {
-    last.or_else(|| {
-        host.iter().find(|(_, sw, hw)| sw.is_ok() || hw.is_ok()).map(|&(codec, _, _)| codec)
-    })
 }
 
 /// The rasterizer this build uses (`headless_soft`, CPU-rasterized via
@@ -446,112 +367,6 @@ fn close_requested(out: &egui::FullOutput) -> bool {
         .any(|vo| vo.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)))
 }
 
-/// Round up to the next even number — H.264 4:2:0 (the Phase 2 encoder)
-/// requires even frame dimensions; bake that in from the start so the
-/// dumped frames and the future encoded stream agree.
-/// Queue the SVG sidecar of a capture (ADR-0266 (proposed) §SD5) on the
-/// export plugin, which writes it from this pass's shapes in `on_end_pass` —
-/// the pass whose pixels the PNG is read back from. Returns the path it asked
-/// for, which [`capture_svg_written`] checks after the pass. The backdrop is
-/// the opaque black the raster is cleared to, so an uncovered region reads the
-/// same in both files. Fonts are embedded only when the request asks: a
-/// reader of the text does not need them, and they are most of the bytes.
-#[cfg(feature = "headless_raster")]
-fn queue_capture_svg(
-    export: &crate::imzero2::svgexport::ExportStateHandle,
-    dump_dir: Option<&std::path::Path>,
-    name: &str,
-    embed_fonts: bool,
-) -> Option<std::path::PathBuf> {
-    // No dump directory: the capture itself is refused below, with a warning.
-    let dir = dump_dir?;
-    let path = match framesink::capture_path(dir, name, "svg") {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::warn!(error=%e, name, "capture svg sidecar refused");
-            return None;
-        }
-    };
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        tracing::warn!(error=%e, dir=%dir.display(), "capture svg sidecar: no dump directory");
-        return None;
-    }
-    if let Ok(mut st) = export.lock() {
-        st.last_path = None;
-        st.last_result = None;
-    }
-    crate::imzero2::svgexport::request_export(
-        export,
-        path.clone(),
-        embed_fonts,
-        crate::imzero2::svgexport::ExportScope::Viewport,
-        Some(egui::Color32::BLACK),
-    );
-    Some(path)
-}
-
-/// Whether the export plugin wrote `path` during the pass just run. It is not
-/// when the app queued its own `ExportSvg` in the same pass — the slot holds
-/// one request and the later one wins — or when the export failed; either way
-/// the capture is acknowledged without an SVG and the client decides.
-#[cfg(feature = "headless_raster")]
-fn capture_svg_written(
-    export: &crate::imzero2::svgexport::ExportStateHandle,
-    path: &std::path::Path,
-) -> Option<String> {
-    let st = export.lock().ok()?;
-    match (&st.last_path, &st.last_result) {
-        (Some(p), Some(Ok(_))) if p == path => Some(path.to_string_lossy().into_owned()),
-        (Some(p), _) if p != path => {
-            tracing::warn!(
-                asked=%path.display(), written=%p.display(),
-                "capture svg sidecar displaced by the app's own export this pass"
-            );
-            None
-        }
-        (_, Some(Err(e))) => {
-            tracing::warn!(error=%e, path=%path.display(), "capture svg sidecar failed");
-            None
-        }
-        _ => {
-            tracing::warn!(path=%path.display(), "capture svg sidecar was not written");
-            None
-        }
-    }
-}
-
-fn even_up(v: u32) -> u32 {
-    v + (v & 1)
-}
-
-/// Render cadence of the headless host (ADR-0062 brought to ADR-0024's
-/// host). Initial mode comes from `IMZERO2_RENDER_CADENCE` — the same
-/// variable the Go-side decorator reads at startup — and can be switched
-/// at runtime per the wire's `SetCadence` message.
-///
-/// Continuous: fixed tick at the configured fps (the original behavior).
-/// Reactive: a pass runs when egui schedules a repaint (animations,
-/// caret blink, Go-side `RequestRepaint` opcodes), when wire activity
-/// arrives (input, resize, connect), or at a 1 s idle heartbeat —
-/// whichever is soonest, floored by the fps cap. A runtime switch (the
-/// viewer's toggle) reaches the Go decorator too, closing the loop that
-/// would otherwise defeat it: the host echoes the active cadence in the
-/// fetchVideoStreamInfo telemetry and the decorator reads it back (Go's
-/// videooutput.State.HostReactive) to drop its per-frame immediate
-/// repaint. The switch settles a frame or two later, once that telemetry
-/// has round-tripped. While no viewer is connected the decorator falls
-/// back to the launch-time `IMZERO2_RENDER_CADENCE`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Cadence {
-    Continuous,
-    Reactive,
-}
-
-/// Idle repaint cadence in reactive mode: the only path by which
-/// Go-side data changes surface when egui itself is idle (mirrors the
-/// desktop host's heartbeat).
-const IDLE_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(1);
-
 /// Sleep until `deadline`, returning early — but never before
 /// `min_next` (the fps cap) — when the carrier signals activity.
 /// Pending wake tokens are drained so a burst counts once.
@@ -581,43 +396,20 @@ fn sleep_until_or_wake(
     }
 }
 
-/// Validate and clamp a viewer resize request into applicable physical
-/// geometry. Returns None when the request is invalid or changes nothing.
-fn clamp_resize(
-    req: &crate::imzero2::inputproto::ViewportResize,
-    max_texture_side: usize,
-    cur_w: u32,
-    cur_h: u32,
-    cur_ppp: f32,
-) -> Option<(u32, u32, f32)> {
-    if !(req.logical_width.is_finite()
-        && req.logical_height.is_finite()
-        && req.pixel_scale.is_finite())
-    {
-        return None;
-    }
-    let ppp = req.pixel_scale.clamp(0.25, 4.0);
-    let max_side = (max_texture_side as u32).min(8192);
-    let w = even_up(((req.logical_width.max(1.0) * ppp).round() as u32).clamp(16, max_side));
-    let h = even_up(((req.logical_height.max(1.0) * ppp).round() as u32).clamp(16, max_side));
-    if w == cur_w && h == cur_h && (ppp - cur_ppp).abs() < 0.001 {
-        return None;
-    }
-    Some((w, h, ppp))
-}
-
 pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
     let opts = HeadlessOpts::from_env();
     // Initial geometry only: a connected viewer's reported viewport and
     // pixel scale take over via ViewportResize (clamped per tick below).
-    let mut ppp = opts.pixels_per_point;
-    let mut width_px = even_up(((config.initial_main_window_width * ppp).round() as u32).max(2));
-    let mut height_px = even_up(((config.initial_main_window_height * ppp).round() as u32).max(2));
+    let mut geometry = Geometry::of_points(
+        config.initial_main_window_width,
+        config.initial_main_window_height,
+        opts.pixels_per_point,
+    );
     tracing::info!(
         args = ?config,
-        width_px,
-        height_px,
-        pixels_per_point = ppp,
+        width_px = geometry.width_px,
+        height_px = geometry.height_px,
+        pixels_per_point = geometry.pixels_per_point,
         fps = opts.fps,
         max_frames = opts.max_frames,
         "headless host up and running (ADR-0024 Phase 1)"
@@ -627,7 +419,11 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
     // The lean (ADR-0128 SD6) build has none: it tessellates and serializes
     // the mesh lane instead.
     #[cfg(feature = "headless_raster")]
-    let mut raster = Raster::new(width_px, height_px, ppp)?;
+    let mut raster = Raster::new(
+        geometry.width_px,
+        geometry.height_px,
+        geometry.pixels_per_point,
+    )?;
     #[cfg(not(feature = "headless_raster"))]
     tracing::info!(
         "mesh-only appliance host (no-raster build, ADR-0128 SD6): the draw-stream lane is the only \
@@ -651,11 +447,7 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
     fffi.set_capture_raster(Box::new(
         crate::imzero2::captureraster::SoftCaptureRaster::default(),
     ));
-    let mut cadence = if reactive {
-        Cadence::Reactive
-    } else {
-        Cadence::Continuous
-    };
+    let mut cadence = Cadence::from_reactive(reactive);
     tracing::info!(
         ?cadence,
         "render cadence (IMZERO2_RENDER_CADENCE; runtime-switchable via the wire)"
@@ -663,7 +455,7 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
 
     // Pixel sinks (PNG dump, H.264 file) — raster, so full build only.
     #[cfg(feature = "headless_raster")]
-    let mut sinks: Vec<Box<dyn FrameSink>> = Vec::new();
+    let mut sinks: Vec<Box<dyn FrameSink + Send>> = Vec::new();
     #[cfg(feature = "headless_raster")]
     if let Some(dir) = &opts.dump_dir {
         sinks.push(Box::new(PngDumpSink::new(dir.clone(), opts.dump_every)?));
@@ -671,8 +463,8 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
     #[cfg(feature = "headless_raster")]
     if let Some(out) = &opts.h264_out {
         sinks.push(Box::new(EncoderSink::new(
-            width_px,
-            height_px,
+            geometry.width_px,
+            geometry.height_px,
             opts.fps,
             opts.lane.clone(),
             EncoderTarget::File(out.clone()),
@@ -683,55 +475,26 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
     // the channel never disconnects.
     let (waker_tx, waker_rx) = std::sync::mpsc::channel::<()>();
     let _waker_keepalive = waker_tx.clone();
-    // The WebSocket carrier (ADR-0024 Phases 4–5) owns the per-connection
-    // encoder so the stream starts at an IDR for every viewer and nothing
-    // is encoded while nobody watches.
-    let mut carrier: Option<WsCarrier> = match &opts.listen {
-        Some(listen) => Some(WsCarrier::start(
+    // The WebSocket carrier (ADR-0024 Phases 4–5), with what this host keeps
+    // for it between passes. Starting it probes what the host encodes.
+    let mut carrier: Option<CarrierHost> = match &opts.listen {
+        Some(listen) => Some(CarrierHost::start(
             listen,
-            width_px,
-            height_px,
-            ppp,
-            cadence as u32,
+            geometry,
+            cadence,
             opts.fps,
             opts.lane.clone(),
             waker_tx,
         )?),
         None => None,
     };
-    // SD5: probe which codecs this host can actually encode (a real
-    // probe-encode, not a listing — catches VAAPI ENOSYS). Fed to the Go
-    // control via fetchVideoCapabilities so unavailable codecs aren't offered.
-    // Only worth running when a viewer can connect: the probe is a handful of
-    // ffmpeg trial-encodes and its result is consumed solely on the connected-
-    // carrier path below, so with no carrier it is pure startup cost (L2). The
-    // lean build has no encoder at all — the probe is compiled out and the caps
-    // stay empty, so `build_video_caps` offers only the mesh lane (ADR-0128).
-    #[cfg(feature = "headless_raster")]
-    let host_encode_caps = if carrier.is_some() {
-        let caps = crate::imzero2::codeclane::probe_host_encode();
-        // A viewer can switch codecs at runtime; choose each codec's lane now,
-        // off the render thread, so the switch does not probe on it.
-        crate::imzero2::codeclane::warm_best_lanes();
-        tracing::info!(
-            encode = ?caps.iter().map(|(c, sw, hw)| format!("{}:sw={:?}hw={:?}", c.as_str(), sw, hw)).collect::<Vec<_>>(),
-            "host video-encode probe"
-        );
-        caps
-    } else {
-        Vec::new()
-    };
-    #[cfg(not(feature = "headless_raster"))]
-    let host_encode_caps: Vec<(VideoCodec, LaneProbe, LaneProbe)> = Vec::new();
-    // Wire-bitrate EMA state (ADR-0088 telemetry), updated ~4×/s from the
-    // carrier's cumulative byte counter.
-    let mut bitrate_prev_bytes = 0u64;
-    let mut bitrate_prev_inst = std::time::Instant::now();
-    let mut bitrate_kbps = 0u64;
     #[cfg(feature = "headless_raster")]
     if sinks.is_empty() && carrier.is_none() {
         sinks.push(Box::new(NullSink));
     }
+    // Who takes a pass's pixels, and the capture a client asked of it.
+    #[cfg(feature = "headless_raster")]
+    let mut pixels = PixelPath::new(sinks, opts.dump_dir.clone(), fffi.export_state.clone());
 
     let frame_dt = std::time::Duration::from_secs_f32(1.0 / opts.fps);
     let start = std::time::Instant::now();
@@ -744,25 +507,11 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
     // Latch so an app that re-emits ViewportCommand::Close every frame under
     // `ignore_close` logs once, not once per frame.
     let mut warned_ignore_close = false;
-    // ADR-0154 SD1: mirrors egui's own AccessKit flag so the toggle is only
-    // written when it actually changes.
-    let mut accesskit_on = false;
     #[cfg(feature = "headless_raster")]
     let mut bgra_frame: Vec<u8> = Vec::new();
     #[cfg(feature = "headless_raster")]
     let mut raster_stats = RasterStats::from_env();
-    let mut translator = InputTranslator::default();
-    let mut wire_input: Vec<InputItem> = Vec::new();
     let mut egui_events: Vec<egui::Event> = Vec::new();
-    let mut screen_rect = egui::Rect::from_min_size(
-        egui::Pos2::ZERO,
-        egui::vec2(width_px as f32 / ppp, height_px as f32 / ppp),
-    );
-
-    // Draw-stream lane (ADR-0128 SD3): the callback sentinel warns once —
-    // content the mesh lane cannot carry; the M4 fallback policy will switch
-    // codecs instead.
-    let mut warned_mesh_callback = false;
 
     loop {
         match cadence {
@@ -801,195 +550,66 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
 
         // Runtime cadence switch (wire SetCadence — the viewer's toggle).
         if let Some(c) = &mut carrier
-            && let Some(req) = c.take_cadence()
+            && let Some(new) = c.take_cadence(cadence)
         {
-            let new = if req == 1 {
-                Cadence::Reactive
-            } else {
-                Cadence::Continuous
-            };
-            if new != cadence {
-                cadence = new;
-                c.set_hello_cadence(cadence as u32);
-                next_deadline = std::time::Instant::now();
-                tracing::info!(?cadence, "render cadence switched at runtime");
-            }
+            cadence = new;
+            next_deadline = std::time::Instant::now();
         }
 
         // Lane switch (wire SetLane — a viewer that shows either).
         if let Some(c) = &mut carrier
-            && let Some(meshes) = c.take_lane_request()
+            && c.take_lane()
         {
-            let codec = if meshes {
-                Some(VideoCodec::Mesh)
-            } else {
-                video_codec_for_request(c.last_video_codec(), &host_encode_caps)
-            };
-            if let Some(codec) = codec {
-                c.set_video_codec(codec);
-                next_deadline = std::time::Instant::now();
-            } else {
-                tracing::warn!("a viewer asked for video, which this host cannot encode");
-            }
+            next_deadline = std::time::Instant::now();
         }
 
         // Viewport resize: apply the viewer's reported geometry — rebuild
-        // the offscreen target, update egui's scale, re-announce the hello
-        // and restart the encoder (fresh SPS/PPS + IDR at the new size).
+        // the offscreen target and update egui's scale; the carrier has
+        // re-announced the hello and restarted the encoder.
         if let Some(c) = &mut carrier
-            && let Some(req) = c.take_resize()
-            && let Some((nw, nh, nppp)) =
-                clamp_resize(&req, max_texture_side, width_px, height_px, ppp)
+            && let Some(new) = c.take_resize(max_texture_side, geometry)
         {
             // A pixel build re-sizes its target; the lean build only
             // tracks geometry (mesh coords cross in points).
             #[cfg(feature = "headless_raster")]
-            raster.resize(nw, nh, nppp);
-            width_px = nw;
-            height_px = nh;
-            ppp = nppp;
-            screen_rect = egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(nw as f32 / nppp, nh as f32 / nppp),
-            );
-            c.apply_geometry(nw, nh, nppp);
-            tracing::info!(
-                width_px = nw,
-                height_px = nh,
-                pixels_per_point = nppp,
-                "viewport resize applied"
-            );
+            raster.resize(new.width_px, new.height_px, new.pixels_per_point);
+            geometry = new;
         }
 
-        // Remote input (ADR-0024 SD8): drain the input owner's items from the
-        // carrier and translate at the host edge; the interpreter sees
-        // ordinary egui events.
+        // Remote input (ADR-0024 SD8), translated at the host edge; the
+        // interpreter sees ordinary egui events.
         egui_events.clear();
         if let Some(c) = &mut carrier {
-            wire_input.clear();
-            // An owner change — admission, takeover, disconnect,
-            // auto-promotion — cancels the previous owner's held keys,
-            // buttons and modifiers *before* anything the new owner sent is
-            // translated (ADR-0242 SD2). A press that crossed the wire under
-            // the old owner must not complete as a click under the new one,
-            // and the carrier reports this rather than the browser, so a
-            // device that vanished without an unload message is covered.
-            if c.drain_input(&mut wire_input) {
-                // The focus interval ends with its owner: a `Focus(false)`
-                // latched by the departed connection would otherwise leave a
-                // new owner that never reports focus — an agent driver, or the
-                // old viewer page ADR-0242's Migration allows — permanently
-                // unfocused, with keyboard input silently dead.
-                translator.reset_focus();
-                translator.cancel(&mut egui_events);
-            }
-            for item in wire_input.drain(..) {
-                match item {
-                    InputItem::Event(ev) => translator.translate(ev, &mut egui_events),
-                    // Clipboard paste from the active session (ADR-0082 SD6):
-                    // the viewer read its clipboard on a paste gesture and sent
-                    // the text; inject it as the egui paste event the
-                    // interpreter expects. It is consumed at its arrival
-                    // position, so a focus loss that preceded it drops it here
-                    // instead of the text landing on a surface the viewer has
-                    // already left.
-                    InputItem::Paste(text) => {
-                        if translator.focused() {
-                            egui_events.push(egui::Event::Paste(text));
-                        } else {
-                            tracing::debug!(
-                                "dropping paste — the remote input surface is not focused"
-                            );
-                        }
-                    }
-                }
-            }
+            c.take_input(&mut egui_events);
         }
 
         let mut raw_input = egui::RawInput {
-            screen_rect: Some(screen_rect),
+            screen_rect: Some(geometry.screen_rect()),
             max_texture_side: Some(max_texture_side),
             time: Some(start.elapsed().as_secs_f64()),
             predicted_dt: frame_dt.as_secs_f32(),
-            // ADR-0242 SD2: focus is an ordered input event, so the translator
-            // holds it. It defaults to focused, which is what a host with no
-            // carrier (local, screenshot, test driver) keeps reporting.
-            focused: translator.focused(),
+            // ADR-0242 SD2: focus is an ordered input event, so the carrier's
+            // translator holds it. A host with no carrier (local, screenshot,
+            // test driver) is focused.
+            focused: carrier.as_ref().is_none_or(|c| c.focused()),
             events: std::mem::take(&mut egui_events),
             ..Default::default()
         };
         raw_input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point =
-            Some(ppp);
+            Some(geometry.pixels_per_point);
 
         let mut shutdown = false;
-        // ADR-0154 SD1: AccessKit generation is a runtime toggle and the tree
-        // is built *during* a pass, so the decision has to be made before
-        // `run_ui` below. Off by default and switched on only while someone is
-        // asking, so a host nobody drives never pays for it — which is the
-        // whole reason this is request/response and not a subscription.
-        let tree_wanted = carrier.as_ref().is_some_and(|c| c.tree_wanted());
-        if tree_wanted != accesskit_on {
-            if tree_wanted {
-                ctx.enable_accesskit();
-            } else {
-                ctx.disable_accesskit();
-            }
-            accesskit_on = tree_wanted;
-            tracing::debug!(enabled = tree_wanted, "accesskit generation toggled");
-        }
-        // ADR-0088: publish current video-pipeline capabilities for the Go
-        // control to fetch while it builds this frame (must precede dispatch).
-        if let Some(c) = &carrier {
-            // Publish capabilities + stream geometry only while a viewer is
-            // connected, so the Go control self-hides when there is no sink.
-            if c.connected() {
-                fffi.set_video_capabilities(&build_video_caps(
-                    &host_encode_caps,
-                    c.decode_caps().as_ref(),
-                ));
-                let (bytes_sent, frames_sent, frames_decoded, frames_dropped) = c.stats();
-                let now = std::time::Instant::now();
-                let dt = now.duration_since(bitrate_prev_inst).as_secs_f64();
-                if dt >= 0.25 {
-                    let inst = (bytes_sent.saturating_sub(bitrate_prev_bytes) as f64 * 8.0
-                        / dt
-                        / 1000.0) as u64;
-                    bitrate_kbps = (bitrate_kbps * 3 + inst) / 4; // EMA, ~250 ms window
-                    bitrate_prev_bytes = bytes_sent;
-                    bitrate_prev_inst = now;
-                }
-                fffi.set_video_stream_info(&[
-                    width_px as u64,
-                    height_px as u64,
-                    opts.fps as u64,
-                    cadence as u64,
-                    bitrate_kbps,
-                    frames_sent,
-                    frames_dropped,
-                    frames_sent.saturating_sub(frames_decoded),
-                    // The lane served, not the one requested: a degraded
-                    // host reports mesh here (videooutput's label).
-                    c.video_codec().as_u8() as u64,
-                ]);
-            } else {
-                fffi.set_video_capabilities(&[]);
-                fffi.set_video_stream_info(&[]);
-            }
+        // The accessibility tree is switched on while someone asks for it, and
+        // the Go control is told what video this host and its viewer can do:
+        // both before `run_ui` below, whose dispatch reads them.
+        if let Some(c) = &mut carrier {
+            c.before_pass(&ctx, &mut fffi, geometry, cadence);
         }
         // ADR-0154 SD4: a capture request is taken before the pass, so that an
         // SVG sidecar (ADR-0266 (proposed) §SD5) can be queued for the export
         // plugin to write from the same pass the PNG below rasterizes.
         #[cfg(feature = "headless_raster")]
-        let capture = carrier.as_ref().and_then(|c| c.take_capture_request());
-        #[cfg(feature = "headless_raster")]
-        let capture_svg = capture.as_ref().filter(|r| r.svg).and_then(|r| {
-            queue_capture_svg(
-                &fffi.export_state,
-                opts.dump_dir.as_deref(),
-                &r.name,
-                r.svg_fonts,
-            )
-        });
+        pixels.take_capture(carrier.as_ref());
         // Mirrors eframe 0.34's epi_integration: `run_ui(raw_input, |ui| {
         // app.logic(ui.ctx(), ..) })` — the interpreter dispatches against
         // the live pass exactly as it does under the desktop host.
@@ -1031,36 +651,11 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
             .map(|v| v.repaint_delay)
             .unwrap_or(std::time::Duration::ZERO);
 
-        // Clipboard copy from the host toward the active session (ADR-0082
-        // SD6): the interpreter's CopyTextToClipboard opcode pushes an egui
-        // OutputCommand::CopyText, dropped until now. Borrow ends before `out`
-        // is consumed by the render/readback below. Only the active session
-        // syncs (enforced in the carrier).
-        //
-        // Mouse cursor shape rides the same drain (ADR-0024 Update
-        // 2026-07-28). egui resolves one `CursorIcon` per pass and never draws
-        // a pointer into its output — under the desktop host `egui-winit`
-        // applies it to the window; here the browser's own pointer is the only
-        // cursor there is, so the shape has to cross the wire for the viewer to
-        // set `canvas.style.cursor`. Sent unconditionally: the carrier holds
-        // the change-detection, since the memo has to survive a role handoff.
-        // `cursor_icon` is `Copy`, so this coexists with the `commands` borrow.
+        // What the pass resolved that a viewer cannot see in the pixels: text
+        // copied to the clipboard (ADR-0082 SD6), the cursor shape (ADR-0024
+        // Update 2026-07-28) and the accessibility tree (ADR-0154 SD1).
         if let Some(c) = &mut carrier {
-            for cmd in &out.platform_output.commands {
-                if let egui::OutputCommand::CopyText(text) = cmd
-                    && !text.is_empty()
-                {
-                    c.send_clipboard_to_active(text.clone());
-                }
-            }
-            c.send_cursor_to_active(inputmap::cursor_shape_code(out.platform_output.cursor_icon));
-            // ADR-0154 SD1: the accessibility tree rides the same drain as the
-            // cursor — it is the other thing egui resolves per pass that a
-            // remote client cannot see in the pixels. Present only while
-            // generation is on, i.e. only when someone asked.
-            if let Some(update) = &out.platform_output.accesskit_update {
-                c.send_tree_to_active(treemap::snapshot(update, frame_idx));
-            }
+            c.after_pass(&out.platform_output, frame_idx);
         }
 
         // ADR-0088: apply a runtime codec switch the Go control requested
@@ -1068,51 +663,25 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
         if let Some(req) = fffi.take_video_pipeline_request()
             && let Some(c) = &mut carrier
         {
-            c.set_video_codec(VideoCodec::from_u8(req));
+            c.switch_codec(req);
             next_deadline = std::time::Instant::now();
         }
-        // Draw-stream lane (ADR-0128): mirror texture deltas every frame —
-        // cheap when empty, and a later runtime switch to the mesh lane must
-        // find the complete store for joiner bootstrap. While the lane is
-        // active, serialize this frame's tessellation and broadcast it in
-        // place of rasterizing; `mesh_reap` covers the no-viewer transition.
+        // Draw-stream lane (ADR-0128): texture deltas are mirrored every
+        // frame; while the lane is active, this frame's tessellation is
+        // serialized and broadcast in place of rasterizing.
         if let Some(c) = &mut carrier {
-            c.ingest_textures(&out.textures_delta);
-            if c.is_mesh() {
-                if c.connected() {
-                    let clipped = ctx.tessellate(out.shapes.clone(), out.pixels_per_point);
-                    let frame = crate::imzero2::meshlane::serialize(&clipped, out.pixels_per_point);
-                    if frame.callbacks > 0 && !warned_mesh_callback {
-                        warned_mesh_callback = true;
-                        tracing::warn!(
-                            callbacks = frame.callbacks,
-                            "paint callbacks under the mesh lane are dropped (ADR-0128 SD3) — use a video codec for this content"
-                        );
-                    }
-                    c.on_meshes(
-                        out.pixels_per_point,
-                        width_px as f32,
-                        height_px as f32,
-                        &frame,
-                    );
-                } else {
-                    c.mesh_reap();
-                }
-            }
-            c.finish_texture_frame();
+            c.draw_stream(&out.textures_delta, geometry, out.pixels_per_point, || {
+                ctx.tessellate(out.shapes.clone(), out.pixels_per_point)
+            });
         }
         // Pixel path — full build only. The lean build already emitted this
         // frame on the mesh lane above (or has no viewer), and has no GPU to
         // rasterize with, so it does nothing here.
         #[cfg(feature = "headless_raster")]
         {
-            // ADR-0154 SD4: a capture request forces the pixel path for this
-            // frame even when nothing else consumes pixels — an idle host with
-            // no viewer is exactly the case a scripted capture runs in.
-            let need_pixels = !sinks.is_empty()
-                || capture.is_some()
-                || carrier.as_ref().map(|c| c.connected() && c.wants_pixels()).unwrap_or(false);
-            if need_pixels {
+            // A sink that takes this frame, a capture (ADR-0154 SD4) or a
+            // viewer on a video lane: else the pass is not rasterized.
+            if pixels.wants(carrier.as_ref(), frame_idx) {
                 let t_tess = raster_stats.start();
                 let clipped = ctx.tessellate(out.shapes, out.pixels_per_point);
                 raster_stats.record_tessellate(t_tess, &clipped);
@@ -1123,58 +692,27 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
                 // that a dropped TexturesDelta is empty.
                 out.textures_delta.clear();
                 rendered?;
+                let (width_px, height_px) = (geometry.width_px, geometry.height_px);
                 raster_stats.record(t_raster, width_px, height_px);
-                for sink in &mut sinks {
-                    sink.on_frame(&bgra_frame, width_px, height_px, frame_idx);
-                }
-                if let (Some(req), Some(c)) = (capture, carrier.as_ref()) {
-                    let name = req.name;
-                    if let Some(dir) = opts.dump_dir.as_deref() {
-                        match framesink::capture_named(dir, &name, &bgra_frame, width_px, height_px)
-                        {
-                            Ok(path) => {
-                                let svg_path = capture_svg
-                                    .as_deref()
-                                    .and_then(|p| capture_svg_written(&fffi.export_state, p))
-                                    .unwrap_or_default();
-                                tracing::info!(path=%path.display(), svg_path, frame_idx, "capture written");
-                                c.send_capture_done(crate::imzero2::inputproto::CaptureDone {
-                                    path: path.to_string_lossy().into_owned(),
-                                    width: width_px,
-                                    height: height_px,
-                                    frame_index: frame_idx,
-                                    svg_path,
-                                });
-                            }
-                            // No ack on failure: the client is waiting for
-                            // one, and a silent timeout there is a better
-                            // signal than a "done" naming a file that is
-                            // not on disk.
-                            Err(e) => {
-                                tracing::warn!(error=%e, name, "capture request failed");
-                            }
-                        }
-                    } else {
-                        tracing::warn!(
-                            name,
-                            "capture requested but IMZERO2_HEADLESS_DUMP_DIR is unset — ignoring"
-                        );
-                    }
-                }
-                if let Some(c) = &mut carrier {
-                    c.on_frame(&bgra_frame, width_px, height_px, frame_idx);
-                }
+                pixels.frame(
+                    carrier.as_mut(),
+                    &bgra_frame,
+                    width_px,
+                    height_px,
+                    frame_idx,
+                );
             } else {
                 // Nobody consumes pixels: skip tessellation, the render pass
                 // and the readback, but keep the renderer's texture state
-                // current. The empty on_frame lets the carrier reap a
-                // just-disconnected session's encoder promptly (a race to
-                // connected here only feeds a zero-length frame, which the
-                // encoder ignores).
+                // current, and let the carrier reap a just-disconnected
+                // session's encoder.
                 raster.apply_textures_only(&out.textures_delta);
-                if let Some(c) = &mut carrier {
-                    c.on_frame(&[], width_px, height_px, frame_idx);
-                }
+                pixels.no_frame(
+                    carrier.as_mut(),
+                    geometry.width_px,
+                    geometry.height_px,
+                    frame_idx,
+                );
             }
         }
         // Every consumer above has read the deltas by reference. The lean
@@ -1194,7 +732,7 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
         }
     }
     #[cfg(feature = "headless_raster")]
-    raster_stats.report(width_px, height_px);
+    raster_stats.report(geometry.width_px, geometry.height_px);
     tracing::info!(
         frames = frame_idx,
         elapsed_s = start.elapsed().as_secs_f64(),
@@ -1205,56 +743,16 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::imzero2::inputproto::DecodeCapabilities;
+    use super::is_selected_by;
 
     #[test]
-    fn a_request_for_video_gets_the_last_codec_or_one_that_encodes() {
-        let host = [
-            (VideoCodec::H264, LaneProbe::NotBuilt, LaneProbe::NoDevice),
-            (VideoCodec::Vp9, LaneProbe::Ok, LaneProbe::NoDevice),
-        ];
-        assert_eq!(video_codec_for_request(Some(VideoCodec::Av1), &host), Some(VideoCodec::Av1));
-        assert_eq!(video_codec_for_request(None, &host), Some(VideoCodec::Vp9));
-        assert_eq!(video_codec_for_request(None, &host[..1]), None);
-        assert_eq!(video_codec_for_request(None, &[]), None);
-    }
-
-    // ADR-0128: build_video_caps appends the mesh lane (id 4) even though it
-    // never appears in the host-encode probe. It carries no encode bits
-    // (bit0 sw / bit4 hw stay clear) and its decode-supported bit (bit1)
-    // tracks the viewer's WebGL2 signal — mesh's sole decode requirement.
-    #[test]
-    fn build_video_caps_appends_mesh_gated_on_webgl2() {
-        const ENCODE_BITS: u32 = 0b1_0001; // bit0 sw-encode | bit4 hw-encode
-        const DECODE_SUPPORTED: u32 = 0b10; // bit1
-        let host = [(VideoCodec::H264, LaneProbe::Ok, LaneProbe::Ok)];
-
-        // No decode caps yet: mesh is still offered structurally, but with
-        // nothing set — no encoder is ever advertised, decode not yet known.
-        let mesh = |caps: &[(u8, u32)]| caps.iter().find(|(id, _)| *id == 4).map(|&(_, f)| f);
-        let f = mesh(&build_video_caps(&host, None)).expect("mesh id 4 present");
-        assert_eq!(f & (ENCODE_BITS | DECODE_SUPPORTED), 0);
-
-        // WebGL2 present → decode-supported; still never an encoder.
-        let dc = DecodeCapabilities {
-            webgl2: true,
-            ..Default::default()
-        };
-        let f = mesh(&build_video_caps(&host, Some(&dc))).unwrap();
-        assert_eq!(
-            f & DECODE_SUPPORTED,
-            DECODE_SUPPORTED,
-            "WebGL2 → mesh decodable"
-        );
-        assert_eq!(f & ENCODE_BITS, 0, "mesh never advertises an encoder");
-
-        // WebGL2 absent → not decodable (viewer would black-screen on switch).
-        let dc = DecodeCapabilities {
-            webgl2: false,
-            ..Default::default()
-        };
-        let f = mesh(&build_video_caps(&host, Some(&dc))).unwrap();
-        assert_eq!(f & DECODE_SUPPORTED, 0, "no WebGL2 → mesh not decodable");
+    fn the_host_without_a_window_is_selected_by_1_or_on() {
+        assert!(is_selected_by("1"));
+        assert!(is_selected_by("on"));
+        assert!(is_selected_by("On"));
+        assert!(!is_selected_by(""));
+        assert!(!is_selected_by("0"));
+        assert!(!is_selected_by("off"));
+        assert!(!is_selected_by("true"));
     }
 }

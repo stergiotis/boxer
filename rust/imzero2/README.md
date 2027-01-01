@@ -229,6 +229,7 @@ their variables ask for them; `profile.sh` runs it, and so does `hmi.sh` when
 | `src/imzero2/app.rs`, `entry.rs` | Desktop host (eframe) |
 | `src/imzero2/apphost.rs` | Host-independent init (fonts, style, single-pass pin) |
 | `src/imzero2/headless.rs` | Headless host loop (offscreen render + readback) |
+| `src/imzero2/carrierhost.rs` | What a host does with its carrier around each pass, for any host loop |
 | `src/imzero2/encoderpipe.rs` | ffmpeg subprocess + access-unit framing |
 | `src/imzero2/wscarrier.rs` | WebSocket carrier + embedded viewer serving |
 | `src/imzero2/viewer/index.html` | Browser viewer (WebCodecs + input capture) |

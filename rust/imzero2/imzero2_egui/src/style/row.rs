@@ -388,8 +388,8 @@ mod tests {
         out
     }
 
-    /// What is drawn after the button, by name.
-    type Case<'a> = (&'static str, &'a dyn Fn(&mut Ui) -> Rect);
+    /// What a test lays out after a button, and what it is called in a failure.
+    type Case<'a> = (&'a str, &'a dyn Fn(&mut Ui) -> Rect);
 
     #[test]
     fn a_scope_and_a_badge_move_to_the_next_line_whole() {

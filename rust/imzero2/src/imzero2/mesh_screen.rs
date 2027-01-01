@@ -187,11 +187,10 @@ impl Screen {
         if full_w.max(full_h) > ctx.input(|i| i.max_texture_side) {
             return None;
         }
-        let pixels = m
-            .0
-            .chunks_exact(4)
-            .map(|p| Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]))
-            .collect();
+        let pixels =
+            m.0.chunks_exact(4)
+                .map(|p| Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]))
+                .collect();
         let image = ColorImage::new([w, h], pixels);
         let whole = (w, h) == (full_w, full_h);
         match self.textures.get_mut(&key) {
@@ -288,7 +287,12 @@ impl MeshScreens {
                 if screen.apply(ctx, id, data).is_some() {
                     screen.revision = revision;
                 } else {
-                    tracing::warn!(id, base, revision, "mesh_screen: an update does not hold together");
+                    tracing::warn!(
+                        id,
+                        base,
+                        revision,
+                        "mesh_screen: an update does not hold together"
+                    );
                     *screen = Screen::default();
                     starved = true;
                 }
