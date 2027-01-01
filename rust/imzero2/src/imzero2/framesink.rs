@@ -6,6 +6,11 @@
 //! carry them to a remote viewer ([`crate::imzero2::wscarrier::WsCarrier`]).
 
 pub trait FrameSink {
+    /// Whether the sink takes the frame with this index. A host asks before
+    /// it puts a pass into pixels, and does not when nobody takes them.
+    fn wants(&self, _frame_idx: u64) -> bool {
+        true
+    }
     fn on_frame(&mut self, bgra: &[u8], width: u32, height: u32, frame_idx: u64);
 }
 
@@ -35,8 +40,12 @@ impl PngDumpSink {
 }
 
 impl FrameSink for PngDumpSink {
+    fn wants(&self, frame_idx: u64) -> bool {
+        frame_idx.is_multiple_of(self.every)
+    }
+
     fn on_frame(&mut self, bgra: &[u8], width: u32, height: u32, frame_idx: u64) {
-        if !frame_idx.is_multiple_of(self.every) {
+        if !self.wants(frame_idx) {
             return;
         }
         self.rgba.clear();

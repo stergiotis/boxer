@@ -110,8 +110,7 @@ fn run_imzero2(cfg: imzero2::appconfig::AppConfig) -> Result<(), Box<dyn std::er
     #[cfg(feature = "headless")]
     {
         let env_pick = std::env::var("IMZERO2_HEADLESS")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("on"))
-            .unwrap_or(false);
+            .is_ok_and(|v| imzero2::imzero2::headless::is_selected_by(&v));
         if env_pick || !cfg!(feature = "desktop") {
             return imzero2::run_imzero2_headless_loop(cfg).map_err(Into::into);
         }

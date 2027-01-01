@@ -35,7 +35,8 @@
 //!   `CaptureRequest` lands (ADR-0154 SD4) — the request names the file, the
 //!   host owns the directory — so a scripted driver needs this set even when it
 //!   wants no periodic dump at all (pair it with a large `DUMP_EVERY`).
-//! - `IMZERO2_HEADLESS_DUMP_EVERY` — dump every Nth frame (default 60).
+//! - `IMZERO2_HEADLESS_DUMP_EVERY` — dump every Nth frame (default 60). The
+//!   frames between are rasterized only when somebody else takes them.
 //! - `IMZERO2_HEADLESS_PIXELS_PER_POINT` — initial `HiDPI` scale of the
 //!   offscreen target (default 1.0). A connected viewer's reported
 //!   viewport + pixel scale (devicePixelRatio × zoom) take over via
@@ -67,7 +68,7 @@
 use crate::imzero2::appconfig::AppConfig;
 use crate::imzero2::apphost;
 #[cfg(feature = "headless_raster")]
-use crate::imzero2::carrierhost;
+use crate::imzero2::carrierhost::PixelPath;
 use crate::imzero2::carrierhost::{Cadence, CarrierHost, Geometry, IDLE_HEARTBEAT};
 use crate::imzero2::codeclane::CodecLane;
 #[cfg(feature = "headless_raster")]
@@ -108,6 +109,12 @@ pub struct HeadlessOpts {
     /// of a served deployment cannot terminate the shared host (ADR-0085). The
     /// `PeerClosed` shutdown path (the Go control exiting) is unaffected.
     pub ignore_close: bool,
+}
+
+/// Whether this value of `IMZERO2_HEADLESS` selects the host without a window
+/// in a build that has one with a window too: `1` or `on`.
+pub fn is_selected_by(value: &str) -> bool {
+    value == "1" || value.eq_ignore_ascii_case("on")
 }
 
 impl HeadlessOpts {
@@ -448,7 +455,7 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
 
     // Pixel sinks (PNG dump, H.264 file) — raster, so full build only.
     #[cfg(feature = "headless_raster")]
-    let mut sinks: Vec<Box<dyn FrameSink>> = Vec::new();
+    let mut sinks: Vec<Box<dyn FrameSink + Send>> = Vec::new();
     #[cfg(feature = "headless_raster")]
     if let Some(dir) = &opts.dump_dir {
         sinks.push(Box::new(PngDumpSink::new(dir.clone(), opts.dump_every)?));
@@ -485,6 +492,9 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
     if sinks.is_empty() && carrier.is_none() {
         sinks.push(Box::new(NullSink));
     }
+    // Who takes a pass's pixels, and the capture a client asked of it.
+    #[cfg(feature = "headless_raster")]
+    let mut pixels = PixelPath::new(sinks, opts.dump_dir.clone(), fffi.export_state.clone());
 
     let frame_dt = std::time::Duration::from_secs_f32(1.0 / opts.fps);
     let start = std::time::Instant::now();
@@ -599,16 +609,7 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
         // SVG sidecar (ADR-0266 (proposed) §SD5) can be queued for the export
         // plugin to write from the same pass the PNG below rasterizes.
         #[cfg(feature = "headless_raster")]
-        let capture = carrier.as_ref().and_then(|c| c.take_capture());
-        #[cfg(feature = "headless_raster")]
-        let capture_svg = capture.as_ref().filter(|r| r.svg).and_then(|r| {
-            carrierhost::queue_capture_svg(
-                &fffi.export_state,
-                opts.dump_dir.as_deref(),
-                &r.name,
-                r.svg_fonts,
-            )
-        });
+        pixels.take_capture(carrier.as_ref());
         // Mirrors eframe 0.34's epi_integration: `run_ui(raw_input, |ui| {
         // app.logic(ui.ctx(), ..) })` — the interpreter dispatches against
         // the live pass exactly as it does under the desktop host.
@@ -678,13 +679,9 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
         // rasterize with, so it does nothing here.
         #[cfg(feature = "headless_raster")]
         {
-            // ADR-0154 SD4: a capture request forces the pixel path for this
-            // frame even when nothing else consumes pixels — an idle host with
-            // no viewer is exactly the case a scripted capture runs in.
-            let need_pixels = !sinks.is_empty()
-                || capture.is_some()
-                || carrier.as_ref().is_some_and(|c| c.wants_pixels());
-            if need_pixels {
+            // A sink that takes this frame, a capture (ADR-0154 SD4) or a
+            // viewer on a video lane: else the pass is not rasterized.
+            if pixels.wants(carrier.as_ref(), frame_idx) {
                 let t_tess = raster_stats.start();
                 let clipped = ctx.tessellate(out.shapes, out.pixels_per_point);
                 raster_stats.record_tessellate(t_tess, &clipped);
@@ -697,39 +694,25 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
                 rendered?;
                 let (width_px, height_px) = (geometry.width_px, geometry.height_px);
                 raster_stats.record(t_raster, width_px, height_px);
-                for sink in &mut sinks {
-                    sink.on_frame(&bgra_frame, width_px, height_px, frame_idx);
-                }
-                if let (Some(req), Some(c)) = (capture, carrier.as_ref()) {
-                    c.capture(
-                        &req.name,
-                        opts.dump_dir.as_deref(),
-                        &bgra_frame,
-                        width_px,
-                        height_px,
-                        frame_idx,
-                        || {
-                            capture_svg
-                                .as_deref()
-                                .and_then(|p| {
-                                    carrierhost::capture_svg_written(&fffi.export_state, p)
-                                })
-                                .unwrap_or_default()
-                        },
-                    );
-                }
-                if let Some(c) = &mut carrier {
-                    c.frame(&bgra_frame, width_px, height_px, frame_idx);
-                }
+                pixels.frame(
+                    carrier.as_mut(),
+                    &bgra_frame,
+                    width_px,
+                    height_px,
+                    frame_idx,
+                );
             } else {
                 // Nobody consumes pixels: skip tessellation, the render pass
                 // and the readback, but keep the renderer's texture state
                 // current, and let the carrier reap a just-disconnected
                 // session's encoder.
                 raster.apply_textures_only(&out.textures_delta);
-                if let Some(c) = &mut carrier {
-                    c.no_frame(geometry.width_px, geometry.height_px, frame_idx);
-                }
+                pixels.no_frame(
+                    carrier.as_mut(),
+                    geometry.width_px,
+                    geometry.height_px,
+                    frame_idx,
+                );
             }
         }
         // Every consumer above has read the deltas by reference. The lean
@@ -756,4 +739,20 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
         "headless host done"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_selected_by;
+
+    #[test]
+    fn the_host_without_a_window_is_selected_by_1_or_on() {
+        assert!(is_selected_by("1"));
+        assert!(is_selected_by("on"));
+        assert!(is_selected_by("On"));
+        assert!(!is_selected_by(""));
+        assert!(!is_selected_by("0"));
+        assert!(!is_selected_by("off"));
+        assert!(!is_selected_by("true"));
+    }
 }

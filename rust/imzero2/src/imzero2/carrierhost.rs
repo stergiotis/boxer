@@ -16,15 +16,20 @@
 //!    host since the last pass.
 //! 2. [`CarrierHost::take_input`] and [`CarrierHost::focused`] — its input, as
 //!    the events and the focus of this pass's `egui::RawInput`.
-//! 3. [`CarrierHost::before_pass`], then [`CarrierHost::take_capture`].
+//! 3. [`CarrierHost::before_pass`], then [`PixelPath::take_capture`].
 //! 4. The pass.
 //! 5. [`CarrierHost::after_pass`], [`CarrierHost::switch_codec`] when the Go
 //!    control asked for one, and [`CarrierHost::draw_stream`].
-//! 6. [`CarrierHost::frame`] with the pass's pixels when
-//!    [`CarrierHost::wants_pixels`] or a capture asked for them, else
-//!    [`CarrierHost::no_frame`]; [`CarrierHost::capture`] for the capture.
+//! 6. [`PixelPath::frame`] with the pass's pixels when [`PixelPath::wants`]
+//!    them, else [`PixelPath::no_frame`].
+//!
+//! A host that makes pixels keeps a [`PixelPath`] beside its carrier: the
+//! sinks of its own, the capture a client asked of the pass in work, and the
+//! rule for whether a pass is put into pixels at all.
 
 use crate::imzero2::codeclane::{CodecLane, LaneProbe, VideoCodec};
+#[cfg(feature = "headless_raster")]
+use crate::imzero2::framesink::FrameSink;
 use crate::imzero2::inputmap::{self, InputTranslator};
 use crate::imzero2::inputproto as pb;
 use crate::imzero2::interpreter::ImZeroFffi;
@@ -237,7 +242,7 @@ fn clamp_resize(
 /// same in both files. Fonts are embedded only when the request asks: a
 /// reader of the text does not need them, and they are most of the bytes.
 #[cfg(feature = "headless_raster")]
-pub fn queue_capture_svg(
+fn queue_capture_svg(
     export: &crate::imzero2::svgexport::ExportStateHandle,
     dump_dir: Option<&std::path::Path>,
     name: &str,
@@ -275,7 +280,7 @@ pub fn queue_capture_svg(
 /// one request and the later one wins — or when the export failed; either way
 /// the capture is acknowledged without an SVG and the client decides.
 #[cfg(feature = "headless_raster")]
-pub fn capture_svg_written(
+fn capture_svg_written(
     export: &crate::imzero2::svgexport::ExportStateHandle,
     path: &std::path::Path,
 ) -> Option<String> {
@@ -556,14 +561,6 @@ impl CarrierHost {
         }
     }
 
-    /// ADR-0154 SD4: a capture request is taken before the pass, so that an
-    /// SVG sidecar (ADR-0266 (proposed) §SD5, [`queue_capture_svg`]) can be
-    /// queued for the export plugin to write from the same pass the PNG is
-    /// read back from.
-    pub fn take_capture(&self) -> Option<pb::CaptureRequest> {
-        self.carrier.take_capture_request()
-    }
-
     /// What egui resolved in the pass that a remote client cannot see in the
     /// pixels: [`Self::copied`] for each text the pass copied,
     /// [`Self::cursor`] and [`Self::tree`].
@@ -656,9 +653,9 @@ impl CarrierHost {
         self.carrier.finish_texture_frame();
     }
 
-    /// True while a connected viewer is served pixels: the host rasterizes
-    /// only then (or for a capture, or a sink of its own). The mesh lane
-    /// consumes [`Self::draw_stream`] only.
+    /// True while a connected viewer is served pixels. The mesh lane consumes
+    /// [`Self::draw_stream`] only. A host asks [`PixelPath::wants`], which
+    /// knows who else takes a pass's pixels.
     pub fn wants_pixels(&self) -> bool {
         self.carrier.connected() && self.carrier.wants_pixels()
     }
@@ -675,14 +672,15 @@ impl CarrierHost {
     }
 
     /// One pass's pixels, tightly-packed BGRA of this geometry, for the
-    /// viewers.
+    /// viewers. A host hands them to [`PixelPath::frame`].
     pub fn frame(&mut self, bgra: &[u8], width_px: u32, height_px: u32, frame_idx: u64) {
         self.carrier.on_frame(bgra, width_px, height_px, frame_idx);
     }
 
     /// A pass nobody consumes pixels of. The empty frame lets the carrier reap
     /// a just-disconnected session's encoder promptly (a race to connected
-    /// here only feeds a zero-length frame, which the encoder ignores).
+    /// here only feeds a zero-length frame, which the encoder ignores). A
+    /// host that makes pixels says so with [`PixelPath::no_frame`].
     pub fn no_frame(&mut self, width_px: u32, height_px: u32, frame_idx: u64) {
         self.carrier.on_frame(&[], width_px, height_px, frame_idx);
     }
@@ -697,7 +695,7 @@ impl CarrierHost {
     // One capture, whole: what to write, where, and the frame it is.
     #[allow(clippy::too_many_arguments)]
     #[cfg(feature = "headless_raster")]
-    pub fn capture(
+    fn capture(
         &self,
         name: &str,
         dump_dir: Option<&std::path::Path>,
@@ -729,6 +727,126 @@ impl CarrierHost {
             Err(e) => {
                 tracing::warn!(error=%e, name, "capture request failed");
             }
+        }
+    }
+}
+
+/// The pixel path of a host (ADR-0024): who takes a pass's pixels beside the
+/// viewers of its carrier, and the capture a client asked of the pass in work.
+/// It decides whether a pass is put into pixels at all — rasterized by the CPU
+/// host, read back from the graphics card by a host that draws there.
+#[cfg(feature = "headless_raster")]
+pub struct PixelPath {
+    sinks: Vec<Box<dyn FrameSink + Send>>,
+    /// Where a capture is written (`IMZERO2_HEADLESS_DUMP_DIR`).
+    dump_dir: Option<std::path::PathBuf>,
+    export: crate::imzero2::svgexport::ExportStateHandle,
+    /// The capture asked of the pass in work, and the SVG sidecar queued for
+    /// it.
+    capture: Option<(pb::CaptureRequest, Option<std::path::PathBuf>)>,
+}
+
+#[cfg(feature = "headless_raster")]
+impl PixelPath {
+    /// `sinks` get the frames they want, `dump_dir` the captures, and
+    /// `export` is the interpreter's export state, which writes a capture's
+    /// SVG sidecar.
+    pub fn new(
+        sinks: Vec<Box<dyn FrameSink + Send>>,
+        dump_dir: Option<std::path::PathBuf>,
+        export: crate::imzero2::svgexport::ExportStateHandle,
+    ) -> Self {
+        Self {
+            sinks,
+            dump_dir,
+            export,
+            capture: None,
+        }
+    }
+
+    /// ADR-0154 SD4: takes the capture a client asked for. Before the pass, so
+    /// that its SVG sidecar (ADR-0266 (proposed) §SD5) is queued for the
+    /// export plugin to write from the same pass the PNG is of. A request
+    /// replaces one whose pass has not come to pixels yet.
+    pub fn take_capture(&mut self, carrier: Option<&CarrierHost>) {
+        let Some(req) = carrier.and_then(|c| c.carrier.take_capture_request()) else {
+            return;
+        };
+        let svg = if req.svg {
+            queue_capture_svg(
+                &self.export,
+                self.dump_dir.as_deref(),
+                &req.name,
+                req.svg_fonts,
+            )
+        } else {
+            None
+        };
+        self.capture = Some((req, svg));
+    }
+
+    /// Whether anybody takes the pixels of the pass `frame_idx`: a sink, the
+    /// capture asked of it, or a viewer of `carrier` on a video lane. A
+    /// capture forces the pixel path even when nothing else consumes pixels —
+    /// an idle host with no viewer is exactly the case a scripted capture runs
+    /// in. A pass nobody takes is not put into pixels.
+    pub fn wants(&self, carrier: Option<&CarrierHost>, frame_idx: u64) -> bool {
+        self.capture.is_some()
+            || self.sinks.iter().any(|sink| sink.wants(frame_idx))
+            || carrier.is_some_and(CarrierHost::wants_pixels)
+    }
+
+    /// One pass's pixels, tightly-packed BGRA, for all who take them: the
+    /// sinks, the capture asked of this pass, and the viewers of `carrier`.
+    pub fn frame(
+        &mut self,
+        carrier: Option<&mut CarrierHost>,
+        bgra: &[u8],
+        width_px: u32,
+        height_px: u32,
+        frame_idx: u64,
+    ) {
+        for sink in &mut self.sinks {
+            sink.on_frame(bgra, width_px, height_px, frame_idx);
+        }
+        let capture = self.capture.take();
+        let Some(carrier) = carrier else { return };
+        if let Some((req, svg)) = capture {
+            carrier.capture(
+                &req.name,
+                self.dump_dir.as_deref(),
+                bgra,
+                width_px,
+                height_px,
+                frame_idx,
+                || {
+                    svg.as_deref()
+                        .and_then(|path| capture_svg_written(&self.export, path))
+                        .unwrap_or_default()
+                },
+            );
+        }
+        carrier.frame(bgra, width_px, height_px, frame_idx);
+    }
+
+    /// A pass that has no pixels: nobody wanted them, or the host could not
+    /// get them. A capture asked of it is lost, without an acknowledgement.
+    pub fn no_frame(
+        &mut self,
+        carrier: Option<&mut CarrierHost>,
+        width_px: u32,
+        height_px: u32,
+        frame_idx: u64,
+    ) {
+        if let Some((req, _)) = self.capture.take() {
+            tracing::warn!(
+                name = req.name,
+                frame_idx,
+                "capture request dropped: its pass has no pixels"
+            );
+        }
+        if let Some(carrier) = carrier {
+            carrier.no_frame(width_px, height_px, frame_idx);
         }
     }
 }
@@ -831,5 +949,65 @@ mod tests {
             (g.width_px, g.height_px, g.pixels_per_point),
             (16, 4096, 4.0)
         );
+    }
+
+    /// Takes every `every`-th frame, and says which ones it got.
+    #[cfg(feature = "headless_raster")]
+    struct Every(u64, std::sync::Arc<std::sync::Mutex<Vec<u64>>>);
+
+    #[cfg(feature = "headless_raster")]
+    impl FrameSink for Every {
+        fn wants(&self, frame_idx: u64) -> bool {
+            frame_idx.is_multiple_of(self.0)
+        }
+        fn on_frame(&mut self, _bgra: &[u8], _width: u32, _height: u32, frame_idx: u64) {
+            if let Ok(mut got) = self.1.lock() {
+                got.push(frame_idx);
+            }
+        }
+    }
+
+    #[cfg(feature = "headless_raster")]
+    fn pixel_path(sinks: Vec<Box<dyn FrameSink + Send>>) -> PixelPath {
+        PixelPath::new(sinks, None, Default::default())
+    }
+
+    #[cfg(feature = "headless_raster")]
+    #[test]
+    fn a_pass_is_put_into_pixels_only_for_a_sink_that_wants_it() {
+        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        assert!(!pixel_path(Vec::new()).wants(None, 0));
+        let mut path = pixel_path(vec![Box::new(Every(3, got.clone()))]);
+        let wanted: Vec<u64> = (0..7).filter(|&i| path.wants(None, i)).collect();
+        assert_eq!(wanted, [0, 3, 6]);
+        for i in wanted {
+            path.frame(None, &[0; 16], 2, 2, i);
+        }
+        path.no_frame(None, 2, 2, 7);
+        assert_eq!(*got.lock().unwrap(), [0, 3, 6]);
+        // a sink of every frame makes every pass wanted, beside one that is not
+        let sinks: Vec<Box<dyn FrameSink + Send>> = vec![
+            Box::new(Every(3, got.clone())),
+            Box::new(crate::imzero2::framesink::NullSink),
+        ];
+        let path = pixel_path(sinks);
+        assert!((0..7).all(|i| path.wants(None, i)));
+    }
+
+    #[cfg(feature = "headless_raster")]
+    #[test]
+    fn a_capture_forces_the_pixel_path_until_its_pass_has_ended() {
+        let mut path = pixel_path(Vec::new());
+        let asked = pb::CaptureRequest {
+            name: "a".into(),
+            ..Default::default()
+        };
+        path.capture = Some((asked.clone(), None));
+        assert!(path.wants(None, 1));
+        path.frame(None, &[0; 16], 2, 2, 1);
+        assert!(!path.wants(None, 2));
+        path.capture = Some((asked, None));
+        path.no_frame(None, 2, 2, 2);
+        assert!(!path.wants(None, 3));
     }
 }
