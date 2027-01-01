@@ -1,7 +1,7 @@
 package antlr4utils
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"strconv"

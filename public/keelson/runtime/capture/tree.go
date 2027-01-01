@@ -1,7 +1,7 @@
 package capture
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -49,7 +49,7 @@ type TreeOp struct {
 	// WindowRect that window's outer rect when its frame was recorded; set
 	// by the capture service on top-level rows (Parent -1), from the
 	// client's At.
-	Window     uint64      `json:"window,omitempty"`
+	Window     uint64      `json:"window,omitzero"`
 	WindowRect *[4]float32 `json:"window_rect,omitempty"`
 	// At is where a top-level row's message starts in the replayed stream,
 	// as the client writes it; the capture service replaces it with Window.
@@ -57,11 +57,11 @@ type TreeOp struct {
 	// Clipped counts widgets drawn below the message but clipped to nothing:
 	// scrolled out of view or cut by their container. Their names are not in
 	// the tree.
-	Clipped int `json:"clipped,omitempty"`
+	Clipped int `json:"clipped,omitzero"`
 	// Blocks counts the deferred blocks the message received; the
 	// TreeBlockOp rows below it are the ones drawn. A table receives one per
 	// row or cell and draws those in view.
-	Blocks  int          `json:"blocks,omitempty"`
+	Blocks  int          `json:"blocks,omitzero"`
 	Widgets []TreeWidget `json:"widgets"`
 }
 

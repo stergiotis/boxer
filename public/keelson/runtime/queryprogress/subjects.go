@@ -1,7 +1,7 @@
 package queryprogress
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/runstream"

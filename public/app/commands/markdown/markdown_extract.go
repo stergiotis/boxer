@@ -2,7 +2,8 @@ package markdown
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"os"
 
 	cli "github.com/urfave/cli/v3"
@@ -49,7 +50,6 @@ func runExtract(ctx context.Context, cmd *cli.Command) (err error) {
 		}
 		out = append(out, entry{File: s.name, Doc: mdextract.Extract(src)})
 	}
-	enc := json.NewEncoder(cmd.Root().Writer)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	enc := jsontext.NewEncoder(cmd.Root().Writer, jsontext.WithIndent("  "))
+	return json.MarshalEncode(enc, out)
 }

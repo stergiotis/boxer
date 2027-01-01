@@ -1,7 +1,8 @@
 package widgets
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/anchor"
@@ -159,7 +160,7 @@ func (st *mappingPlanViewDemoState) recompute(m *mappingplanview.Model) {
 		m.SetInvalid(err)
 		return
 	}
-	planJSON, err := json.MarshalIndent(plan, "", "  ")
+	planJSON, err := json.Marshal(plan, jsontext.WithIndent("  "))
 	if err != nil {
 		m.SetInvalid(err)
 		return

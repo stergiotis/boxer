@@ -217,7 +217,7 @@ type SchemaVerdict struct {
 	// LayoutDiffers is set when the contract declares a layout and the
 	// table has another. It is informational and leaves the verdict as it
 	// is: the store reads and writes either layout (ADR-0397).
-	LayoutDiffers bool `json:"layoutDiffers,omitempty"`
+	LayoutDiffers bool `json:"layoutDiffers,omitzero"`
 	// ReadError is the server's refusal of a read of the relation, set
 	// with an incompatible verdict when the columns are listed and a
 	// SELECT from the relation fails all the same ([TableFacts.ReadError]).

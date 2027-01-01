@@ -6,7 +6,7 @@ package scctree
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"math"
 	"path/filepath"
 	"strings"

@@ -17,7 +17,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json" //boxer:lint disable=CS009 reason="exported Row type exposes encoding/json.RawMessage"
 	"slices"
 	"strings"
 

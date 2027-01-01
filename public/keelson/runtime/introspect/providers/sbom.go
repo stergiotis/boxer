@@ -2,7 +2,7 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 
 	"github.com/apache/arrow-go/v18/arrow"

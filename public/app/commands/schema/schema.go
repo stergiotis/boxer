@@ -16,7 +16,8 @@ package schema
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"slices"
@@ -350,8 +351,8 @@ func runApply(ctx context.Context, cmd *cli.Command) (err error) {
 // Applied counts the statements `schema apply` ran on one table.
 type Applied struct {
 	Table   string `json:"table"`
-	Created int    `json:"created,omitempty"`
-	Altered int    `json:"altered,omitempty"`
+	Created int    `json:"created,omitzero"`
+	Altered int    `json:"altered,omitzero"`
 }
 
 // Report is what the commands print with --json.
@@ -426,9 +427,8 @@ func exitFor(ps []schemaplan.Plan) (err error) {
 func write(cmd *cli.Command, ps []schemaplan.Plan, applied []Applied) (err error) {
 	w := cmd.Root().Writer
 	if cmd.Bool(flagJSON) {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		err = enc.Encode(NewReport(ps, applied))
+		enc := jsontext.NewEncoder(w, jsontext.WithIndent("  "))
+		err = json.MarshalEncode(enc, NewReport(ps, applied))
 		return
 	}
 	for _, a := range applied {

@@ -1,7 +1,7 @@
 package buscodec
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 )
 
 // jsonCodec is the debug/replay fallback. Not the default — opt in via

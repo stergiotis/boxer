@@ -174,10 +174,10 @@ type Reason struct {
 type TargetVerdict struct {
 	Target      TargetID `json:"target"`
 	Static      Tier     `json:"static"`
-	Empirical   Tier     `json:"empirical"`             // TierUnknown ⇒ not probed
-	Probed      bool     `json:"probed"`                // whether the empirical TinyGo build ran
-	BuildMillis int64    `json:"buildMillis,omitempty"` // wall time of the probe build
-	Reasons     []Reason `json:"reasons,omitempty"`     // why not Green (static seeds + empirical findings)
+	Empirical   Tier     `json:"empirical"`            // TierUnknown ⇒ not probed
+	Probed      bool     `json:"probed"`               // whether the empirical TinyGo build ran
+	BuildMillis int64    `json:"buildMillis,omitzero"` // wall time of the probe build
+	Reasons     []Reason `json:"reasons,omitempty"`    // why not Green (static seeds + empirical findings)
 }
 
 // Tier is the verdict that stands: the empirical result when the package was

@@ -4,7 +4,8 @@ import (
 	"context"
 	"crypto/sha256" //boxer:lint disable=CS009 reason="upstream swisstopo STAC catalog publishes SHA-256 file checksums"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
@@ -581,7 +582,7 @@ func saveManifest(dest string, mf *manifest) (err error) {
 	p := filepath.Join(dest, "manifest.json")
 
 	var data []byte
-	data, err = json.MarshalIndent(mf, "", " ")
+	data, err = json.Marshal(mf, jsontext.WithIndent(" "))
 	if err != nil {
 		err = eh.Errorf("unable to marshal manifest: %w", err)
 		return

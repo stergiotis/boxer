@@ -1,7 +1,8 @@
 package wasmsurvey
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"sort"
@@ -23,9 +24,8 @@ func worstTierOf(pr PackageReport) (t Tier) {
 
 // RenderJSON writes the survey as indented JSON.
 func RenderJSON(s Survey, w io.Writer) (err error) {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(s)
+	enc := jsontext.NewEncoder(w, jsontext.WithIndent("  "))
+	return json.MarshalEncode(enc, s)
 }
 
 // RenderText writes the human report. showGreen controls whether Green

@@ -2,7 +2,7 @@ package eh
 
 import (
 	"bytes"
-	"encoding/json"
+	"encoding/json" //boxer:lint disable=CS009 reason="type-switches on encoding/json.Number passed from zerolog.ConsoleWriter"
 	"fmt"
 	"path/filepath"
 	"sort"

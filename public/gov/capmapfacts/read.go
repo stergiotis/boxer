@@ -2,7 +2,9 @@ package capmapfacts
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -429,11 +431,11 @@ func queryJSON[T any](ctx context.Context, q QuerierI, table string, sql string)
 		return nil, err
 	}
 	defer func() { _ = body.Close() }()
-	dec := json.NewDecoder(body)
+	dec := jsontext.NewDecoder(body)
 	for {
 		var row T
-		if dErr := dec.Decode(&row); dErr != nil {
-			if dErr == io.EOF {
+		if dErr := json.UnmarshalDecode(dec, &row); dErr != nil {
+			if errors.Is(dErr, io.EOF) {
 				break
 			}
 			return nil, eh.Errorf("unable to decode a result row: %w", dErr)

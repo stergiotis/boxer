@@ -19,8 +19,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -490,10 +492,13 @@ func (s *Service) extract(ctx context.Context) (rows []queryrunfacts.Row, err er
 		return
 	}
 	defer func() { _ = body.Close() }()
-	dec := json.NewDecoder(body)
-	for dec.More() {
+	dec := jsontext.NewDecoder(body)
+	for {
 		var row queryrunfacts.Row
-		if dErr := dec.Decode(&row); dErr != nil {
+		if dErr := json.UnmarshalDecode(dec, &row); dErr != nil {
+			if errors.Is(dErr, io.EOF) {
+				break
+			}
 			err = eb.Build().Int("row", len(rows)).Errorf("queryrunsvc: decode extract row: %w", dErr)
 			return
 		}

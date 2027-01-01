@@ -2,7 +2,8 @@ package capmap
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -88,7 +89,7 @@ func actionSimilar(ctx context.Context, cmd *cli.Command) (err error) {
 
 	if path := cmd.String("out"); path != "" {
 		var data []byte
-		if data, err = json.MarshalIndent(res, "", "  "); err != nil {
+		if data, err = json.Marshal(res, jsontext.WithIndent("  ")); err != nil {
 			return eh.Errorf("unable to encode the report: %w", err)
 		}
 		if err = os.WriteFile(path, data, 0o644); err != nil {

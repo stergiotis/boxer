@@ -1,7 +1,7 @@
 package licensegate
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"os"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -48,8 +48,7 @@ func loadSBOM(path string) (b sbomT, err error) {
 		return
 	}
 	defer func() { _ = f.Close() }()
-	dec := json.NewDecoder(f)
-	err = dec.Decode(&b)
+	err = json.UnmarshalRead(f, &b)
 	if err != nil {
 		err = eb.Build().Str("path", path).Errorf("decode SBOM: %w", err)
 		return

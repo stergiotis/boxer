@@ -25,7 +25,7 @@ const (
 
 type wireLevelRow struct {
 	Kind   string `json:"kind"`
-	Effect uint8  `json:"effect,omitempty"`
+	Effect uint8  `json:"effect,omitzero"`
 	App    string `json:"app,omitempty"`
 	Level  uint8  `json:"level"`
 }
