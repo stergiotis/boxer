@@ -171,6 +171,15 @@ func windowsTable(ws []windowhost.WindowInfo, tasks map[uint64][]string) *intros
 			}
 			return ws[i].PausedSince.UTC().Format(time.RFC3339Nano)
 		}).
+		// Since when the window was isolated after a mid-Frame panic
+		// (ADR-0448), RFC 3339, and its panic summary; empty while healthy.
+		String("faulted_since", func(i int) string {
+			if ws[i].FaultedSince.IsZero() {
+				return ""
+			}
+			return ws[i].FaultedSince.UTC().Format(time.RFC3339Nano)
+		}).
+		String("fault_reason", func(i int) string { return ws[i].FaultReason }).
 		// The window's state as of the last completed frame (ADR-0276 §SD1).
 		// shown is false for a window that has not drawn yet; its geometry
 		// columns are zero then. Coordinates are logical points, viewport

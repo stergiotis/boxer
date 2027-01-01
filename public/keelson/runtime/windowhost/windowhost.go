@@ -129,6 +129,11 @@ type window struct {
 	// pauseH is the outer height the window had when paused, and pauseMinH
 	// the paused body's minimum height that keeps it; render goroutine.
 	pauseH, pauseMinH float32
+	// faultH and faultMinH mirror pauseH/pauseMinH for the fault card
+	// (windowhost_fault.go); faultReloadErr holds the last failed Reload
+	// error shown inside the card. Render goroutine.
+	faultH, faultMinH float32
+	faultReloadErr    string
 
 	// appIds is the per-window WidgetIdStack handed to the app via
 	// MountCtx.Ids(). The host pre-pushes an instance-unique salt
@@ -243,6 +248,10 @@ type instMount struct {
 	// toldPaused is what the instance last heard through app.PausableAppI:
 	// paused while every window over it is (ADR-0354 §SD2).
 	toldPaused bool
+	// fault records a recovered mid-Frame panic on this AppI instance
+	// (ADR-0448). Written under inst.mu on the render goroutine so
+	// WindowInfos off the render thread can read it safely.
+	fault *windowFault
 }
 
 // Inst is the window host: the registry plus the list of open windows.
@@ -679,6 +688,10 @@ func (inst *Inst) OpenWithConfig(appId app.AppIdT, kind string, cfg []byte) (key
 
 // openBy is OpenWithConfig with who asks for the window.
 func (inst *Inst) openBy(by Opener, appId app.AppIdT, kind string, cfg []byte) (key WindowKeyT, err error) {
+	return inst.openByOptions(by, appId, kind, cfg, false)
+}
+
+func (inst *Inst) openByOptions(by Opener, appId app.AppIdT, kind string, cfg []byte, skipRestore bool) (key WindowKeyT, err error) {
 	if len(cfg) == 0 {
 		// The wire cannot distinguish nil from empty; normalise so a
 		// plain open always delivers nil through LaunchConfig (§SD4).
@@ -712,14 +725,16 @@ func (inst *Inst) openBy(by Opener, appId app.AppIdT, kind string, cfg []byte) (
 	reason := app.LaunchReasonPlain
 	if kind != "" {
 		reason = app.LaunchReasonCaller
-	} else if restored := inst.restoreWorkingset(m); len(restored) > 0 {
-		// From here the open is indistinguishable from a config-carrying
-		// one — same validation ladder, same singleton refusal, same
-		// delivery at Mount. Only the reason on the mount context, and
-		// the caller on the audit row, say where the bytes came from.
-		kind = m.LaunchKind
-		cfg = restored
-		reason = app.LaunchReasonRestore
+	} else if !skipRestore {
+		if restored := inst.restoreWorkingset(m); len(restored) > 0 {
+			// From here the open is indistinguishable from a config-carrying
+			// one — same validation ladder, same singleton refusal, same
+			// delivery at Mount. Only the reason on the mount context, and
+			// the caller on the audit row, say where the bytes came from.
+			kind = m.LaunchKind
+			cfg = restored
+			reason = app.LaunchReasonRestore
+		}
 	}
 	if kind != "" {
 		if len(cfg) == 0 {
@@ -1218,6 +1233,11 @@ type WindowInfo struct {
 	// PausedSince is since when the person has paused the window
 	// (ADR-0354); zero while it runs.
 	PausedSince time.Time
+	// FaultedSince is since when the window was isolated after a mid-Frame
+	// panic (ADR-0448); zero while healthy. FaultReason carries the concise
+	// panic summary.
+	FaultedSince time.Time
+	FaultReason  string
 	// SharesInstance reports that another open window points at the same
 	// AppI instance — only possible for a singleton-registered app shown
 	// more than once. Load-bearing rather than trivia: such a window can
@@ -1235,8 +1255,8 @@ type WindowInfo struct {
 // Every field it reads is either immutable for the window's lifetime
 // (the manifest, the key, the mount context's delivered config and
 // reason — both set at Open before the window is published) or mutated
-// only under inst.mu (stop reason, the shared-instance refcount), so the
-// snapshot is safe to take off the render thread — which the
+// only under inst.mu (stop reason, the shared-instance refcount, fault
+// state), so the snapshot is safe to take off the render thread — which the
 // introspection provider does, serving a query from an HTTP handler.
 // Deliberately absent for that reason: the lazy Mount flags, which the
 // render thread writes without the lock.
@@ -1249,6 +1269,12 @@ func (inst *Inst) WindowInfos() (out []WindowInfo) {
 		kind := ""
 		if len(cfg) > 0 {
 			kind = w.manifest.LaunchKind
+		}
+		var faultedSince time.Time
+		var faultReason string
+		if w.mount != nil && w.mount.fault != nil {
+			faultedSince = w.mount.fault.at
+			faultReason = w.mount.fault.summary
 		}
 		out = append(out, WindowInfo{
 			Key:            w.key,
@@ -1265,6 +1291,8 @@ func (inst *Inst) WindowInfos() (out []WindowInfo) {
 			SharesInstance: w.mount != nil && w.mount.refs > 1,
 			Geom:           w.geom,
 			PausedSince:    w.pausedSince,
+			FaultedSince:   faultedSince,
+			FaultReason:    faultReason,
 		})
 	}
 	return
@@ -1320,6 +1348,10 @@ func defaultStopReason(w *window) (reason string) {
 	}
 	if w.mount != nil && w.mount.mountErr != nil {
 		reason = "mount-error"
+		return
+	}
+	if w.isFaulted() {
+		reason = "frame-panic"
 		return
 	}
 	reason = "user-close"
@@ -1494,11 +1526,11 @@ func (inst *Inst) Frame(ids *c.WidgetIdStack) (err error) {
 		}
 		for range wf.KeepIter() {
 			bar := menuBar{inst: inst, w: w, ids: ids}
-			if !w.pausedSince.IsZero() {
+			if !w.pausedSince.IsZero() && !w.isFaulted() {
 				bar.render(nil)
 				inst.renderPaused(w, ids, now)
 			} else {
-				renderWindowBody(w, inst.closeRequested(w), inst.logger, &inst.frameTimes, inst.opsListener, inst.opsBracket, bar)
+				inst.renderWindowBody(w, inst.closeRequested(w), ids, bar, now)
 			}
 		}
 		// The rect is the last completed frame's, one frame before the one
@@ -1729,20 +1761,21 @@ func (inst *Inst) closeRequested(w *window) (closeReq bool) {
 }
 
 // renderWindowBody draws one window's body: the app's Frame call,
-// gated by lazy Mount + sticky mountErr handling. The close
-// affordance is the egui::Window title-bar X (wired via openBound +
-// the r10 openFlag databinding registered in Frame); there is no
-// in-body close button.
+// gated by lazy Mount + sticky mountErr handling and isolated against
+// mid-Frame panics (ADR-0448). The close affordance is the egui::Window
+// title-bar X (wired via openBound + the r10 openFlag databinding registered
+// in Frame); there is no in-body close button on a healthy window.
 //
-// The Frame call is wrapped in c.IdScope on the per-window appIds
-// stack with a per-window salt from windowhostInstanceSalt(w.key), so
+// The Frame call runs under a per-window salt from
+// windowhostInstanceSalt(w.key) pushed onto the per-window appIds stack, so
 // two open apps that happen to share a label string ("btm", "cheat", …)
 // on their outermost panel cannot collide on the wire id — each derives
-// its id under a different salt. The IdScope wrapper pops the salt on
-// return so the stack is empty between frames.
-func renderWindowBody(w *window, closeReq bool, logger zerolog.Logger, ft *frameTimes, opsListener func(key uint64, e opengine.LogEntry), opsBracket OpsBracketFactory, bar menuBar) {
+// its id under a different salt. The salt is popped on normal exit and
+// restored via WidgetIdStackCheckpoint on panic rollback so the stack is
+// empty between frames.
+func (inst *Inst) renderWindowBody(w *window, closeReq bool, ids *c.WidgetIdStack, bar menuBar, now time.Time) {
 	if windowhostDebugRender {
-		logger.Info().
+		inst.logger.Info().
 			Uint64("windowKey", uint64(w.key)).
 			Str("id", string(w.manifest.Id)).
 			Msg("windowhost: rendering window body")
@@ -1753,6 +1786,11 @@ func renderWindowBody(w *window, closeReq bool, logger zerolog.Logger, ft *frame
 		// about to tear down anyway.
 		return
 	}
+	if w.isFaulted() {
+		bar.render(nil)
+		inst.renderFaulted(w, ids)
+		return
+	}
 	// The window's profiler labels hold for everything below, which is the
 	// window's work: Mount, its queued commands, Frame (ADR-0351 §SD1).
 	w.setLabels()
@@ -1761,8 +1799,8 @@ func renderWindowBody(w *window, closeReq bool, logger zerolog.Logger, ft *frame
 	// first window's mountCtx so the eventual Unmount uses the same context.
 	if !w.mount.mounted && w.mount.mountErr == nil {
 		mountStart := time.Now()
-		mErr := mountGuarded(w, logger)
-		ft.recordMount(w, time.Since(mountStart))
+		mErr := mountGuarded(w, ids, inst.logger)
+		inst.frameTimes.recordMount(w, time.Since(mountStart))
 		if mErr != nil {
 			w.mount.mountErr = mErr
 		} else {
@@ -1781,66 +1819,66 @@ func renderWindowBody(w *window, closeReq bool, logger zerolog.Logger, ft *frame
 	// ADR-0269 §SD4: the previous frame's write-back has landed, so the
 	// person's changes are in Go state; queued commands apply now, and the
 	// app's Frame draws their effects.
-	w.startOps(logger, opsListener, opsBracket)
+	w.startOps(inst.logger, inst.opsListener, inst.opsBracket)
 	if w.loaded.Load() == nil {
 		// Ready only once the engine exists, so a reader seeing ready
 		// also sees whether the window serves a catalog.
 		w.loaded.Store(&windowLoad{})
 	}
-	w.beginOps()
-	for range c.IdScope(w.appIds.PrepareHighEntropy(windowhostInstanceSalt(w.key))) {
-		msgs := frameMessages()
-		start := time.Now()
-		fErr := frameReraising(w, logger, bar)
-		ft.recordFrame(w, time.Since(start), frameMessages()-msgs)
-		if fErr != nil {
-			c.Label("windowhost: frame error: " + fErr.Error()).Send()
-		}
+	msgs := frameMessages()
+	start := time.Now()
+	iso, fErr := frameIsolated(w, ids, bar)
+	if iso.Panicked {
+		inst.recordFault(w, iso, now)
+		bar.render(nil)
+		inst.renderFaulted(w, ids)
+		return
 	}
-	w.endOps()
+	inst.frameTimes.recordFrame(w, time.Since(start), frameMessages()-msgs)
+	if fErr != nil {
+		c.Label("windowhost: frame error: " + fErr.Error()).Send()
+	}
 }
 
-// mountGuarded runs the window's Mount. A panic in it is a failed Mount, and
-// the window shows the mount error, when Mount sent nothing to the client:
-// the frame stream is then as balanced as it was before the call. A Mount
-// that panicked after drawing has left the stream unbalanced, and its panic
-// is re-raised as frameReraising's is (ADR-0386).
-func mountGuarded(w *window, logger zerolog.Logger) (err error) {
-	msgs := frameMessages()
-	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-		err = ph.ConvertPanicToError(r)
-		if frameMessages() != msgs {
-			logPanickedWindow(w, logger, err, "windowhost: Mount panicked after drawing; the frame cannot go on")
-			panic(r)
-		}
-		logPanickedWindow(w, logger, err, "windowhost: Mount panicked; the window shows it as a failed mount")
-	}()
-	err = w.appInst.Mount(w.mountCtx)
+// mountGuarded runs the window's Mount inside an atomic UI rollback boundary
+// (c.RunIsolated). Any panic — even after Mount drew widgets, opened
+// containers, pushed ids, or started a deferred-block capture — is rolled back
+// cleanly and turned into a failed mount so the host and sibling windows keep
+// running (ADR-0448).
+func mountGuarded(w *window, ids *c.WidgetIdStack, logger zerolog.Logger) (err error) {
+	res := c.RunIsolated(func() {
+		err = w.appInst.Mount(w.mountCtx)
+	}, w.appIds, ids)
+	if res.Panicked {
+		err = res.Err
+		logPanickedWindow(w, logger, err, "windowhost: Mount panicked; rolled back as a failed mount")
+	}
 	return
 }
 
-// frameReraising draws the window's menu bar, with the app's menus when it
-// has any, and runs the window's Frame. A panic in either is logged at Error
-// level with the window's app and the panic site's stack, then re-raised: a
-// Frame that stopped midway has left the immediate-mode stream unbalanced —
-// containers opened on the client and not closed, the id and capture stacks
-// mid-push — and no frame drawn after it would be sound. The re-raised panic
-// unwinds into the host's Run, which reaps every window (Unmount, the
-// workingset save, the drain) before the process exits (ADR-0386).
-func frameReraising(w *window, logger zerolog.Logger, bar menuBar) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			logPanickedWindow(w, logger, ph.ConvertPanicToError(r), "windowhost: Frame panicked; the host shuts down")
-			panic(r)
-		}
-	}()
-	menus, _ := w.appInst.(app.MenuBarAppI)
-	bar.render(menus)
-	err = w.appInst.Frame(w.frameCtxApp)
+// frameIsolated runs the window's operations command stage, its menu bar (with
+// the app's menus when it has any), its Frame, and its operations end-of-frame
+// hook inside an atomic UI rollback boundary (c.RunIsolated). On normal
+// completion every staged wire message and databinding commits cleanly. On a
+// panic — or an unclosed deferred-block capture — every staged message, leaked
+// capture, databinding, seenIds entry, and WidgetIdStack push is rolled back
+// and returned in iso so the caller can isolate the window and draw its fault
+// card in the same frame (ADR-0448).
+func frameIsolated(w *window, ids *c.WidgetIdStack, bar menuBar) (iso c.IsolateResult, err error) {
+	iso = c.RunIsolated(func() {
+		w.beginOps()
+		salt := w.appIds.PrepareHighEntropy(windowhostInstanceSalt(w.key)).DeriveStacked()
+		menus, _ := w.appInst.(app.MenuBarAppI)
+		bar.render(menus)
+		err = w.appInst.Frame(w.frameCtxApp)
+		// Pop on normal exit only (no defer): if Frame panicked with an
+		// unconsumed PrepareStr on w.appIds, deferring PopIdFromStackChecked
+		// would trigger a secondary "builder is in wrong state" panic that
+		// overwrites the original panic value; RunIsolated restores w.appIds
+		// cleanly from its checkpoint instead.
+		w.appIds.PopIdFromStackChecked(salt)
+		w.endOps()
+	}, w.appIds, ids)
 	return
 }
 

@@ -40,7 +40,8 @@ func (inst menuBar) render(menus app.MenuBarAppI) {
 	if h.agentChrome != nil {
 		agentStatus, agentItems = h.agentChrome.WindowStatus(uint64(w.key))
 	}
-	hostItems := windowSvgButton || windowPauseButton
+	pauseItem := windowPauseButton && !w.isFaulted()
+	hostItems := windowSvgButton || pauseItem
 	if menus == nil && !hostItems && !agentItems {
 		return
 	}
@@ -63,7 +64,7 @@ func (inst menuBar) render(menus app.MenuBarAppI) {
 					h.saveDialog(inst.ids).Show()
 				}
 			}
-			if windowPauseButton {
+			if pauseItem {
 				h.renderPauseItem(w, inst.ids)
 			}
 			if agentItems {

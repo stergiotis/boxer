@@ -255,3 +255,8 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0395](./0395-io-takes-a-context.md): caller-supplied deadlines and cancellation on I/O and bus requests
 - [ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md): host-owned window menu bars rendered inside `frameReraising`
 - [watchbill-architecture](../explanation/watchbill-architecture.md): the per-handler recover pattern this follows
+
+## Updates
+
+- **2027-01-01:** [ADR-0448](./0448-mid-frame-panic-isolation-by-transactional-staging.md) (proposed) supersedes §SD2 by introducing transactional staging on `Fffi2` and atomic UI rollback in `bindings.RunIsolated`. `windowhost` (`frameIsolated` and `mountGuarded`), `browserhost`, and `hostchrome` now roll back panicking frames, isolate the offending window to a host-owned fault card, and skip workingset persistence for faulted windows instead of terminating the host process.
+

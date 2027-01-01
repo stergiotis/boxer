@@ -459,3 +459,4 @@ withdrawn, deferred — is described in the
 | [0445](./0445-watching-a-headless-host-from-a-window.md) | Watching a headless host from a window — video through an ffmpeg process, or the host's own meshes | proposed | 2026-12-30 |  |
 | [0446](./0446-operating-a-headless-host-from-a-window.md) | Operating a headless host from a window — an input area that hands its events to Go | proposed | 2026-12-30 |  |
 | [0447](./0447-connections-to-named-endpoints-as-a-capability.md) | Connections to named endpoints as a capability — the runtime dials, also over SSH | proposed | 2026-12-30 |  |
+| [0448](./0448-mid-frame-panic-isolation-by-transactional-staging.md) | Mid-`Frame` panic isolation by transactional staging | proposed | 2027-01-01 |  |

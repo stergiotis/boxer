@@ -85,3 +85,37 @@ func TestMarksMenuDraws(t *testing.T) {
 	}
 	assert.Equal(t, 2, scene.Len(), "drawing the menu clears nothing")
 }
+
+func TestAdaptToRenderer_IsolatesMidFramePanic(t *testing.T) {
+	take, reset := egui2test.InstallRecording()
+	defer reset()
+
+	calls := 0
+	m := app.Manifest{
+		Id:      "hostchrome.test.panicky",
+		Version: "0.1.0",
+		Display: "hostchrome test (panicky)",
+		Summary: "panics mid-frame",
+		Topics:  []app.TopicT{app.TopicRuntime},
+		Surface: app.SurfaceWindowed,
+	}
+	a, err := app.NewLegacyFuncApp(m, func() (err error) {
+		calls++
+		c.Horizontal().Send()
+		c.Label("Doomed adapted body").Send()
+		panic("adapted boom")
+	})
+	require.NoError(t, err)
+
+	r := AdaptToRenderer(a)
+	require.NotPanics(t, func() { require.NoError(t, r()) })
+	stream := take()
+	assert.NotContains(t, string(stream), "Doomed adapted body")
+	assert.Contains(t, string(stream), "Window crashed")
+	assert.Contains(t, string(stream), "adapted boom")
+
+	// Second tick stays on the fault card without re-calling the app.
+	c.CurrentApplicationState.StateManager.ScriptReset()
+	require.NotPanics(t, func() { require.NoError(t, r()) })
+	assert.Equal(t, 1, calls)
+}

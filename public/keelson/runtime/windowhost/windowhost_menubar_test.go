@@ -34,7 +34,10 @@ func TestMenuBarDrawsAppMenusBeforeFrame(t *testing.T) {
 	require.NoError(t, reg.Register(a))
 	h := NewInst(t.Context(), reg, zerolog.Nop())
 	w := openPanicky(t, h)
-	require.NoError(t, frameReraising(w, h.logger, menuBar{inst: h, w: w, ids: c.NewWidgetIdStack()}))
+	ids := c.NewWidgetIdStack()
+	iso, err := frameIsolated(w, ids, menuBar{inst: h, w: w, ids: ids})
+	require.False(t, iso.Panicked)
+	require.NoError(t, err)
 	assert.Equal(t, []string{"menus", "frame"}, a.calls)
 
 	var bare app.AppI = &a.panickyApp

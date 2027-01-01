@@ -341,9 +341,9 @@ func (inst *Inst) captureConfig(w *window) (cfg []byte) {
 		}
 		return true
 	}
-	// A composer is asked only where a close would ask it: a mounted
-	// instance that this window alone holds.
-	if w.manifest.Workingset && w.mount != nil && w.mount.mounted && w.mount.mountErr == nil && w.mount.refs == 1 {
+	// A composer is asked only where a close would ask it: a mounted,
+	// unfaulted instance that this window alone holds.
+	if w.manifest.Workingset && w.mount != nil && w.mount.mounted && w.mount.mountErr == nil && w.mount.fault == nil && w.mount.refs == 1 {
 		if composer, ok := w.appInst.(app.WorkingsetComposerI); ok {
 			var composed []byte
 			cErr := ph.Guard(func() (err error) {

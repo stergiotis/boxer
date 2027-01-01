@@ -100,6 +100,13 @@ func (inst *Inst) saveWorkingset(ctx context.Context, w *window, reason string) 
 	if !w.manifest.Workingset {
 		return
 	}
+	if w.isFaulted() {
+		inst.logger.Info().
+			Str("id", string(w.manifest.Id)).
+			Uint64("windowKey", uint64(w.key)).
+			Msg("windowhost: skipping workingset save for faulted window")
+		return
+	}
 	inst.mu.Lock()
 	runId := inst.runId
 	state := inst.state

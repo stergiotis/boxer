@@ -74,7 +74,7 @@ func (inst *Inst) requestPause(key WindowKeyT, req int8, from string) (ok bool) 
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	for _, w := range inst.windows {
-		if w.key == key && !w.closeReq {
+		if w.key == key && !w.closeReq && !w.isFaulted() {
 			w.pauseReq, w.pauseFrom = req, from
 			return true
 		}
@@ -112,7 +112,7 @@ func (inst *Inst) applyPauses(windows []*window, now time.Time) {
 // is in does nothing.
 func (inst *Inst) applyPause(w *window, pause bool, from string, now time.Time) {
 	inst.mu.Lock()
-	if pause == !w.pausedSince.IsZero() {
+	if w.isFaulted() || pause == !w.pausedSince.IsZero() {
 		inst.mu.Unlock()
 		return
 	}
@@ -174,18 +174,20 @@ func (inst *Inst) applyPause(w *window, pause bool, from string, now time.Time) 
 }
 
 // instancePausedLocked says whether the instance under w must hear of a
-// change, and what: it is paused while every open window over it is, and
-// hears of it only once mounted. Under inst.mu.
+// change, and what: it is paused while every open window over it is paused or
+// faulted, and hears of it only once mounted. Under inst.mu.
 func (inst *Inst) instancePausedLocked(w *window) (tell bool, paused bool) {
 	ms := w.mount
 	if ms == nil || !ms.mounted {
 		return
 	}
 	paused = true
-	for _, cand := range inst.windows {
-		if cand.mount == ms && !cand.closeReq && cand.pausedSince.IsZero() {
-			paused = false
-			break
+	if ms.fault == nil {
+		for _, cand := range inst.windows {
+			if cand.mount == ms && !cand.closeReq && cand.pausedSince.IsZero() {
+				paused = false
+				break
+			}
 		}
 	}
 	if paused != ms.toldPaused {
