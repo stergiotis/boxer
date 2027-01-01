@@ -46,9 +46,11 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/breadcrumbs"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
 
 type stepE uint8
@@ -291,6 +293,13 @@ type App struct {
 	applyArmed   bool
 	selected     datacatalog.TableRef
 
+	// The grids of the Structure and Differences pages (jackstay_tables.go)
+	// and the column widths kept for them, taken on the first frame.
+	structureGrid planGrid
+	diffGrid      planGrid
+	widths        *colwidth.Resolver
+	widthsTaken   bool
+
 	// Differences.
 	diffJob bgjob.Runner[stepResult]
 	final   bool
@@ -425,10 +434,19 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.fileJob.Cancel()
 	inst.reloadJob.Cancel()
 	inst.disks.Close()
+	inst.structureGrid.release()
+	inst.diffGrid.release()
 	return
 }
 
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
+	if !inst.widthsTaken {
+		inst.widthsTaken = true
+		var werr error
+		if inst.widths, werr = recordtable.AcquireWidths(ctx); werr != nil {
+			inst.logger.Debug().Err(werr).Msg("jackstay: stored column widths not read")
+		}
+	}
 	inst.takeResults()
 	inst.keepArmed()
 	if wait := inst.schedulePreflight(time.Now()); wait > 0 {

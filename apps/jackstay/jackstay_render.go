@@ -19,6 +19,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/breadcrumbs"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
 
@@ -548,16 +549,17 @@ func (inst *App) renderConnect() {
 func (inst *App) renderRecent() {
 	sectionhead.New("Resume a plan").Send()
 	small("A plan file records what each step found and did. Opening one lands on the step it was left at.")
-	for range c.Grid(inst.ids.PrepareStr("recent")).NumColumns(4).Striped(true).KeepIter() {
-		for i, r := range inst.recent {
-			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-				if c.Button(inst.ids.PrepareStr("open"), c.Atoms().Text(r.Name).Keep()).Frame(false).SendResp().HasPrimaryClicked() && !inst.planBusy() {
+	tip := "Open this plan"
+	if inst.planBusy() {
+		tip = "A step is running; wait for it or cancel it before opening another plan"
+	}
+	for range c.IdScope(inst.ids.PrepareStr("recent")) {
+		for range listrow.Rows() {
+			for _, r := range inst.recent {
+				if listrow.New(inst.ids.PrepareStr(r.Name), r.Name, r.Name == inst.planName).State("at "+r.Step).Right(r.At.Local().Format("Jan 2 15:04")).
+					Below(r.Source+" → "+r.Target).Tip(tip).SendResp().HasPrimaryClicked() && !inst.planBusy() {
 					inst.startOpen(r.Name, false)
 				}
-				c.Label(r.Source + " → " + r.Target).Send()
-				c.Label("at " + r.Step).Send()
-				weak(r.At.Local().Format("Jan 2 15:04"))
-				c.EndRow()
 			}
 		}
 	}
@@ -748,38 +750,7 @@ func (inst *App) renderStructure() {
 		})
 	}
 	space()
-	for range c.Grid(inst.ids.PrepareStr("tables")).NumColumns(6).Striped(true).KeepIter() {
-		heading("verdict")
-		heading("source")
-		heading("target")
-		heading("rows")
-		heading("size")
-		heading("leeway")
-		c.EndRow()
-		for i := range p.Tables {
-			t := &p.Tables[i]
-			for range c.IdScope(inst.ids.PrepareStr("t-" + t.Source.String())) {
-				badge.New(inst.ids.PrepareStr("v"), t.Verdict.String()).Tone(verdictTone(t.Verdict)).Variant(badge.VariantSoft).Size(badge.SizeSm).
-					Tooltip(tableGloss(t)).Send()
-				if c.Button(inst.ids.PrepareStr("src"), c.Atoms().Text(t.Source.String()).Keep()).Frame(false).
-					Selected(inst.selected == t.Source).SendResp().HasPrimaryClicked() {
-					inst.selected = t.Source
-				}
-				c.Label(t.Target.String()).Send()
-				c.Label(strconv.FormatUint(t.Rows, 10)).Send()
-				c.Label(progressest.FormatBytes(int64(t.Bytes))).Send()
-				lw := "—"
-				if t.Leeway {
-					lw = "yes"
-					if t.LeewayRelation != "" {
-						lw += " (" + t.LeewayRelation + ")"
-					}
-				}
-				c.Label(lw).Send()
-				c.EndRow()
-			}
-		}
-	}
+	inst.renderStructureTables()
 	inst.renderSelectedStructure()
 	inst.cliHint("apply-ddl --plan {plan} --confirm")
 }

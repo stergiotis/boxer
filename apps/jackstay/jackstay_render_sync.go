@@ -71,50 +71,7 @@ func (inst *App) renderDifferences() {
 		})
 	}
 	space()
-	for range c.Grid(inst.ids.PrepareStr("diffs")).NumColumns(3).Striped(true).KeepIter() {
-		heading("table")
-		heading("content")
-		heading("chunks")
-		c.EndRow()
-		for i := range inst.plan.Tables {
-			t := &inst.plan.Tables[i]
-			if !t.Verdict.IsSyncable() {
-				continue
-			}
-			for range c.IdScope(inst.ids.PrepareStr("d-" + t.Source.String())) {
-				if c.Button(inst.ids.PrepareStr("src"), c.Atoms().Text(t.Source.String()).Keep()).Frame(false).
-					Selected(inst.selected == t.Source).SendResp().HasPrimaryClicked() {
-					inst.selected = t.Source
-				}
-				switch {
-				case !t.IsDiffable():
-					weak("apply the DDL first")
-					c.Label("").Send()
-				case t.Diff == nil:
-					weak("not compared")
-					c.Label("").Send()
-				case t.Diff.IsIdentical():
-					badge.New(inst.ids.PrepareStr("same"), "identical").Tone(badge.ToneSuccess).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
-					c.Label(fmt.Sprintf("%d", t.Diff.Chunks)).Send()
-				default:
-					d := t.Diff
-					s := fmt.Sprintf("%d missing, %d extra, %d changed", d.Missing, d.Extra, d.Changed)
-					tip := "rows missing on the target, extra on the target, and present on both with different content"
-					if d.UnresolvedLeaves > 0 {
-						s += fmt.Sprintf(" (+%d leaves not compared row by row)", d.UnresolvedLeaves)
-						tip += "\nsome differing leaves were too large for the row-by-row budget; their rows are not counted"
-					}
-					if d.MaybeSpurious {
-						s += " — merge engine read without FINAL"
-						tip += "\na merge engine read without FINAL: rows a merge would drop still count"
-					}
-					badge.New(inst.ids.PrepareStr("differs"), s).Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tip).Send()
-					c.Label(fmt.Sprintf("%d of %d differ", len(d.Differing), d.Chunks)).Send()
-				}
-				c.EndRow()
-			}
-		}
-	}
+	inst.renderDiffTables()
 	inst.renderSelectedDiff()
 	cmd := "diff --plan {plan}"
 	if inst.final {
