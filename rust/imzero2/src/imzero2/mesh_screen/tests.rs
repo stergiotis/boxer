@@ -68,6 +68,7 @@ fn a_mesh_lands_in_the_rectangle_with_its_clip() {
         assert!(!starved);
         place = resp.rect;
     });
+    out.textures_delta.clear();
     let shapes = std::mem::take(&mut out.shapes);
     let found = shapes
         .iter()
@@ -90,10 +91,11 @@ fn a_screen_without_the_base_revision_reports_itself_starved() {
     let same = frame(&[7, 7], &[]);
     let mut show = |base, rev, data: &[u8]| {
         let mut starved = false;
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let ctx = ui.ctx().clone();
             starved = screens.show(ui, &ctx, 1, vec2(50.0, 50.0), base, rev, 1.0, data).1;
         });
+        out.textures_delta.clear();
         starved
     };
     assert!(show(4, 5, &same), "nothing to build on");
