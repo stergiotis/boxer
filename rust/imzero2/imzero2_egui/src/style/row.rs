@@ -388,12 +388,15 @@ mod tests {
         out
     }
 
+    /// What a test lays out after a button, and what it is called in a failure.
+    type Case<'a> = (&'a str, &'a dyn Fn(&mut Ui) -> Rect);
+
     #[test]
     fn a_scope_and_a_badge_move_to_the_next_line_whole() {
         let label = "Leave out generated files";
         let mut one_line = 0.0;
         pass(Density::Standard, |ui| {
-            one_line = ui.button(label).rect.height()
+            one_line = ui.button(label).rect.height();
         });
         let scoped = |ui: &mut Ui| scope(ui, |ui| ui.button(label).rect).inner;
         let greyed = |ui: &mut Ui| {
@@ -410,7 +413,7 @@ mod tests {
             .rect
         };
         let hinted = |ui: &mut Ui| scope(ui, badge).inner;
-        let cases: [(&str, &dyn Fn(&mut Ui) -> Rect); 4] = [
+        let cases: [Case<'_>; 4] = [
             ("scope", &scoped),
             ("greyed", &greyed),
             ("badge", &badge),
@@ -441,7 +444,7 @@ mod tests {
             show_on_line(ui, Id::new("badge"), Frame::new().inner_margin(1.0), small).response.rect
         };
         let scoped = |ui: &mut Ui| scope(ui, small).inner;
-        let cases: [(&str, &dyn Fn(&mut Ui) -> Rect); 2] = [("badge", &badge), ("scope", &scoped)];
+        let cases: [Case<'_>; 2] = [("badge", &badge), ("scope", &scoped)];
         for (name, add) in cases {
             let last = std::cell::Cell::new(Rect::NOTHING);
             let (first, rect, _) = after_a_button(300.0, |ui| {
