@@ -158,6 +158,16 @@ func TestOperatesAHostOverSSH(t *testing.T) {
 	node(t, here, "the picture again", valued("lab · 800×500"))
 	require.Equal(t, 2, srv.Forwards())
 
+	// A loss while in control is asked about once the host is back, and the
+	// answer operates it again.
+	require.NoError(t, here.ClickNode(node(t, here, "the switch", named("Control")).Id))
+	node(t, here, "control again", valued("in control"))
+	srv.DropConnections()
+	again := node(t, here, "the question", named("Take control"))
+	require.NoError(t, here.ClickNode(again.Id))
+	node(t, here, "control after the question", valued("in control"))
+	require.Equal(t, 3, srv.Forwards())
+
 	srv.RefuseLogin()
 	srv.DropConnections()
 	node(t, here, "the refusal", func(n *carrierclient.TreeNode) bool { return n.Value == "refused" })

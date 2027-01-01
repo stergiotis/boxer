@@ -227,6 +227,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.observe()
 	inst.renderControls()
 	inst.renderStatus()
+	inst.renderControlLost()
 	inst.renderScreen()
 	inst.fitHost(time.Now())
 	return nil

@@ -179,10 +179,16 @@ func (inst *Watcher) SetControl(on bool) {
 	}
 	st.Control, st.InControl = on, on && st.Active
 	if on {
-		st.TakenAt = time.Time{}
+		st.TakenAt, st.ControlLost = time.Time{}, false
 	}
 	inst.mu.Unlock()
 	inst.changed()
+}
+
+// LeaveControl says that control which a lost connection ended is not wanted
+// back.
+func (inst *Watcher) LeaveControl() {
+	inst.update(func(st *Status) { st.ControlLost = false })
 }
 
 // Send queues input for the host, in order, and does not wait. Without control

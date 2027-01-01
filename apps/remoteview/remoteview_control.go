@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierclient"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 )
 
 const (
@@ -353,6 +354,41 @@ func forward(to hostI, rows []c.InputAreaRow, perX, perY float32, held *hostCopy
 		to.Send(events...)
 	}
 	return said
+}
+
+const (
+	answerControl = "control"
+	answerWatch   = "watch"
+)
+
+// asksForControl says that the connection was lost under a person who operated
+// the host, and is back. What they type and click goes nowhere then, and the
+// switch being off is easy to overlook.
+func (inst *App) asksForControl() (yes bool) {
+	return inst.session != nil && inst.status.ControlLost && !inst.status.Control && inst.machine.Current() == phaseWatching
+}
+
+func (inst *App) renderControlLost() {
+	if !inst.asksForControl() {
+		return
+	}
+	in := decision.Input{Ids: inst.ids, ScopeKey: "control-lost", Origin: decision.OriginRequest,
+		Title:   "The connection was lost and is back. Operate the host again?",
+		Follows: []string{"Until you take control, nothing you type or click here reaches the host."},
+		Options: []decision.Option{
+			{Key: answerControl, Label: "Take control", Role: decision.RoleAffirm},
+			{Key: answerWatch, Label: "Only watch", Role: decision.RoleDecline},
+		}}
+	if !inst.status.Active {
+		in.Follows = append(in.Follows, "Another viewer operates it now. Taking control ends that.")
+	}
+	switch decision.Render(in).Chosen {
+	case answerControl:
+		inst.session.watcher.SetControl(true)
+		inst.note.drop(noteWatching)
+	case answerWatch:
+		inst.session.watcher.LeaveControl()
+	}
 }
 
 // renderControl draws the switch, which the row and the menu both have. It

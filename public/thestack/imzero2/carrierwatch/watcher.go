@@ -91,6 +91,10 @@ type Status struct {
 	// TakenAt is when another viewer last took the session while this one had
 	// control, which ended it; zero after control was asked for again.
 	TakenAt time.Time
+	// ControlLost says that the connection ended while this viewer wanted
+	// control, which ended it. It holds until control is asked for again or
+	// [Watcher.LeaveControl] says that it is not wanted.
+	ControlLost bool
 	// HostCodecs are the video codecs the host says it can send, for
 	// [Watcher.SetCodec]; none from a host that encodes none, or that is from
 	// before it said so.
@@ -252,6 +256,7 @@ func (inst *Watcher) Run(ctx context.Context) (err error) {
 		inst.update(func(st *Status) {
 			st.State, st.Err = StateLost, err
 			st.Active, st.Viewers = false, 0
+			st.ControlLost = st.ControlLost || st.Control
 			st.Control, st.InControl, st.Cursor = false, false, 0
 		})
 		select {

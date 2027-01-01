@@ -81,7 +81,8 @@ Chinese or Japanese, does not reach the host.
 
 Control ends when you switch it off, when the connection ends, when the window
 is paused, and when another viewer takes the host over. It does not come back by
-itself. Keys and buttons you still hold at that moment are released on the host.
+itself. After a lost connection the window asks above the picture whether to
+take it again. Keys and buttons you still hold at that moment are released on the host.
 
 The **Clipboard** menu says which way copied text may travel while you have
 control:

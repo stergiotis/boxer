@@ -209,6 +209,40 @@ func TestANewConnectionHasNoControl(t *testing.T) {
 	assert.Empty(t, got)
 }
 
+// That a loss ended control is remembered over the connections that follow,
+// until the person settles it.
+func TestControlLostWithTheConnection(t *testing.T) {
+	t.Parallel()
+	w, peers, _ := controlled(t, Config{})
+	p := <-peers
+	p.roster(carrierclient.Role_ROLE_ACTIVE, 1)
+	eventually(t, "the active role", func() bool { return w.Status().Active })
+	lose := func() {
+		t.Helper()
+		before := w.Status().Connects
+		_ = p.conn.Close()
+		p = <-peers
+		p.roster(carrierclient.Role_ROLE_ACTIVE, 1)
+		eventually(t, "the next connection", func() bool { st := w.Status(); return st.Connects == before+1 && st.Active })
+	}
+	w.SetControl(true)
+	w.SetControl(false)
+	lose()
+	assert.False(t, w.Status().ControlLost, "it was given up before")
+	w.SetControl(true)
+	lose()
+	assert.True(t, w.Status().ControlLost)
+	lose()
+	assert.True(t, w.Status().ControlLost, "still")
+	w.SetControl(true)
+	assert.False(t, w.Status().ControlLost)
+
+	w.update(func(st *Status) { st.Control, st.ControlLost = false, true })
+	w.LeaveControl()
+	assert.False(t, w.Status().ControlLost)
+	assert.False(t, w.Status().Control)
+}
+
 // The host hears of every picture, counted from the keyframe this viewer
 // joined at, and anew for each stream.
 func TestTheHostHearsOfEveryPicture(t *testing.T) {

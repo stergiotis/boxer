@@ -113,6 +113,29 @@ func TestInputStaysWhileAStreamStarts(t *testing.T) {
 	assert.False(t, inst.operating())
 }
 
+// The question about control stands only while the host is watched again, and
+// not while the switch is on.
+func TestAsksForControlAfterALoss(t *testing.T) {
+	defer egui2test.Install()()
+	inst := newApp()
+	require.NoError(t, inst.Mount(apptest.MountContext(t, AppId)))
+	defer func() { _ = inst.Unmount(nil) }()
+	inst.machine.Mirror(phaseWatching)
+	inst.session = &session{}
+	assert.False(t, inst.asksForControl(), "nothing was lost")
+	inst.status.ControlLost = true
+	assert.True(t, inst.asksForControl())
+	inst.renderControlLost()
+	inst.status.Active = true
+	inst.renderControlLost()
+	inst.status.Control = true
+	assert.False(t, inst.asksForControl())
+	inst.status.Control = false
+	inst.machine.Mirror(phaseLost)
+	assert.False(t, inst.asksForControl(), "there is no host to operate")
+	inst.session = nil
+}
+
 func TestScreenSize(t *testing.T) {
 	for name, tc := range map[string]struct {
 		w, h         int

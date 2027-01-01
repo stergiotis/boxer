@@ -93,7 +93,9 @@ A connection that ends is handled by the host in the same way.
 **Control**, asks for the active place if another viewer has it, and input is
 sent only while the host's roster says that this viewer is active. If somebody
 takes the session, the switch goes off and says so; it does not take it back.
-Connecting again after a loss does not switch it on again.
+Connecting again after a loss does not switch it on again. What the person types
+then goes nowhere, which the switch alone does not make plain, so the window asks
+above the picture whether to take control again.
 
 Sending does not block the frame. Events wait in a queue that one goroutine
 writes. Consecutive movements are joined to the last one; nothing else is ever
