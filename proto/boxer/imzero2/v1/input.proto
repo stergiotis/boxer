@@ -169,6 +169,8 @@ message SessionControl {
     CaptureDone capture_done = 14;      // server→client
     // ADR-0445 SD6: which lane and codec the host sends its screen on.
     SetLane set_lane = 15;              // client→server
+    // ADR-0242 SD6: which picture the viewer has got to.
+    FrameShown frame_shown = 16;        // client→server
   }
 }
 
@@ -433,6 +435,15 @@ message ViewportResize {
 
 message Ping {
   uint64 nonce = 1;
+}
+
+// Client→server (ADR-0242 SD6): the viewer has decoded this access unit and
+// has its picture. Sent for every picture, by a passive viewer too. From the
+// first one on, the host holds new pictures back while the active viewer has
+// several still to come; a viewer that never sends it gets every picture at
+// once.
+message FrameShown {
+  uint64 frame_index = 1;  // VideoChunk.frame_index
 }
 
 // Server→client video payload (prefix 0x01). One message per H.264

@@ -17,7 +17,8 @@
 //
 // A viewer that has not asked for control sends no input, also when the host made
 // it the active one for being the first. Then it only says which codecs this
-// machine decodes, which the host's own codec control goes by. Control ends when another viewer takes
+// machine decodes, which the host's own codec control goes by, and which picture
+// it has got to, which the host's pace goes by. Control ends when another viewer takes
 // the session or the connection is lost, and has to be asked for again: a window
 // left open does not type into a host by itself.
 //

@@ -104,6 +104,8 @@ pub struct EncodedFrame {
     pub generation: u64,
     /// Container-level key-frame flag (NUT — ADR-0088 SD4), for any codec.
     pub keyframe: bool,
+    /// Position in its generation's stream, from 0: `VideoChunk.frame_index`.
+    pub index: u64,
     /// Pre-framed WebSocket payload: the 0x01 prefix + `VideoChunk`.
     pub payload: Vec<u8>,
 }
@@ -124,7 +126,106 @@ pub enum EncoderTarget {
         /// new one continues the sequence instead of restarting it, so a frame
         /// from the old sink can never carry a number the new one will reuse.
         generation: Arc<AtomicU64>,
+        /// Holds frames back while the viewer that sets the pace is behind.
+        pace: Arc<Pace>,
     },
+}
+
+/// How many pictures may be on their way to the viewer that sets the pace.
+/// Fewer would leave the encoder idle for a round trip; each one more is a
+/// picture a slow viewer lags further behind.
+const PACE_AHEAD: u64 = 4;
+
+/// How long a viewer may report nothing before it is sent a picture all the
+/// same. A decoder that holds pictures back until more arrive would otherwise
+/// wait for the host while the host waits for it.
+const PACE_STALL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Keeps the encoder from running ahead of the viewer that looks at its
+/// pictures (ADR-0242 SD6). The drain counts what was encoded, the carrier
+/// says what the viewer has got to, and the feeder waits while the two are too
+/// far apart. What it holds back stays in the [`FrameMailbox`], where a newer
+/// frame replaces it: a slow viewer gets fewer pictures, each of them recent,
+/// and still gets the last one of a screen that comes to rest.
+#[derive(Default)]
+pub struct Pace {
+    inner: Mutex<PaceInner>,
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct PaceInner {
+    /// The encoder `sent` counts for.
+    generation: u64,
+    sent: u64,
+    /// The generation a viewer watches and how many of its frames are behind
+    /// it. `None` while nobody sets the pace.
+    shown: Option<(u64, u64)>,
+}
+
+impl PaceInner {
+    fn is_behind(&self, generation: u64) -> bool {
+        self.generation == generation
+            && self
+                .shown
+                .is_some_and(|(g, n)| g == generation && self.sent.saturating_sub(n) >= PACE_AHEAD)
+    }
+}
+
+impl Pace {
+    /// The viewer that sets the pace has `shown` frames of a generation behind
+    /// it; `None` lifts the pace.
+    pub fn follow(&self, shown: Option<(u64, u64)>) {
+        self.inner.lock().expect("pace poisoned").shown = shown;
+        self.cv.notify_all();
+    }
+
+    /// How many frames the encoder of `generation` has produced.
+    pub fn sent(&self, generation: u64) -> u64 {
+        let g = self.inner.lock().expect("pace poisoned");
+        if g.generation == generation {
+            g.sent
+        } else {
+            0
+        }
+    }
+
+    /// The encoder of `generation` has produced `sent` frames so far.
+    pub fn record_sent(&self, generation: u64, sent: u64) {
+        let mut g = self.inner.lock().expect("pace poisoned");
+        g.generation = generation;
+        g.sent = sent;
+    }
+
+    #[cfg(test)]
+    pub fn is_behind(&self, generation: u64) -> bool {
+        self.inner.lock().expect("pace poisoned").is_behind(generation)
+    }
+
+    /// Wait until the viewer has caught up, `closed` holds, or it has been
+    /// silent for [`PACE_STALL`].
+    fn wait_for_room(&self, generation: u64, closed: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + PACE_STALL;
+        let mut g = self.inner.lock().expect("pace poisoned");
+        while g.is_behind(generation) && !closed() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                tracing::debug!(
+                    generation,
+                    "the viewer is behind and reports nothing — sending on"
+                );
+                return;
+            }
+            g = self.cv.wait_timeout(g, left).expect("pace poisoned").0;
+        }
+    }
+
+    /// Have a waiting feeder look at its `closed` again. Taking the lock is
+    /// what keeps the wake-up from falling between its look and its wait.
+    fn wake(&self) {
+        drop(self.inner.lock().expect("pace poisoned"));
+        self.cv.notify_all();
+    }
 }
 
 /// Allocate the next encoder generation from a shared counter, returning it.
@@ -200,19 +301,28 @@ impl FrameMailbox {
         self.dropped.load(Ordering::Relaxed)
     }
 
-    /// Block until a frame is available; return None once closed and
-    /// drained.
-    fn wait_next(&self) -> Option<Vec<u8>> {
+    /// Block until a frame is available, and leave it there; return false once
+    /// closed and drained. A frame that is taken only when it can be used is
+    /// the newest one at that time.
+    fn wait_pending(&self) -> bool {
         let mut g = self.inner.lock().expect("frame mailbox poisoned");
         loop {
-            if let Some(buf) = g.latest.take() {
-                return Some(buf);
+            if g.latest.is_some() {
+                return true;
             }
             if g.closed {
-                return None;
+                return false;
             }
             g = self.cv.wait(g).expect("frame mailbox poisoned");
         }
+    }
+
+    fn take(&self) -> Option<Vec<u8>> {
+        self.inner.lock().expect("frame mailbox poisoned").latest.take()
+    }
+
+    fn is_closed(&self) -> bool {
+        self.inner.lock().expect("frame mailbox poisoned").closed
     }
 
     fn recycle(&self, buf: Vec<u8>) {
@@ -234,11 +344,19 @@ impl FrameMailbox {
 }
 
 /// Drain the mailbox into ffmpeg's stdin until closed or a write fails.
-/// Blocking here (ffmpeg stdin full under congestion) does not reach the
-/// render thread — that is the point of SD9.
-fn run_feeder(mailbox: Arc<FrameMailbox>, stdin: Option<std::process::ChildStdin>) {
+/// Blocking here (ffmpeg stdin full under congestion, or a viewer that is
+/// behind `pace`) does not reach the render thread — that is the point of SD9.
+fn run_feeder<W: std::io::Write>(
+    mailbox: Arc<FrameMailbox>,
+    stdin: Option<W>,
+    pace: Option<(Arc<Pace>, u64)>,
+) {
     let Some(mut stdin) = stdin else { return };
-    while let Some(buf) = mailbox.wait_next() {
+    while mailbox.wait_pending() {
+        if let Some((pace, generation)) = &pace {
+            pace.wait_for_room(*generation, || mailbox.is_closed());
+        }
+        let Some(buf) = mailbox.take() else { continue };
         if let Err(e) = std::io::Write::write_all(&mut stdin, &buf) {
             tracing::warn!(error=%e, "ffmpeg stdin write failed — feeder stopping (render thread will respawn)");
             mailbox.dead.store(true, Ordering::Release);
@@ -698,6 +816,10 @@ impl EncoderSink {
         // (ADR-0024 SD9). The file drain reads stdout and is unblocked by the
         // child kill, so it needs no flag.
         let drain_stop = Arc::new(AtomicBool::new(false));
+        let pace = match &self.target {
+            EncoderTarget::File(_) => None,
+            EncoderTarget::Channel { pace, .. } => Some((pace.clone(), generation)),
+        };
         let drain = match &self.target {
             EncoderTarget::File(path) => {
                 let path = path.clone();
@@ -705,15 +827,16 @@ impl EncoderSink {
                     .name("imzero2-h264-drain".to_owned())
                     .spawn(move || drain_to_file(stdout, &path, restart))?
             }
-            EncoderTarget::Channel { tx, .. } => {
+            EncoderTarget::Channel { tx, pace, .. } => {
                 let tx = tx.clone();
+                let pace = pace.clone();
                 let stop = drain_stop.clone();
                 // The generation travels into the drain thread *by value*, so
                 // every frame it emits is stamped with the encoder that
                 // produced it however long it spends in the channel.
                 std::thread::Builder::new()
                     .name("imzero2-video-drain".to_owned())
-                    .spawn(move || drain_to_channel_nut(stdout, &tx, &stop, generation))?
+                    .spawn(move || drain_to_channel_nut(stdout, &tx, &stop, generation, &pace))?
             }
         };
         // Fresh mailbox per spawn: a new generation cleanly separates the
@@ -724,7 +847,7 @@ impl EncoderSink {
             let mb = mailbox.clone();
             std::thread::Builder::new()
                 .name("imzero2-h264-feeder".to_owned())
-                .spawn(move || run_feeder(mb, stdin))?
+                .spawn(move || run_feeder(mb, stdin, pace))?
         };
         self.child = Some(child);
         self.mailbox = mailbox;
@@ -740,8 +863,11 @@ impl EncoderSink {
     }
 
     fn reap(&mut self) {
-        // Wake a feeder parked on the condvar...
+        // Wake a feeder parked on the condvar, or waiting for the viewer...
         self.mailbox.close();
+        if let EncoderTarget::Channel { pace, .. } = &self.target {
+            pace.wake();
+        }
         // ...signal a channel drain parked in backpressure to abandon its
         // pending frame and exit (a full-channel send can't be unblocked by
         // the child kill below — it is waiting on channel capacity, not
@@ -893,6 +1019,7 @@ fn drain_to_channel_nut<R: std::io::Read>(
     tx: &tokio::sync::mpsc::Sender<EncodedFrame>,
     stop: &AtomicBool,
     generation: u64,
+    pace: &Pace,
 ) {
     // `Read` needs no import here: the generic bound brings `read` into scope.
     let Some(mut so) = stdout else { return };
@@ -916,11 +1043,14 @@ fn drain_to_channel_nut<R: std::io::Read>(
                 Ok(Some(frame)) => {
                     let keyframe = frame.keyframe;
                     let framed = frame_payload(frame_index, started, keyframe, frame.data);
+                    let index = frame_index;
                     frame_index += 1;
+                    pace.record_sent(generation, frame_index);
                     sent_bytes += framed.len() as u64;
                     let encoded = EncodedFrame {
                         generation,
                         keyframe,
+                        index,
                         payload: framed,
                     };
                     match cancellable_send(tx, encoded, stop) {
@@ -969,6 +1099,100 @@ mod tests {
     use super::*;
     use std::io::Write as _;
     use std::time::Duration;
+
+    /// Stands for ffmpeg's stdin: passes on what the feeder writes.
+    struct Written(std::sync::mpsc::Sender<Vec<u8>>);
+
+    impl std::io::Write for Written {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let _ = self.0.send(buf.to_vec());
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A feeder of generation 1 whose viewer has all its pictures still to
+    /// come.
+    fn feeder_of_a_slow_viewer() -> (
+        Arc<FrameMailbox>,
+        Arc<Pace>,
+        std::sync::mpsc::Receiver<Vec<u8>>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let (mailbox, pace) = (FrameMailbox::new(), Arc::new(Pace::default()));
+        pace.record_sent(1, PACE_AHEAD);
+        pace.follow(Some((1, 0)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let feeder = {
+            let (mailbox, pace) = (mailbox.clone(), pace.clone());
+            std::thread::spawn(move || run_feeder(mailbox, Some(Written(tx)), Some((pace, 1))))
+        };
+        (mailbox, pace, rx, feeder)
+    }
+
+    #[test]
+    fn a_viewer_that_catches_up_gets_the_newest_frame() {
+        let (mailbox, pace, written, feeder) = feeder_of_a_slow_viewer();
+        mailbox.submit(&[1]);
+        mailbox.submit(&[2]);
+        assert!(
+            written.recv_timeout(PACE_STALL / 4).is_err(),
+            "nothing is encoded for a viewer that is behind"
+        );
+        mailbox.submit(&[3]);
+        pace.follow(Some((1, 1)));
+        assert_eq!(written.recv_timeout(Duration::from_secs(5)), Ok(vec![3]));
+        assert_eq!(mailbox.dropped(), 2);
+        mailbox.close();
+        feeder.join().expect("the feeder ends");
+        assert!(written.recv().is_err(), "each frame is written once");
+    }
+
+    #[test]
+    fn a_silent_viewer_is_sent_a_frame_all_the_same() {
+        let (mailbox, _pace, written, feeder) = feeder_of_a_slow_viewer();
+        let start = std::time::Instant::now();
+        mailbox.submit(&[1]);
+        assert_eq!(written.recv_timeout(Duration::from_secs(5)), Ok(vec![1]));
+        assert!(start.elapsed() >= PACE_STALL);
+        mailbox.close();
+        feeder.join().expect("the feeder ends");
+    }
+
+    /// The render thread joins the feeder when it takes an encoder down.
+    #[test]
+    fn closing_ends_the_wait_for_a_viewer() {
+        let (mailbox, pace, _written, feeder) = feeder_of_a_slow_viewer();
+        mailbox.submit(&[1]);
+        std::thread::sleep(Duration::from_millis(50));
+        let start = std::time::Instant::now();
+        mailbox.close();
+        pace.wake();
+        feeder.join().expect("the feeder ends");
+        assert!(start.elapsed() < PACE_STALL / 2);
+    }
+
+    #[test]
+    fn a_pace_is_of_one_generation() {
+        let pace = Pace::default();
+        pace.record_sent(1, 100);
+        pace.follow(Some((1, 90)));
+        assert!(pace.is_behind(1));
+        assert!(!pace.is_behind(2), "a new encoder starts at once");
+        pace.record_sent(2, 1);
+        assert_eq!((pace.sent(1), pace.sent(2)), (0, 1));
+        assert!(!pace.is_behind(2), "its viewer has not been heard of");
+        pace.record_sent(2, PACE_AHEAD - 1);
+        pace.follow(Some((2, 0)));
+        assert!(!pace.is_behind(2));
+        pace.record_sent(2, PACE_AHEAD);
+        assert!(pace.is_behind(2));
+        pace.follow(None);
+        assert!(!pace.is_behind(2));
+    }
 
     // Restart supervision. Before it, a lane that could never encode (an
     // ffmpeg without the encoder, ADR-0088 SD5) made on_frame reap and respawn
@@ -1369,7 +1593,7 @@ mod tests {
             let output = child.stdout.take();
             let (tx, mut rx) = tokio::sync::mpsc::channel::<EncodedFrame>(64);
             let drain = std::thread::spawn(move || {
-                drain_to_channel_nut(output, &tx, &AtomicBool::new(false), 1);
+                drain_to_channel_nut(output, &tx, &AtomicBool::new(false), 1, &Pace::default());
             });
             let mut answered = 0;
             for picture in 0..4_u8 {
@@ -1460,7 +1684,8 @@ mod tests {
         };
         let (tx, mut rx) = tokio::sync::mpsc::channel::<EncodedFrame>(64);
         let stop = AtomicBool::new(false);
-        drain_to_channel_nut(Some(std::io::Cursor::new(nut)), &tx, &stop, 42);
+        let pace = Pace::default();
+        drain_to_channel_nut(Some(std::io::Cursor::new(nut)), &tx, &stop, 42, &pace);
         let mut frames = Vec::new();
         while let Ok(f) = rx.try_recv() {
             frames.push(f);
@@ -1521,6 +1746,7 @@ mod tests {
             EncoderTarget::Channel {
                 tx,
                 generation: Arc::new(AtomicU64::new(0)),
+                pace: Arc::new(Pace::default()),
             },
         )
         .expect("spawn the hardware encoder");

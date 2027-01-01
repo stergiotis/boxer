@@ -861,6 +861,7 @@ type SessionControl struct {
 	//	*SessionControl_CaptureRequest
 	//	*SessionControl_CaptureDone
 	//	*SessionControl_SetLane
+	//	*SessionControl_FrameShown
 	Control       isSessionControl_Control `protobuf_oneof:"control"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1038,6 +1039,15 @@ func (x *SessionControl) GetSetLane() *SetLane {
 	return nil
 }
 
+func (x *SessionControl) GetFrameShown() *FrameShown {
+	if x != nil {
+		if x, ok := x.Control.(*SessionControl_FrameShown); ok {
+			return x.FrameShown
+		}
+	}
+	return nil
+}
+
 type isSessionControl_Control interface {
 	isSessionControl_Control()
 }
@@ -1108,6 +1118,11 @@ type SessionControl_SetLane struct {
 	SetLane *SetLane `protobuf:"bytes,15,opt,name=set_lane,json=setLane,proto3,oneof"` // client→server
 }
 
+type SessionControl_FrameShown struct {
+	// ADR-0242 SD6: which picture the viewer has got to.
+	FrameShown *FrameShown `protobuf:"bytes,16,opt,name=frame_shown,json=frameShown,proto3,oneof"` // client→server
+}
+
 func (*SessionControl_Hello) isSessionControl_Control() {}
 
 func (*SessionControl_ViewportResize) isSessionControl_Control() {}
@@ -1137,6 +1152,8 @@ func (*SessionControl_CaptureRequest) isSessionControl_Control() {}
 func (*SessionControl_CaptureDone) isSessionControl_Control() {}
 
 func (*SessionControl_SetLane) isSessionControl_Control() {}
+
+func (*SessionControl_FrameShown) isSessionControl_Control() {}
 
 // ADR-0154 SD1. Client→server: send me the accessibility tree as of the next
 // completed pass. Request/response rather than a push subscription: the
@@ -2372,6 +2389,55 @@ func (x *Ping) GetNonce() uint64 {
 	return 0
 }
 
+// Client→server (ADR-0242 SD6): the viewer has decoded this access unit and
+// has its picture. Sent for every picture, by a passive viewer too. From the
+// first one on, the host holds new pictures back while the active viewer has
+// several still to come; a viewer that never sends it gets every picture at
+// once.
+type FrameShown struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FrameIndex    uint64                 `protobuf:"varint,1,opt,name=frame_index,json=frameIndex,proto3" json:"frame_index,omitempty"` // VideoChunk.frame_index
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FrameShown) Reset() {
+	*x = FrameShown{}
+	mi := &file_boxer_imzero2_v1_input_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FrameShown) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FrameShown) ProtoMessage() {}
+
+func (x *FrameShown) ProtoReflect() protoreflect.Message {
+	mi := &file_boxer_imzero2_v1_input_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FrameShown.ProtoReflect.Descriptor instead.
+func (*FrameShown) Descriptor() ([]byte, []int) {
+	return file_boxer_imzero2_v1_input_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *FrameShown) GetFrameIndex() uint64 {
+	if x != nil {
+		return x.FrameIndex
+	}
+	return 0
+}
+
 // Server→client video payload (prefix 0x01). One message per H.264
 // access unit (ADR-0024 SD4); SPS/PPS ride in-band on every key frame
 // (`dump_extra=freq=keyframe`).
@@ -2389,7 +2455,7 @@ type VideoChunk struct {
 
 func (x *VideoChunk) Reset() {
 	*x = VideoChunk{}
-	mi := &file_boxer_imzero2_v1_input_proto_msgTypes[29]
+	mi := &file_boxer_imzero2_v1_input_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2401,7 +2467,7 @@ func (x *VideoChunk) String() string {
 func (*VideoChunk) ProtoMessage() {}
 
 func (x *VideoChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_boxer_imzero2_v1_input_proto_msgTypes[29]
+	mi := &file_boxer_imzero2_v1_input_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2414,7 +2480,7 @@ func (x *VideoChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VideoChunk.ProtoReflect.Descriptor instead.
 func (*VideoChunk) Descriptor() ([]byte, []int) {
-	return file_boxer_imzero2_v1_input_proto_rawDescGZIP(), []int{29}
+	return file_boxer_imzero2_v1_input_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *VideoChunk) GetFrameIndex() uint64 {
@@ -2496,7 +2562,7 @@ const file_boxer_imzero2_v1_input_proto_rawDesc = "" +
 	"\x0fAccessKitAction\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\rR\x06action\x12\x14\n" +
-	"\x05value\x18\x03 \x01(\tR\x05value\"\xfd\a\n" +
+	"\x05value\x18\x03 \x01(\tR\x05value\"\xbe\b\n" +
 	"\x0eSessionControl\x126\n" +
 	"\x05hello\x18\x01 \x01(\v2\x1e.boxer.imzero2.v1.SessionHelloH\x00R\x05hello\x12K\n" +
 	"\x0fviewport_resize\x18\x02 \x01(\v2 .boxer.imzero2.v1.ViewportResizeH\x00R\x0eviewportResize\x12,\n" +
@@ -2514,7 +2580,9 @@ const file_boxer_imzero2_v1_input_proto_rawDesc = "" +
 	"\rtree_snapshot\x18\f \x01(\v2\x1e.boxer.imzero2.v1.TreeSnapshotH\x00R\ftreeSnapshot\x12K\n" +
 	"\x0fcapture_request\x18\r \x01(\v2 .boxer.imzero2.v1.CaptureRequestH\x00R\x0ecaptureRequest\x12B\n" +
 	"\fcapture_done\x18\x0e \x01(\v2\x1d.boxer.imzero2.v1.CaptureDoneH\x00R\vcaptureDone\x126\n" +
-	"\bset_lane\x18\x0f \x01(\v2\x19.boxer.imzero2.v1.SetLaneH\x00R\asetLaneB\t\n" +
+	"\bset_lane\x18\x0f \x01(\v2\x19.boxer.imzero2.v1.SetLaneH\x00R\asetLane\x12?\n" +
+	"\vframe_shown\x18\x10 \x01(\v2\x1c.boxer.imzero2.v1.FrameShownH\x00R\n" +
+	"frameShownB\t\n" +
 	"\acontrol\"\r\n" +
 	"\vTreeRequest\"j\n" +
 	"\fTreeSnapshot\x120\n" +
@@ -2592,7 +2660,11 @@ const file_boxer_imzero2_v1_input_proto_rawDesc = "" +
 	"\vpixel_scale\x18\x03 \x01(\x02R\n" +
 	"pixelScale\"\x1c\n" +
 	"\x04Ping\x12\x14\n" +
-	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\"\x88\x01\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\"-\n" +
+	"\n" +
+	"FrameShown\x12\x1f\n" +
+	"\vframe_index\x18\x01 \x01(\x04R\n" +
+	"frameIndex\"\x88\x01\n" +
 	"\n" +
 	"VideoChunk\x12\x1f\n" +
 	"\vframe_index\x18\x01 \x01(\x04R\n" +
@@ -2617,7 +2689,7 @@ func file_boxer_imzero2_v1_input_proto_rawDescGZIP() []byte {
 }
 
 var file_boxer_imzero2_v1_input_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_boxer_imzero2_v1_input_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_boxer_imzero2_v1_input_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_boxer_imzero2_v1_input_proto_goTypes = []any{
 	(Role)(0),                  // 0: boxer.imzero2.v1.Role
 	(*InputEvent)(nil),         // 1: boxer.imzero2.v1.InputEvent
@@ -2649,7 +2721,8 @@ var file_boxer_imzero2_v1_input_proto_goTypes = []any{
 	(*SessionHello)(nil),       // 27: boxer.imzero2.v1.SessionHello
 	(*ViewportResize)(nil),     // 28: boxer.imzero2.v1.ViewportResize
 	(*Ping)(nil),               // 29: boxer.imzero2.v1.Ping
-	(*VideoChunk)(nil),         // 30: boxer.imzero2.v1.VideoChunk
+	(*FrameShown)(nil),         // 30: boxer.imzero2.v1.FrameShown
+	(*VideoChunk)(nil),         // 31: boxer.imzero2.v1.VideoChunk
 }
 var file_boxer_imzero2_v1_input_proto_depIdxs = []int32{
 	2,  // 0: boxer.imzero2.v1.InputEvent.mouse_move:type_name -> boxer.imzero2.v1.MouseMove
@@ -2676,16 +2749,17 @@ var file_boxer_imzero2_v1_input_proto_depIdxs = []int32{
 	15, // 21: boxer.imzero2.v1.SessionControl.capture_request:type_name -> boxer.imzero2.v1.CaptureRequest
 	16, // 22: boxer.imzero2.v1.SessionControl.capture_done:type_name -> boxer.imzero2.v1.CaptureDone
 	26, // 23: boxer.imzero2.v1.SessionControl.set_lane:type_name -> boxer.imzero2.v1.SetLane
-	14, // 24: boxer.imzero2.v1.TreeSnapshot.nodes:type_name -> boxer.imzero2.v1.TreeNode
-	0,  // 25: boxer.imzero2.v1.RosterEntry.role:type_name -> boxer.imzero2.v1.Role
-	0,  // 26: boxer.imzero2.v1.Roster.you_role:type_name -> boxer.imzero2.v1.Role
-	19, // 27: boxer.imzero2.v1.Roster.connections:type_name -> boxer.imzero2.v1.RosterEntry
-	24, // 28: boxer.imzero2.v1.DecodeCapabilities.codecs:type_name -> boxer.imzero2.v1.CodecCapability
-	29, // [29:29] is the sub-list for method output_type
-	29, // [29:29] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	30, // 24: boxer.imzero2.v1.SessionControl.frame_shown:type_name -> boxer.imzero2.v1.FrameShown
+	14, // 25: boxer.imzero2.v1.TreeSnapshot.nodes:type_name -> boxer.imzero2.v1.TreeNode
+	0,  // 26: boxer.imzero2.v1.RosterEntry.role:type_name -> boxer.imzero2.v1.Role
+	0,  // 27: boxer.imzero2.v1.Roster.you_role:type_name -> boxer.imzero2.v1.Role
+	19, // 28: boxer.imzero2.v1.Roster.connections:type_name -> boxer.imzero2.v1.RosterEntry
+	24, // 29: boxer.imzero2.v1.DecodeCapabilities.codecs:type_name -> boxer.imzero2.v1.CodecCapability
+	30, // [30:30] is the sub-list for method output_type
+	30, // [30:30] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_boxer_imzero2_v1_input_proto_init() }
@@ -2720,6 +2794,7 @@ func file_boxer_imzero2_v1_input_proto_init() {
 		(*SessionControl_CaptureRequest)(nil),
 		(*SessionControl_CaptureDone)(nil),
 		(*SessionControl_SetLane)(nil),
+		(*SessionControl_FrameShown)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2727,7 +2802,7 @@ func file_boxer_imzero2_v1_input_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_boxer_imzero2_v1_input_proto_rawDesc), len(file_boxer_imzero2_v1_input_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   30,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

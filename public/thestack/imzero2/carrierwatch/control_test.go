@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierclient"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/videodecode"
 )
 
 // receive passes on what the client sends, until it leaves.
@@ -206,6 +207,46 @@ func TestANewConnectionHasNoControl(t *testing.T) {
 	assert.False(t, w.Status().Control)
 	assert.False(t, w.Send(typed("b")))
 	assert.Empty(t, got)
+}
+
+// The host hears of every picture, counted from the keyframe this viewer
+// joined at, and anew for each stream.
+func TestTheHostHearsOfEveryPicture(t *testing.T) {
+	t.Parallel()
+	needsFfmpeg(t, videodecode.CodecVP9)
+	units, pw, ph, err := videodecode.TestStream(videodecode.CodecVP9)
+	require.NoError(t, err)
+	peers, got := make(chan peer, 1), make(chan outgoing, 64)
+	address, _ := fakeHost(t, func(_ int, p peer) {
+		peers <- p
+		p.receive(got)
+	})
+	w := start(t, Config{Open: dial(address)})
+	p := <-peers
+	for _, first := range []uint64{7, 0} {
+		p.hello("vp09.00.10.08", pw, ph)
+		for i, au := range units {
+			p.video(first+uint64(i), i == 0, au)
+			shown := next(t, got).control.GetFrameShown() // one at a time, so none is joined to the next
+			require.NotNil(t, shown)
+			assert.Equal(t, first+uint64(i), shown.GetFrameIndex())
+		}
+	}
+	assert.False(t, w.Status().Control, "it says so without control")
+}
+
+func TestReportsThatWaitAreJoined(t *testing.T) {
+	t.Parallel()
+	out := &outbox{wake: make(chan struct{}, 1)}
+	for i := range uint64(2 * maxQueued) {
+		out.report(i)
+	}
+	msgs, err := out.take()
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, uint64(2*maxQueued-1), msgs[0].control.GetFrameShown().GetFrameIndex())
+	msgs, _ = out.take()
+	assert.Empty(t, msgs)
 }
 
 func TestAHostThatDoesNotReadEndsTheConnection(t *testing.T) {

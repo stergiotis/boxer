@@ -136,3 +136,46 @@ browsers or encoders are reported as gaps rather than passing coverage.
 
 Accepted — 2026-09-17, following approval of the ordered repair plan. Origin and
 authentication policy remain separate work.
+
+## Updates
+
+### 2027-01-01 — SD6: the encoder keeps to the pace of the active viewer
+
+The host encoded every picture it drew, whatever became of it. A viewer that
+decodes more slowly than that stops reading once its own buffers are full, and
+since a picture of a quiet screen is a few kilobytes, the socket buffers then
+hold many seconds of them. The person sees a screen that lags further and
+further behind, until a send times out and the connection is closed.
+
+A viewer now says which access unit it has the picture of, with the new message
+`SessionControl.frame_shown` (field 16). Once the active viewer has sent one,
+the encoder's feeder waits while four pictures are still to come. The frames of
+that time stay in the one-place mailbox in front of the encoder (ADR-0024 SD9),
+where a newer one replaces an older one. A slow viewer so gets fewer pictures,
+each of them recent, and the last one of a screen that comes to rest. Nothing is
+skipped after encoding, so the stream has no gaps.
+
+- **Who sets the pace.** The active viewer only. A slow passive one still falls
+  behind and is closed; otherwise it would slow down the person who operates
+  the host. Passive viewers report too, so that a takeover starts with what the
+  new owner has.
+- **Counting.** A viewer that joins in the middle owes nothing from before its
+  key frame. A new stream counts anew, and a report about the one before it is
+  ignored.
+- **Silence.** After a second without room one picture is sent all the same. A
+  decoder that holds pictures back would otherwise wait for the host while the
+  host waits for it.
+- **Mixed versions.** An old viewer reports nothing and gets every picture, as
+  before. An old host ignores the message. Both ends have to be new for the
+  effect.
+- **Price.** With four pictures on the way, a round trip of more than about
+  four frame times lowers the frame rate. A bound in time instead of pictures
+  would not, but needs an estimate of the undisturbed delay. The mesh lane is
+  not paced this way; its queue holds one frame (SD4).
+
+Measured on 2027-01-01 on one machine over loopback, VP9 at 1280×800 and 60
+frames a second, typing for 20 s, with a viewer whose decoder was made to take
+100 ms for each picture: without the pace the last picture came more than 39 s
+after the last input, and the connection was lost once; with it, 0.6 s, and no
+loss. Both showed 9.7 pictures a second. A viewer without the delay showed 60 in
+both cases.

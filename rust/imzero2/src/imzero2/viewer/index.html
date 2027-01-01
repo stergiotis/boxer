@@ -368,6 +368,12 @@ function sendResize(lw, lh, scale) {
 function sendPing(nonce) {
   sendFramed(PREFIX_SESSION, new Writer().sub(3, new Writer().uint(1, nonce)));
 }
+// ADR-0242 SD6: the host holds pictures back while the active viewer has
+// several still to come, so it is told of each one.
+// frame_shown = 16 (SessionControl); FrameShown{ frame_index=1 }.
+function sendFrameShown(index) {
+  sendFramed(PREFIX_SESSION, new Writer().sub(16, new Writer().uint(1, index)));
+}
 // ADR-0086 SD8: announce our capabilities + label just after connect.
 // client_hello = 6 (SessionControl); ClientHello{ webcodecs=1, label=2 }.
 function sendClientHello(webcodecs, label) {
@@ -468,6 +474,10 @@ function sendDecodeCapabilities(caps) {
 let ws = null, hello = null, decoder = null, configured = false;
 let framesDecoded = 0, lastStatus = 0, inputSetup = false, cadenceParamApplied = false;
 
+// What the decoder has been given and not answered: [timestamp, frame index],
+// oldest first.
+let decoding = [];
+
 function findSps(au) { // Annex-B scan for NAL type 7
   for (let i = 0; i + 3 < au.length; i++) {
     if (au[i] === 0 && au[i + 1] === 0 && au[i + 2] === 1) {
@@ -487,9 +497,15 @@ function codecStringFromSps(au, idx) {
 
 function setupDecoder(codec) {
   if (decoder) { try { decoder.close(); } catch (_) {} decoder = null; }
+  decoding = [];
   decoder = new VideoDecoder({
     output(frame) {
       framesDecoded++;
+      const at = decoding.findIndex(([timestamp]) => timestamp === frame.timestamp);
+      if (at >= 0) {
+        sendFrameShown(decoding[at][1]);
+        decoding.splice(0, at + 1);
+      }
       if (!ctx2d) { ctx2d = canvas.getContext("2d"); canvasMode = "2d"; }
       ctx2d.drawImage(frame, 0, 0);
       frame.close();
@@ -528,9 +544,11 @@ function onVideo(payload) {
   }
   // configure() gets no `description`: H.264 Annex-B (in-band SPS/PPS) and
   // VP9/AV1 (native frames) both pass through unmodified.
+  const timestamp = Number(chunk.timestampMicros);
+  decoding.push([timestamp, chunk.frameIndex]);
   decoder.decode(new EncodedVideoChunk({
     type: chunk.keyframe ? "key" : "delta",
-    timestamp: Number(chunk.timestampMicros),
+    timestamp,
     data: chunk.data,
   }));
 }

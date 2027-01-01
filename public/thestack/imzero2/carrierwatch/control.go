@@ -35,7 +35,10 @@ func (inst outgoing) isMove() (yes bool) { return inst.input.GetMouseMove() != n
 type outbox struct {
 	mu    sync.Mutex
 	items []outgoing
-	err   error
+	// shown is the newest picture the host was not told of yet.
+	shown    uint64
+	hasShown bool
+	err      error
 	// wake has room for one, so that a signal is never lost nor waited for.
 	wake chan struct{}
 }
@@ -54,16 +57,36 @@ func (inst *outbox) put(msgs ...outgoing) {
 		inst.err = eb.Build().Int("waiting", len(inst.items)).Errorf("unable to go on: %w", ErrBehind)
 	}
 	inst.mu.Unlock()
+	inst.signal()
+}
+
+func (inst *outbox) signal() {
 	select {
 	case inst.wake <- struct{}{}:
 	default:
 	}
 }
 
+// report tells the host that the picture of frame index is there. Of several
+// that wait only the last is sent, so a connection that takes none does not
+// fill the queue with them.
+func (inst *outbox) report(index uint64) {
+	inst.mu.Lock()
+	inst.shown, inst.hasShown = index, true
+	inst.mu.Unlock()
+	inst.signal()
+}
+
 func (inst *outbox) take() (msgs []outgoing, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	msgs, inst.items = inst.items, nil
+	if inst.hasShown {
+		inst.hasShown = false
+		msgs = append(msgs, outgoing{control: &carrierclient.SessionControl{
+			Control: &carrierclient.SessionControl_FrameShown{FrameShown: &carrierclient.FrameShown{FrameIndex: inst.shown}},
+		}})
+	}
 	return msgs, inst.err
 }
 

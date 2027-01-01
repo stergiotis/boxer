@@ -69,7 +69,9 @@
 //! bounded encoder channel.
 
 use crate::imzero2::codeclane::{CodecLane, VideoCodec};
-use crate::imzero2::encoderpipe::{EncodedFrame, EncoderSink, EncoderTarget, advance_generation};
+use crate::imzero2::encoderpipe::{
+    EncodedFrame, EncoderSink, EncoderTarget, Pace, advance_generation,
+};
 use crate::imzero2::inputproto as pb;
 use crate::imzero2::meshlane;
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -291,6 +293,12 @@ struct Conn {
     video_ready: bool,
     video_failed: bool,
     joining_since: std::time::Instant,
+    /// This viewer says which picture it has got to (`FrameShown`), so the
+    /// encoder can keep to its pace while it is the active one.
+    reports_shown: bool,
+    /// How many frames of the current stream are behind this viewer: those
+    /// before the key frame it joined at, and those it has shown since.
+    shown: u64,
     /// Bodies retained by the last accepted mesh frame (ADR-0242 SD5).
     mesh_sent: std::collections::HashSet<u64>,
     /// Needs the mesh bootstrap (full texture store + all-bodies frame):
@@ -523,6 +531,8 @@ impl Registry {
             video_ready: false,
             video_failed: false,
             joining_since: std::time::Instant::now(),
+            reports_shown: false,
+            shown: 0,
             mesh_sent: std::collections::HashSet::new(),
             mesh_fresh: true,
         });
@@ -616,6 +626,8 @@ struct Inner {
     /// read each frame by `on_frame`.
     want_periodic: std::sync::atomic::AtomicBool,
     generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Keeps the encoder to the pace of the active viewer (ADR-0242 SD6).
+    pace: std::sync::Arc<Pace>,
     join_pending: std::sync::atomic::AtomicBool,
     join_failed: std::sync::atomic::AtomicBool,
     /// First-class connections + the single active slot (ADR-0086 SD1).
@@ -739,6 +751,7 @@ impl WsCarrier {
             connected: std::sync::atomic::AtomicBool::new(false),
             want_periodic: std::sync::atomic::AtomicBool::new(false),
             generation: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            pace: std::sync::Arc::new(Pace::default()),
             join_pending: std::sync::atomic::AtomicBool::new(false),
             join_failed: std::sync::atomic::AtomicBool::new(false),
             registry: std::sync::Mutex::new(Registry::new(max)),
@@ -1228,6 +1241,7 @@ impl WsCarrier {
                 EncoderTarget::Channel {
                     tx: self.encoder_tx.clone(),
                     generation: self.inner.generation.clone(),
+                    pace: self.inner.pace.clone(),
                 },
             ) {
                 Ok(enc) => {
@@ -1360,11 +1374,41 @@ async fn distribute(
     }
 }
 
-fn refresh_join_pending(inner: &Inner, reg: &Registry) {
+/// Bring what the render thread and the encoder go by in line with the
+/// connections. Called with the registry locked, after any change to one.
+fn refresh_streams(inner: &Inner, reg: &Registry) {
+    refresh_pace(inner, reg);
     inner.join_pending.store(
         reg.conns.iter().any(|c| c.awaiting_keyframe),
         std::sync::atomic::Ordering::Release,
     );
+}
+
+/// The active viewer sets the encoder's pace once it has its key frame and
+/// reports what it shows. A passive one does not: the person who operates the
+/// host would wait for somebody else's machine.
+fn refresh_pace(inner: &Inner, reg: &Registry) {
+    let generation = inner.generation.load(std::sync::atomic::Ordering::Acquire);
+    let active = reg.active_id.and_then(|id| reg.find(id));
+    inner.pace.follow(
+        active.filter(|c| c.reports_shown && !c.awaiting_keyframe).map(|c| (generation, c.shown)),
+    );
+}
+
+/// A viewer has the picture of frame `index`. One the current stream has not
+/// got to is a report about the stream before, which crossed the new hello.
+fn frame_shown(inner: &Inner, id: u64, index: u64) {
+    let Ok(mut reg) = inner.registry.lock() else {
+        return;
+    };
+    let sent = inner.pace.sent(inner.generation.load(std::sync::atomic::Ordering::Acquire));
+    if let Some(c) = reg.conns.iter_mut().find(|c| c.id == id) {
+        c.reports_shown = true;
+        if !c.awaiting_keyframe && index < sent {
+            c.shown = c.shown.max(index + 1);
+        }
+    }
+    refresh_pace(inner, &reg);
 }
 
 /// Whether a connection waits for a key frame that the current generation has
@@ -1377,15 +1421,18 @@ fn keyframe_missed(inner: &Inner) -> bool {
     })
 }
 
-fn keyframe_delivered(inner: &Inner, id: u64, generation: u64) {
+fn keyframe_delivered(inner: &Inner, id: u64, generation: u64, index: u64) {
     if let Ok(mut reg) = inner.registry.lock() {
         if generation != inner.generation.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
         if let Some(c) = reg.conns.iter_mut().find(|c| c.id == id) {
+            if c.awaiting_keyframe {
+                c.shown = index;
+            }
             c.awaiting_keyframe = false;
         }
-        refresh_join_pending(inner, &reg);
+        refresh_streams(inner, &reg);
     }
 }
 
@@ -1410,6 +1457,7 @@ fn distribute_frame(inner: &Inner, frame: EncodedFrame) {
         let copy = EncodedFrame {
             generation: frame.generation,
             keyframe: frame.keyframe,
+            index: frame.index,
             payload: frame.payload.clone(),
         };
         if c.video_tx.try_send(copy).is_ok() {
@@ -1424,7 +1472,7 @@ fn distribute_frame(inner: &Inner, frame: EncodedFrame) {
     if frame.keyframe {
         reg.keyframe_generation = Some(frame.generation);
     }
-    refresh_join_pending(inner, &reg);
+    refresh_streams(inner, &reg);
 }
 
 /// Publish a generation's hello independently of payload queue capacity.
@@ -1451,8 +1499,9 @@ fn broadcast_hello(inner: &Inner, hello: pb::SessionHello) {
         c.video_ready = false;
         c.video_failed = false;
         c.joining_since = std::time::Instant::now();
+        c.shown = 0;
     }
-    refresh_join_pending(inner, &reg);
+    refresh_streams(inner, &reg);
 }
 
 /// Body of [`WsCarrier::send_cursor_to_active`], split out so it can be
@@ -1564,7 +1613,7 @@ fn broadcast_roster(inner: &Inner) {
     // there is more than one connection (≤1-active + lone-survivor auto-promote
     // ⇒ a single connection is always the active one). On a change, wake the
     // render thread so it re-picks the shared encoder's GOP promptly.
-    refresh_join_pending(inner, &reg);
+    refresh_streams(inner, &reg);
     let want_periodic = reg.conns.len() >= 2;
     if inner.want_periodic.swap(want_periodic, std::sync::atomic::Ordering::Release)
         != want_periodic
@@ -2009,7 +2058,7 @@ async fn handle_session(
                     }
                     if frame.generation != inner.generation.load(std::sync::atomic::Ordering::Acquire) { continue; }
                     if let Err(e) = send_payload(&mut ws_tx, frame.payload).await { break Err(e); }
-                    if frame.keyframe { keyframe_delivered(&inner, id, frame.generation); }
+                    if frame.keyframe { keyframe_delivered(&inner, id, frame.generation, frame.index); }
                 }
                 batch = mesh_rx.recv(), if mesh_batch.is_none() => {
                     let Some(batch) = batch else { break Ok(()); };
@@ -2143,6 +2192,11 @@ fn handle_client_message(data: &[u8], inner: &Inner, id: u64) {
                             "active viewer decode-progress ping"
                         );
                     }
+                }
+                Some(pb::session_control::Control::FrameShown(f)) => {
+                    // From a passive viewer too, so that it can set the pace
+                    // from the moment it takes the session.
+                    frame_shown(inner, id, f.frame_index);
                 }
                 Some(pb::session_control::Control::DecodeCapabilities(caps)) => {
                     if active {
@@ -2502,6 +2556,7 @@ mod tests {
         let frame = |keyframe| EncodedFrame {
             generation: 7,
             keyframe,
+            index: 0,
             payload: vec![1],
         };
         distribute_frame(&inner, frame(false));
@@ -2515,12 +2570,12 @@ mod tests {
             inner.join_pending.load(std::sync::atomic::Ordering::Acquire),
             "queue admission is not delivery"
         );
-        keyframe_delivered(&inner, id, 6);
+        keyframe_delivered(&inner, id, 6, 1);
         assert!(
             inner.join_pending.load(std::sync::atomic::Ordering::Acquire),
             "old generation cannot complete a join"
         );
-        keyframe_delivered(&inner, id, 7);
+        keyframe_delivered(&inner, id, 7, 1);
         assert!(!inner.join_pending.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(
             inner.generation.load(std::sync::atomic::Ordering::Acquire),
@@ -2540,6 +2595,7 @@ mod tests {
         let frame = |generation, keyframe| EncodedFrame {
             generation,
             keyframe,
+            index: 0,
             payload: vec![1],
         };
         let first = inner.registry.lock().unwrap().admit(mk_tx()).unwrap();
@@ -2572,6 +2628,7 @@ mod tests {
             EncodedFrame {
                 generation: 1,
                 keyframe: true,
+                index: 0,
                 payload: vec![1],
             },
         );
@@ -2582,11 +2639,83 @@ mod tests {
                 EncodedFrame {
                     generation: 2,
                     keyframe: n == 0,
+                    index: 0,
                     payload: vec![1],
                 },
             );
         }
         assert!(inner.registry.lock().unwrap().conns[0].video_failed);
+    }
+
+    /// Two viewers of generation 5, both past the key frame at index 2, with
+    /// 12 frames sent. Returns the active one and the passive one.
+    fn two_viewers_at_frame_12(inner: &Inner) -> (u64, u64) {
+        inner.generation.store(5, std::sync::atomic::Ordering::Release);
+        let (active, passive) = {
+            let mut reg = inner.registry.lock().unwrap();
+            (reg.admit(mk_tx()).unwrap(), reg.admit(mk_tx()).unwrap())
+        };
+        keyframe_delivered(inner, active, 5, 2);
+        keyframe_delivered(inner, passive, 5, 2);
+        inner.pace.record_sent(5, 12);
+        (active, passive)
+    }
+
+    #[test]
+    fn the_active_viewer_sets_the_pace_once_it_reports() {
+        let inner = mk_inner();
+        let (active, passive) = two_viewers_at_frame_12(&inner);
+        assert!(!inner.pace.is_behind(5), "a viewer that reports nothing");
+        frame_shown(&inner, passive, 3);
+        assert!(!inner.pace.is_behind(5), "a passive one");
+        frame_shown(&inner, active, 11);
+        assert!(!inner.pace.is_behind(5), "an active one that has them all");
+        inner.pace.record_sent(5, 20);
+        assert!(inner.pace.is_behind(5));
+        frame_shown(&inner, active, 19);
+        assert!(!inner.pace.is_behind(5));
+        // The passive one takes the session, and what it has shown counts.
+        inner.registry.lock().unwrap().take_session(passive);
+        broadcast_roster(&inner);
+        assert!(inner.pace.is_behind(5));
+        // It leaves, and the first one is alone.
+        inner.registry.lock().unwrap().remove(passive);
+        broadcast_roster(&inner);
+        assert!(!inner.pace.is_behind(5));
+    }
+
+    /// A viewer that joins in the middle owes nothing of what came before.
+    #[test]
+    fn a_join_counts_from_its_key_frame() {
+        let inner = mk_inner();
+        let (active, _) = two_viewers_at_frame_12(&inner);
+        inner.pace.record_sent(5, 5);
+        inner.registry.lock().unwrap().conns[0].reports_shown = true;
+        broadcast_roster(&inner);
+        assert!(
+            !inner.pace.is_behind(5),
+            "three frames after the key frame's start"
+        );
+        inner.pace.record_sent(5, 6);
+        assert!(inner.pace.is_behind(5));
+        frame_shown(&inner, active, 2);
+        assert!(!inner.pace.is_behind(5));
+    }
+
+    #[test]
+    fn a_report_about_the_stream_before_does_not_count() {
+        let inner = mk_inner();
+        let (active, _) = two_viewers_at_frame_12(&inner);
+        frame_shown(&inner, active, 11);
+        inner.generation.store(6, std::sync::atomic::Ordering::Release);
+        broadcast_hello(&inner, pb::SessionHello::default());
+        frame_shown(&inner, active, 11);
+        keyframe_delivered(&inner, active, 6, 0);
+        inner.pace.record_sent(6, 8);
+        frame_shown(&inner, active, 11);
+        assert!(inner.pace.is_behind(6), "frame 11 is still to come");
+        frame_shown(&inner, active, 7);
+        assert!(!inner.pace.is_behind(6));
     }
 
     fn mk_tx() -> tokio::sync::mpsc::Sender<Vec<u8>> {
@@ -2667,6 +2796,7 @@ mod tests {
             connected: std::sync::atomic::AtomicBool::new(false),
             want_periodic: std::sync::atomic::AtomicBool::new(false),
             generation: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            pace: std::sync::Arc::new(Pace::default()),
             join_pending: std::sync::atomic::AtomicBool::new(false),
             join_failed: std::sync::atomic::AtomicBool::new(false),
             registry: std::sync::Mutex::new(Registry::new(8)),

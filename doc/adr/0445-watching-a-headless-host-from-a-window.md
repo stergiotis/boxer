@@ -51,6 +51,10 @@ drawing skips pictures. A gap, a decoding error or fifteen seconds without a
 sign of life end the connection, and connecting again brings a keyframe. A new
 hello starts a new decoder. Pausing the window ends the session.
 
+The viewer tells the host of every picture it has, so that the host does not
+encode faster than this machine decodes
+([ADR-0242](./0242-imzero2-session-and-stream-lifetimes.md), SD6 under Updates).
+
 ### SD4 — It watches, on this machine only
 
 The window sends no input. It accepts loopback addresses only, since the
@@ -113,12 +117,13 @@ because a stream in it would end the watch.
 | `carrierclient` | `Config.DecodesVideo`, `Client.Next`, `Message`, `ErrSilent` | existing drivers are unchanged |
 | `carrierwatch`, `videodecode` | new packages | |
 | `input.proto` | `SessionControl.set_lane`, `SessionHello.video_codecs` | the generated Go and Rust types; the browser viewer sends and reads neither |
+| `input.proto` | `SessionControl.frame_shown` | the generated types, the carrier, the browser viewer |
 | bindings | node `meshScreen` | generated code, `mesh_screen.rs` |
 | `apps/remoteview` | new app; `BOXER_REMOTEVIEW_ADDRESS` | app lists, environment catalogue |
 | host's software lanes | VP9 and AV1 without look-ahead | `verify-ffmpeg-lanes.sh`, `bench-ffmpeg-lanes.sh` |
 | `scene` | service `remotehost`, a second host | |
 
-The mesh lane itself is unchanged, and so is the browser viewer.
+The mesh lane itself is unchanged. The browser viewer only gained the reports.
 
 ## Alternatives
 
@@ -197,7 +202,8 @@ host's own control.
 
 Proposed 2026-12-30. Revised 2026-12-31, before acceptance: SD5 and SD6 are new,
 and a host that sends meshes is shown instead of reported. Revised 2027-01-01,
-before acceptance: a viewer can name the codec, and SD7 is new.
+before acceptance: a viewer can name the codec, SD7 is new, and the viewer
+reports the pictures it has.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 

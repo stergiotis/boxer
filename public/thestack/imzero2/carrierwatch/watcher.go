@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -172,6 +173,9 @@ type Watcher struct {
 	mesh      *MeshScreen
 	meshShown *MeshScreen
 
+	// first is the index of the keyframe the current stream started at. Run
+	// writes it before the decoder gets that frame.
+	first atomic.Uint64
 	// stall ends a stream without a picture; only Run touches it.
 	stall *time.Timer
 }
@@ -358,6 +362,7 @@ func (inst *Watcher) session(ctx context.Context) (err error) {
 				return eb.Build().Uint64("expected", next).Uint64("got", v.GetFrameIndex()).Errorf("unable to go on: %w", ErrGap)
 			}
 			if !started {
+				inst.first.Store(v.GetFrameIndex())
 				inst.expectPicture(client)
 			}
 			started, next = true, v.GetFrameIndex()+1
@@ -410,7 +415,7 @@ func (inst *Watcher) startStream(ctx context.Context, hello *carrierclient.Sessi
 	if err = inst.try(ctx, codec); err != nil {
 		return noDecoder(err)
 	}
-	dec, err := videodecode.Open(ctx, codec, w, h, videodecode.Options{Command: inst.cfg.Decoder, OnPicture: inst.pictureArrived})
+	dec, err := videodecode.Open(ctx, codec, w, h, videodecode.Options{Command: inst.cfg.Decoder, OnPicture: inst.pictures()})
 	if err != nil {
 		return err
 	}
@@ -441,6 +446,22 @@ func (inst *Watcher) expectPicture(client *carrierclient.Client) {
 			_ = client.Close() // ends the reading side
 		}
 	})
+}
+
+// pictures returns what a stream's decoder calls for each picture. It tells the
+// host how far this viewer is, so that the host does not send faster than this
+// machine decodes. The decoder gives one picture per unit, in order, so they
+// are counted from the keyframe the stream started at.
+func (inst *Watcher) pictures() (arrived func()) {
+	inst.mu.Lock()
+	out := inst.out
+	inst.mu.Unlock()
+	var n uint64
+	return func() {
+		out.report(inst.first.Load() + n)
+		n++
+		inst.pictureArrived()
+	}
 }
 
 // pictureArrived runs on the decoder's goroutine.
