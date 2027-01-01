@@ -49,8 +49,10 @@ Everything below works for either. The choice decides whether "null"
 names a fourth building block or a predicate cutting across the three.
 
 Deferred: products with several inputs (joins) turn chains into trees
-and the free category into a free operad; the notions below transfer at
-notational cost. This page stays single-input.
+and the free category into a free operad, and shared ancestors (fan-out
+into both dead and valuable branches) turn trees into DAGs where value
+attribution across intermediates is a credit-assignment problem rather
+than a single-chain Bellman recursion. This page stays single-input.
 
 ### 1.2 Sealing, structural and economic
 
@@ -195,17 +197,30 @@ source-aligned ("atomic"), aggregate ("composite"), consumer-aligned
 | option value O | what the mesh's remaining growth is worth here |
 | sealing regret | value forfeited by consuming here rather than growing on |
 
-Three consequences for platform governance:
+Four consequences and limits for platform governance:
 
 - The failure modes worth instrumenting are premature sealing — a
   user-facing product built where option value was still large — and the
   dead stratum: sinks realizing non-positive utility, the natural
   deprecation candidates.
-- Structural sealing is decidable from the catalog alone (an output port
-  no product consumes). Economic sealing needs U — lineage and usage
-  observed over time. A platform that records both as queryable facts
-  (boxer's data-centric wager; see [why-boxer](./why-boxer.md)) can
-  evaluate the dead-state test as a query.
+- **Structural sealing requires a platform-wide catalog.** An output port
+  looks unconsumed only relative to the consumers the catalog sees; lineage
+  private to one execution mechanism produces false positives whenever
+  ad-hoc queries, views, apps, or exports read the output directly. Over a
+  multi-input DAG with fan-out, an intermediate feeding one dead sink and
+  one active consumer is still live, so structural liveness is reverse
+  reachability from active terminal consumers rather than a single-chain
+  test.
+- **Observed telemetry decides unusedness and refresh waste, not utility U.**
+  Joining a static dependency graph with cross-cutting read telemetry and
+  materialization cost in `boxer.facts` (boxer's data-centric wager; see
+  [why-boxer](./why-boxer.md)) directly answers two weaker, observable
+  queries: *zero-read materialized sinks* (no downstream edges and no
+  non-self reads over a window) and *over-refreshed products* (rebuild
+  cadence far exceeding read cadence, candidates for lazy caching). Neither
+  directly evaluates economic utility U or sealing regret — a quarterly
+  compliance report read rarely can carry high value, and a frequent
+  polling query can carry none — without an external value model.
 - The granularity decision of §1.1 is what a mesh settles when it
   standardizes contracts: with type-level contracts, "user-facing" is a
   kind of product; with port-level contracts it is a role a product

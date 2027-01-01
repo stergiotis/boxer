@@ -1,12 +1,11 @@
 ---
 type: adr
-status: proposed
+status: withdrawn
 date: 2026-11-07
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+withdrawn-date: 2027-01-01
 ---
 
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
+> **Status: withdrawn (2027-01-01) — retracted before acceptance, never implemented.** Kept under the append-only ADR convention as a record of the option and why it was set aside; see [Status](#status). Do not implement.
 
 # ADR-0360: kernels — composite data products as keelson calls with relation arguments, under a governor the deployment picks
 
@@ -209,29 +208,43 @@ The QOC matrix holds the main evaluation; the rejection reasons are:
 
 ## Status
 
-Proposed (awaiting review by the keelson runtime owner). Nothing in this record is implemented. This ADR is a candidate to move to `deferred` until a concrete composite data product requires relation arguments.
+**Withdrawn 2027-01-01** — retracted before acceptance; nothing in this record was implemented. Kept under the append-only ADR convention as a record of the option and why it was set aside.
 
-Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
-See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place, Tier 2 dated `## Updates` entry, Tier 3 new superseding ADR).
+### Why this proposal was withdrawn
 
-<!--
-## Updates
-Tier-2 dated entries land here when implementation reveals a refinement, an aspirational
-claim turns out false, or a milestone records what shipped. Single H2; add H3s dated
-YYYY-MM-DD. Remove this HTML comment when the section first gains a real entry.
--->
+1. **ClickHouse tables sit outside SD2's relation-argument model.** Restricting relation arguments to `keelson()` providers and ad-hoc datasets bounded by ADR-0240's memory quota excludes ClickHouse server tables (which do not share an endpoint with `keelson()`; see [ADR-0406](./0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md)). Reading server tables inside a kernel body bypasses SD1 schema contracts, SD6 lineage, SD7 label joins, and SD3 governor neutrality simultaneously.
+2. **Browser-tab reach (`C1`) and Markdown SQL authoring (`C4`) conflict.** ADR-0290 §SD3's trivial evaluator refuses `WHERE`, `JOIN`, `GROUP BY`, operators, and functions, so document-declared SQL kernels (SD8) cannot execute in a browser tab.
+3. **Eager full-table materialization.** Parameterized `keelson()` calls snapshot whole without column pruning or predicate pushdown (ADR-0290 §SD2), so chained kernels serialize full intermediate tables before outer filters or `LIMIT` clauses apply.
+4. **Governor neutrality (SD3/SD7) leaks security, lineage, and failure semantics.** `caller` and `host pool` enforce task grants and ADR-0311 / [ADR-0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md) labels, whereas `engine` and `systemd` drop both and fall back to manual review; `engine` lacks attribution and bus access to write `kernelRun` rows; watchbill `at-least-once` delivery lacks an idempotency contract; external `url()` readers cannot pass relation arguments (Q5).
+5. **Side effects in `SELECT` and lineage write amplification.** Allowing effect `run` on a `keelson()` call conflicts with [ADR-0403](./0403-a-statement-a-task-wrote-leaves-only-as-a-read.md) (a task's SQL leaves only as a read). Writing one `kernelRun` row per invocation fails in browser tabs and turns cheap interactive reads into write amplification.
+6. **Framing, nesting, and naming hazards.** Passing nested parameterized calls as `'<table>'` string literals breaks flat argument resolution; concatenating multiple Arrow IPC streams on one `stdin` pipe forces multi-input joins to buffer the first input and relies on fragile EOS framing; naming the unit `kernel` collides with stateful sandboxed interpreters in ADR-0315 and ADR-0406.
+7. **Ungrounded sealing utility.** `kernelRun` records invocation metadata, not an economic utility function `U`, and misses reads outside the kernel mechanism.
+
+### Direction for a future successor
+
+Any successor ADR should build on the accepted records that landed after this draft — [ADR-0367](./0367-sql-statements-leave-through-one-fairlead-and-each-is-placed-in-a-stratum.md) (SQL fairlead and query strata), [ADR-0403](./0403-a-statement-a-task-wrote-leaves-only-as-a-read.md) (read-only task SQL), [ADR-0406](./0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md) (`sessiondata` defining-read caches and HTTP multipart `ArrowStream` external data), and [ADR-0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md) (dual-lattice DIFC, `cell.GateExit`, and kind-scoped `watchbill`) — under five constraints:
+
+- **Separate pure derivations from durable materializations.** Derivations always have effect `none`. Durable writes use a separate Write-Audit-Publish (WAP) materialization step (partitioned staging, SQL quality assertions, host-recorded endorsement for integrity level 3/4, atomic partition or view swap) that is idempotent under watchbill.
+- **Split algebraic SQL from procedural Arrow transforms.** Expand SQL products hygienically in `nanopass` as relational macros with row-polymorphic column checks, fail-closed compile-time ADR-0311 / ADR-0438 label propagation at the ADR-0367 fairlead, ADR-0367 stratum placement, canonical AST fingerprints, and optional ADR-0406 session cache barriers. Run procedural transforms (Go or future WebAssembly) as hermetic `Arrow[] -> Arrow` steps over per-input read-only `O_TMPFILE`/`memfd` descriptors (ADR-0240 `sealed`), bridged into ClickHouse via ADR-0406 multipart `ArrowStream`.
+- **Two honest execution lanes plus read-only publication.** Keep external serving (`url()`, loopback `/pull`, or future Arrow Flight) as a read-only publication adapter over materialized products, not an interchangeable compute governor for arbitrary relation graphs.
+- **Cross-cutting lineage without write amplification.** Derive structural lineage statically from compiled definitions and collect read telemetry via aggregated fairlead counters rather than one fact row per interactive read.
+- **Do not overload `kernel`.** Name pure units derivations or products and durable writes materializations, keeping `kernel` for stateful interpreters (ADR-0315).
+
+Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX) | Withdrawn`.
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
 ## References
 
 - [units-of-work-design-space](../adr-background-work/units-of-work-design-space.md) (draft): sixteen-dimension classification of executable units and gaps G1 through G6.
-- [data-product-composition](../explanation/data-product-composition.md) (draft): data-mesh product kinds and the sealing checks SD6 makes queryable.
-- [facts-bound-record-stores](../explanation/facts-bound-record-stores.md) (draft): pattern for persisting `kernelRun` in `boxer.facts`.
-- [ADR-0290](./0290-keelson-named-arguments-and-a-trivial-sql-endpoint.md): named arguments and the provider interface SD1 extends.
+- [data-product-composition](../explanation/data-product-composition.md) (draft): data-mesh product kinds and sealing boundaries.
+- [facts-bound-record-stores](../explanation/facts-bound-record-stores.md) (draft): pattern for persisting records in `boxer.facts`.
+- [ADR-0290](./0290-keelson-named-arguments-and-a-trivial-sql-endpoint.md): named arguments and the provider interface SD1 proposed to extend.
 - [ADR-0291](./0291-a-precomputed-vector-field-family-of-keelson-tables.md): family of parameterized tables and the native/tab parity test pattern.
-- [ADR-0240](./0240-adhoc-datasets-v2-sealed-store-owned-capability.md): ad-hoc datasets as output ports and relation input bounds.
+- [ADR-0240](./0240-adhoc-datasets-v2-sealed-store-owned-capability.md): ad-hoc datasets, `sealed` unnamed descriptors, and quotas.
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md), [ADR-0345](./0345-system-apps-join-the-operations-contract-the-log-viewer-first.md), [ADR-0315](./0315-coordinator-tools-as-operation-specs-and-a-contract-for-stateful-tools.md), [ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md): agent operations contract.
 - [ADR-0223](./0223-watchbill-durable-work-on-facts.md), [ADR-0344](./0344-agent-caused-jobs-in-a-process-of-their-own-and-the-entry-frame-every-stack-carries.md), [ADR-0285](./0285-procpool-pre-spawned-workers-behind-a-spawner.md), [ADR-0333](./0333-listener-pools-a-long-lived-gated-clickhouse-local-behind-ch-local-exec.md) (withdrawn): durable jobs and worker pools.
 - [ADR-0352](./0352-services-headless-apps-a-service-host-runs-at-boot-under-a-predicate-composed-with-the-launch-limit.md), [ADR-0414](./0414-services-start-and-stop-while-the-host-runs.md), [ADR-0115](./0115-query-observability-data-plane-strategy.md), [ADR-0126](./0126-appliance-topology-as-data.md): host and daemon governors.
-- [ADR-0132](./0132-sqlapplet-sql-defined-applets.md): Markdown book convention SD8 reuses and runtime authoring deferral.
+- [ADR-0132](./0132-sqlapplet-sql-defined-applets.md): Markdown book convention SD8 reused and runtime authoring deferral.
 - [ADR-0162](./0162-leeway-co-ragged-function-pack.md), [agent-harness](../adr-background-work/agent-harness.md) (draft, §6): WebAssembly deferral inherited by Q1.
 - [ADR-0311](./0311-labels-integrity-levels-tlp-tiers-marks-and-endorsement.md), [ADR-0253](./0253-introspection-table-reads-as-a-bus-capability.md), [ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md): data labels, introspection query gate, and window-less run exclusions.
+- [ADR-0367](./0367-sql-statements-leave-through-one-fairlead-and-each-is-placed-in-a-stratum.md), [ADR-0403](./0403-a-statement-a-task-wrote-leaves-only-as-a-read.md), [ADR-0406](./0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md), [ADR-0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md): accepted post-drafting primitives informing any successor design.

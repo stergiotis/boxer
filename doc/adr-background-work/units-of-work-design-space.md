@@ -1,6 +1,6 @@
 ---
 type: explanation
-audience: platform designer taking the kernel decision
+audience: platform designer weighing composite data products and execution units
 status: draft
 # reviewed-by: "@<handle>"     # fill in and uncomment when flipping to stable
 # reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to stable
@@ -8,21 +8,22 @@ status: draft
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
 
-> **Provenance.** Compiled 2026-11-07. Nothing here is a decision. The
-> in-tree rows were placed by reading the ADR each row names and the code it
-> points at, on that date. The outside rows come from public product
-> documentation, unchecked against source, and are marked **[2nd]**; they
-> are in the box to stress the dimensions, not to describe those products.
+> **Provenance.** Compiled 2026-11-07; §4 (`G1`) and §5 revised 2027-01-01
+> after ADR-0360 was withdrawn and ADR-0367, ADR-0403, ADR-0406, and ADR-0438
+> were accepted. Nothing here is a decision. The in-tree rows of §3 reflect
+> the 2026-11-07 snapshot (reading each cited ADR and code on that date). The
+> outside rows come from public product documentation, unchecked against
+> source, and are marked **[2nd]**; they are in the box to stress the
+> dimensions, not to describe those products.
 
 # Units of work: a morphological box over what boxer runs
 
 Boxer runs several kinds of unit — windows, services, jobs, daemons, SQL
-functions, passes, libraries — and a kernel for composite data products
-would be one more. Before an ADR names its options, this page asks which
-dimensions distinguish the units at all. The method is a morphological box:
-dimensions as rows, every known unit placed in a cell, and three tests that
-say when the dimension list is done. The tests are the point; the list is
-their output.
+functions, passes, libraries — and composite data products would add to that
+set. Before an ADR names its options, this page asks which dimensions
+distinguish the units at all. The method is a morphological box: dimensions as
+rows, every known unit placed in a cell, and three tests that say when the
+dimension list is done. The tests are the point; the list is their output.
 
 ## 1 Method and stopping rule
 
@@ -32,8 +33,8 @@ their output.
 - **Independence.** Two dimensions perfectly correlated over every placed
   unit are one dimension. One is dropped or marked derived.
 - **Occupancy.** An empty cell is either impossible, with a one-line reason,
-  or a gap. The kernel should be one gap; several gaps mean the ADR's scope
-  is wrong.
+  or a gap. A single ADR should target one coherent gap; several gaps mean the
+  ADR's scope is too wide.
 
 The dimensions reuse vocabularies the tree already has rather than new
 ones: the effect ladder of ADR-0269, the stateful-tool contract of
@@ -137,7 +138,7 @@ which differ in little else. D6 by the Jupyter kernel against the Cloudflare
 Worker. D14 and D15 are not derivable from D3: `host-process` carries both
 `left-out` and `at-least-once`, and `framework` carries all of `source`,
 `composite` and `platform`. D13 is nearly a function of D3 and D9 but not
-quite, and a kernel must choose it, so it stays.
+quite, and a composite product must choose it, so it stays.
 
 **Occupancy — cells that matter.**
 
@@ -156,62 +157,79 @@ Open, each with the record that already defers it:
 
 | Gap | Cell | Nearest occupied | Deferred by |
 | --- | --- | --- | --- |
-| G1 the kernel | D2 `arguments` × D10 `relation` × D11 `table` × D3 `app-model` or `host-pool` | keelson table (no relation); `executable_pool` (engine governor); play buffer (`text`, `runtime`) | taken up by [ADR-0360](../adr/0360-kernels-composite-data-products-as-keelson-calls-with-relation-arguments-under-a-governor-the-deployment-picks.md), proposed |
+| G1 composite data product | D2 `arguments` × D10 `relation` × D11 `table` × D3 `engine` (fused SQL) or `host-pool` (hermetic Arrow) | keelson table (no relation); session data set (ADR-0406, defining `SELECT` without parameters); `executable_pool` (engine governor); play buffer (`text`, `runtime`) | [ADR-0360](../adr/0360-kernels-composite-data-products-as-keelson-calls-with-relation-arguments-under-a-governor-the-deployment-picks.md) (withdrawn 2027-01-01); splits into algebraic SQL derivations and hermetic procedural Arrow transforms (§5) |
 | G2 a wasm boundary | D8 `runtime` × D3 any boxer governor | — | ADR-0162 option (c); ADR-0207 O4; [agent-harness §6 #13](./agent-harness.md) |
 | G3 a scheduled unit | D5 `cadence` × D3 `app-model` | ClickHouse refreshable view (`engine`); systemd timer | agent-harness §2.7 S17; ADR-0308 §SD11 |
 | G4 a session-long, stateful, text-parametric unit | D1 `runtime` × D4 `session` × D6 `undeclared` × D3 any boxer governor | Jupyter kernel | ADR-0269 O4 (rejected); agent-harness §6 #13 |
 | G5 a pooled unit that is not clickhouse-local | D4 `pooled` × D3 `host-pool` | chlocalpool (ADR-0285) | ADR-0333 (withdrawn) |
 | G6 a daemon declared by data | D1 `document` × D3 `systemd` | systemd unit | ADR-0126 §SD6, the R1 desired-state store |
 
-G1 is the gap this page was built to show. G4 is what "the agent lives in
-the kernel" would be, and it is the one cell a boxer governor has refused
-rather than deferred. G2, G3 and G5 are each one ADR away and independent
-of G1.
+G1 is the gap this page was built to show; ADR-0360's withdrawal showed that
+collapsing algebraic SQL composition, hermetic procedural Arrow transforms,
+and durable fact-writing materializations into one governor-neutral row fails
+the separation test. G4 is what "the agent lives in the kernel" would be, and
+it is the one cell a boxer governor has refused rather than deferred. G2, G3
+and G5 are each one ADR away and independent of G1.
 
-## 5 The kernel's row, and the §2.8 checklist
+## 5 Composite data products: two regimes, and the §2.8 checklist
 
-A kernel as the earlier dialogue shaped it occupies one row with a choice
-left open in some columns. A column with one value is fixed by the gap; a
-column with several is either a deployment choice that follows D3, or a
-decision the ADR must take.
+A pure composite derivation splits into **two regimes** rather than one
+governor-neutral unit (avoiding the name `kernel`, which ADR-0315 and ADR-0406
+use for stateful sandboxed interpreters):
 
 | Unit | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8 | D9 | D10 | D11 | D12 | D13 | D14 | D15 | D16 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| kernel (proposed) | compiled, document | arguments | app-model, host-pool, engine, systemd | call, pooled | on-demand, pre-spawned, enqueue | stateless | follows D3 | follows D3; `runtime` deferred (G2) | keelson(), op, row, http | scalars, relation | table, facts | none, run | follows D3 | caller, at-least-once | composite | both |
+| algebraic SQL derivation | document | arguments | engine (via ADR-0367 fairlead) | call, session (ADR-0406) | on-demand | stateless | person, grant | engine | SQL macro, `session()` | scalars, relation | table | none | call, instance | caller | composite | code |
+| hermetic Arrow transform | compiled (wasm deferred, G2) | arguments | caller, host-pool | call | on-demand | stateless | caller, grant | frame, process (`runtime` deferred, G2) | go, `memfd` FDs (ADR-0240) | scalars, relation | table | none | call, job | caller | composite | serving, both |
 
-Follows D3: `app-model` gives `grant`/`frame`/`call`; `host-pool` gives
-`grant`/`process`/`job`; `engine` gives `server`/`process`/`none`; `systemd`
-gives `ambient`/`unit`/`mark`. The ADR decides D4, D5 and the surface set;
-D6 `declared` is the deferral that would admit a reused worker. D16 reads
-the governor choice: under `engine` the code moves to the data, under
-`host-pool` the data moves to a worker on its stdin, and under `caller` a Go
-kernel is a library and nothing moves.
+Three boundary rules separate what ADR-0360 (withdrawn) conflated:
 
-The cross-cutting concerns of [agent-harness §2.8](./agent-harness.md),
-each with the kernel's answer or the record that owes one:
+- **Derivations stay pure (`D12 = none`); durable writes are separate
+  materializations.** Persisting rows to ClickHouse or `boxer.facts` runs as a
+  Write-Audit-Publish (WAP) materialization — staging partition/table, SQL
+  quality assertions plus host-recorded endorsement (ADR-0311, ADR-0438 §SD4),
+  and atomic partition or view swap — invoked through watchbill (ADR-0223,
+  kind-scoped per ADR-0438 §SD2) or an `Async` op (ADR-0358), never inside a
+  `SELECT` (ADR-0403).
+- **SQL products fuse in `nanopass`; Arrow transforms stay hermetic over FDs.**
+  SQL derivations expand hygienically into the enclosing query so ClickHouse
+  pushes filters, projections, and limits down, stopping only at explicit
+  ADR-0406 `sessiondata` or physical cache barriers. Procedural Arrow
+  transforms receive one read-only `O_TMPFILE`/`memfd` descriptor per input
+  relation (ADR-0240 `sealed`) and no ambient database or network access,
+  bridging back into ClickHouse server queries via ADR-0406 HTTP multipart
+  `ArrowStream` external data.
+- **External serving is publication, not a compute governor.** Loopback
+  `/pull`, `url()`, or a future Arrow Flight surface serves already-materialized
+  products read-only; it is not an interchangeable governor for unlabelled
+  relation-argument graphs.
 
-| Concern | Kernel's answer |
+The cross-cutting concerns of [agent-harness §2.8](./agent-harness.md) under
+this split:
+
+| Concern | Composite product's answer |
 | --- | --- |
-| C1 identity | one run id per invocation; the attribution key of D13 |
-| C2 order and time | none across invocations; a kernel does not order |
-| C3 durability | only under `enqueue`: the job row is the intent (ADR-0223) |
-| C4 authority | D7, by governor; never wider than the caller's |
-| C5 confidentiality | the output carries the join of its inputs' labels (ADR-0311); the engine and daemon governors carry none, which the ADR must say |
+| C1 identity | one run id per materialization or procedural call; canonical AST `def_hash` for definitions |
+| C2 order and time | none across calls; partitioned materializations declare their partition axis explicitly |
+| C3 durability | only on separate WAP materializations (`enqueue` / watchbill, ADR-0223); pure derivations are disposable content-addressed caches (ADR-0406) |
+| C4 authority | D7, never wider than the caller's; monotonic ceiling and `watchbill` kind-prefix scoping per ADR-0438 |
+| C5 confidentiality | fail-closed static `nanopass` label join at the ADR-0367 fairlead for SQL derivations; host-enforced join of input labels for hermetic Arrow transforms; ADR-0311 / ADR-0438 endorsement gate before publishing integrity level 3/4 outputs |
 | C6 cost | bytes in and out, wall time, one slot; folded like ADR-0355's usage vector |
-| C7 context capacity | not applicable; the model sees a result reference, not the table |
+| C7 context capacity | not applicable; the model sees a result reference or `session()` name, not the table |
 | C8 prefix stability | not applicable |
-| C9 provenance | the lineage fact: kernel, version, input digests, output alias, governor |
-| C10 failure | D14; `caller` by default, `at-least-once` under `enqueue` |
-| C11 concurrency | stateless, so commuting; cancellation by context or SIGTERM to the group (ADR-0344 §SD4) |
-| C12 versioning | a version in the declaration; the catalog keeps retired names as ADR-0162 does |
-| C13 variability | which kernels a process offers is a predicate, as ADR-0352 §SD3 |
-| C14 determinism | declared per kernel; a nondeterministic kernel cannot be a `DryRun` twin (ADR-0315) |
-| C15 suspension | an `enqueue` kernel is pending in the sense of ADR-0358 |
-| C16 measurement | the pool table and the lineage fact |
-| C17 placement | D3, inside the declared cell (ADR-0307); an `engine` kernel runs where the server runs |
-| C18 tool state | `stateless`; the `declared` value is the deferral |
+| C9 provenance | zero-cost static DAG from compiled definitions + aggregated fairlead read telemetry + one durable materialization fact per WAP publish (avoiding per-read fact rows) |
+| C10 failure | `caller` for pure derivations; idempotent `at-least-once` (atomic partition/view swap) for WAP materializations |
+| C11 concurrency | stateless and pure; content-addressed key `(id, def_hash, canonical_params, partition, input_digests)` enables safe memoization; cancellation by context or SIGTERM to the group (ADR-0344 §SD4) |
+| C12 versioning | a version plus canonical AST/code `def_hash` in the declaration; the catalog keeps retired names as ADR-0162 does |
+| C13 variability | static ADR-0367 stratum placement declares reachability (e.g. `verbatim` for browser tabs vs. `derive` for ClickHouse) alongside deployment selection predicates (ADR-0352 §SD3) |
+| C14 determinism | declared per derivation (`pure` vs. `nondeterministic`); only `pure` derivations are cacheable or valid `DryRun` twins (ADR-0315) |
+| C15 suspension | an `enqueue` WAP materialization is pending in the sense of ADR-0358 |
+| C16 measurement | static DAG catalog, aggregated fairlead read counters, and materialization records |
+| C17 placement | algebraic SQL stays fused in the SQL engine inside the declared cell (ADR-0307); hermetic Arrow runs in-cell (`caller` or `host-pool`) over sealed descriptors |
+| C18 tool state | `stateless`; `declared` cross-call state remains deferred |
 
 What the page does not do: it does not pick a value in any open column, and
-it does not place units the tree gains after the compile date. A new unit
-goes in the box before it goes in an ADR, and a row that needs a sixteenth
-column is the signal this list was not complete.
+it does not place units the tree gains after the compile date (such as
+ADR-0406 `sessiondata`). A new unit goes in the box before it goes in an ADR,
+and a row that needs a seventeenth column is the signal this list was not
+complete.

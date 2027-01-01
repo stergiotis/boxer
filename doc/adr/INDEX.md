@@ -373,7 +373,7 @@ withdrawn, deferred — is described in the
 | [0357](./0357-a-model-call-names-the-journal-entry-written-before-it.md) | A model call names the journal entry written before it | accepted | 2026-11-04 |  |
 | [0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md) | Asynchronous operations — a pending outcome, and a turn a completion wakes | accepted | 2026-11-04 |  |
 | [0359](./0359-egui-console-a-terminal-widget-over-a-vendored-vt-core.md) | egui-console — a terminal widget over a vendored VT core | accepted | 2026-11-06 |  |
-| [0360](./0360-kernels-composite-data-products-as-keelson-calls-with-relation-arguments-under-a-governor-the-deployment-picks.md) | kernels — composite data products as keelson calls with relation arguments, under a governor the deployment picks | proposed | 2026-11-07 |  |
+| [0360](./0360-kernels-composite-data-products-as-keelson-calls-with-relation-arguments-under-a-governor-the-deployment-picks.md) | kernels — composite data products as keelson calls with relation arguments, under a governor the deployment picks | withdrawn | 2026-11-07 |  |
 | [0361](./0361-the-playground-is-a-launch-kind-the-runtime-owns-and-the-host-resolves.md) | The playground is a launch kind the runtime owns and the host resolves | accepted | 2026-11-07 |  |
 | [0362](./0362-dependency-updates-land-as-gated-local-commits.md) | Dependency updates land as gated local commits; Dependabot only alerts | accepted | 2026-11-07 |  |
 | [0363](./0363-porting-from-an-end-user-egui-application.md) | Porting from an end-user egui application | accepted | 2026-11-08 |  |
