@@ -183,7 +183,6 @@ require (
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
-	go.uber.org/nilaway v0.0.0-20260918162853-acb8859b9031 // indirect
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20260908205506-85c1c2202aba // indirect
@@ -207,7 +206,6 @@ tool (
 	github.com/kisielk/errcheck
 	github.com/mfridman/tparse
 	github.com/nats-io/nats-server/v2
-	go.uber.org/nilaway/cmd/nilaway
 	golang.org/x/exp/cmd/apidiff
 	golang.org/x/perf/cmd/benchstat
 	golang.org/x/vuln/cmd/govulncheck

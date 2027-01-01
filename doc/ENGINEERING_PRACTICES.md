@@ -103,9 +103,8 @@ a write error) from masquerading as warnings.
 | | `h3_wasm_parity` | Rebuilds `rust/h3bridge` and byte-compares against committed `h3.wasm` | error |
 | | `repro_build_parity` | Builds Go host and lean Rust head from two paths of different lengths and byte-compares (§7) | error |
 
-**Dev-only analyzers (not in `lint.sh`):** [nilaway](../scripts/dev/nilaway.sh)
-(wired at [scripts/ci/lint/nilaway.sh](../scripts/ci/lint/nilaway.sh), disabled
-pending triage), [betteralign](../scripts/dev/betteralign.sh), and
+**Dev-only analyzers (not in `lint.sh`):**
+[betteralign](../scripts/dev/betteralign.sh) and
 [goimports-reviser](../scripts/dev/goimports.sh).
 
 **Ratchet baselines:** `staticcheck` and `errcheck` compare findings (stripped
@@ -346,9 +345,9 @@ Practices common in comparable Go projects that are absent or not wired here:
 - **Stricter formatters (`gofumpt`, `gci`):** plain `gofmt` is gated (§2);
   import grouping stays dev-only via
   [scripts/dev/goimports.sh](../scripts/dev/goimports.sh).
-- **`nilaway`:** wired at
-  [scripts/ci/lint/nilaway.sh](../scripts/ci/lint/nilaway.sh) but left out of
-  `lint.sh` until existing findings are triaged.
+- **Interprocedural nil analysis (`nilaway`):** not used; removed after
+  sampling showed high memory overhead and false-positive noise on idiomatic
+  slice and map patterns.
 - **Hosted push/PR CI:** verification runs on workstations (`gate.sh`,
   `nightly.sh`, `fuzz_weekly.sh`). Because `gate.sh` is opt-in and `nightly.sh`
   depends on a workstation timer, a broken commit can sit on `main` until the

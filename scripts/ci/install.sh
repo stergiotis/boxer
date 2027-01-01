@@ -25,7 +25,6 @@ cd "$here/../.."
 # Bump these intentionally (and re-run `go mod tidy`) to adopt a newer release;
 # keep them in sync with the versions in go.mod.
 go get -tool github.com/mfridman/tparse@v0.18.0
-go get -tool go.uber.org/nilaway/cmd/nilaway@v0.0.0-20260528182042-490362de4fb6
 go get -tool github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.10.0
 go get -tool golang.org/x/vuln/cmd/govulncheck@v1.3.0
 go mod download

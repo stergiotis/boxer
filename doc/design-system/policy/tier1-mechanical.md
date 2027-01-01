@@ -10,7 +10,7 @@ status: draft
 
 # IDS policy: Tier 1 mechanical rules
 
-This is the rule catalogue for the **Tier 1 — Mechanical** policy layer of the ImZero2 Design System ([ADR-0029 §SD8](../../adr/0029-imzero2-design-system-and-policy-as-code.md)). Rules are enforced by `designlint`, a Go AST walker built on `golang.org/x/tools/go/analysis`, wired into `scripts/ci/lint.sh` alongside vet / staticcheck / errcheck / nilaway / doclint.
+This is the rule catalogue for the **Tier 1 — Mechanical** policy layer of the ImZero2 Design System ([ADR-0029 §SD8](../../adr/0029-imzero2-design-system-and-policy-as-code.md)). Rules are enforced by `designlint`, a Go AST walker built on `golang.org/x/tools/go/analysis`, wired into `scripts/ci/lint.sh` alongside vet / staticcheck / errcheck / doclint.
 
 **Audience:** contributors and IDS app authors fixing `designlint` violations or extending the rule set. **Status:** draft — the rule set is in flux through M2 of [ADR-0029](../../adr/0029-imzero2-design-system-and-policy-as-code.md); review entries before relying on stability.
 

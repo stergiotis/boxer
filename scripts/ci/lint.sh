@@ -38,10 +38,6 @@ cd "$here/../.."
 # step's name is its script's basename, the selector on the command line and
 # what the summary prints — one identity, so a step cannot be renamed in one
 # place and stay the old name in the others.
-#
-# nilaway is deliberately absent rather than commented out: scripts/ci/lint/
-# nilaway.sh runs, but its findings have never been triaged. Add a line here
-# (warn-capable) to put it back in the gate.
 steps=(
     "go-vet             lint/go-vet.sh"
     "staticcheck        lint/staticcheck.sh     warn"
@@ -130,7 +126,7 @@ rc=0
 # Per-step bookkeeping for the summary trailer. Parallel arrays indexed by
 # step. status is one of: pass | fail | warn. fail means the step set rc=1
 # (drove the script's non-zero exit); warn means the step produced findings
-# that are non-blocking (staticcheck/errcheck/nilaway, doclint warn-only).
+# that are non-blocking (staticcheck/errcheck, doclint warn-only).
 declare -a step_names step_durs step_statuses
 overall_t0=$EPOCHREALTIME
 
