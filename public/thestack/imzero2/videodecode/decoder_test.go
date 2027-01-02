@@ -120,19 +120,25 @@ func TestDecodeShowsEachPictureWithoutTheNext(t *testing.T) {
 }
 
 // A stream of another size than announced arrives scaled: every picture keeps
-// the announced number of pixels, so none is torn.
+// the announced number of pixels, so none is torn. An odd size has a chroma
+// sample more than half its pixels.
 func TestAnotherSizeThanAnnouncedIsScaled(t *testing.T) {
 	needsDecoder(t, CodecH264)
 	units, err := fixture(CodecH264)
 	require.NoError(t, err)
-	dec, err := Open(t.Context(), CodecH264, 100, 50, Options{})
-	require.NoError(t, err)
-	defer dec.Close()
-	require.NoError(t, dec.Decode(units[0]))
-	pic := waitForPicture(t, dec, 1)
-	require.Len(t, pic.Pixels, 100*50)
-	for _, i := range []int{0, 99, 2525, 4999} {
-		assert.Greaterf(t, pic.Pixels[i]>>24, uint32(200), "pixel %d is %08x", i, pic.Pixels[i])
+	for _, size := range [][2]int{{100, 50}, {101, 51}} {
+		w, h := size[0], size[1]
+		dec, err := Open(t.Context(), CodecH264, w, h, Options{})
+		require.NoError(t, err)
+		defer dec.Close()
+		for n := range 2 {
+			require.NoError(t, dec.Decode(units[n]))
+			pic := waitForPicture(t, dec, uint64(n+1))
+			require.Len(t, pic.Pixels, w*h)
+			for _, i := range []int{0, w - 1, h/2*w + w/2, w*h - 1} {
+				assert.Greaterf(t, pic.Pixels[i]>>(24-8*n)&0xff, uint32(200), "%v picture %d pixel %d is %08x", size, n, i, pic.Pixels[i])
+			}
+		}
 	}
 }
 
@@ -185,9 +191,9 @@ func TestTrialNamesAProgramThatCannotDecode(t *testing.T) {
 
 func BenchmarkPublish(b *testing.B) {
 	const w, h = 1280, 800
-	inst := &Decoder{w: w, h: h}
-	raw := make([]byte, w*h*4)
-	b.SetBytes(int64(len(raw)))
+	inst := &Decoder{layout: planesOf(CodecH264, w, h)}
+	raw := make([]byte, inst.layout.bytes())
+	b.SetBytes(w * h * 4)
 	for b.Loop() {
 		inst.publish(raw)
 	}

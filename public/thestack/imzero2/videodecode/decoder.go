@@ -2,11 +2,9 @@ package videodecode
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +23,9 @@ const (
 	diagnosticBytes = 4 << 10
 	// endGrace is how long ffmpeg may take to leave after it was killed.
 	endGrace = 2 * time.Second
+	// rawBuffers is how many pictures are between ffmpeg and the caller: one
+	// being read, one being converted.
+	rawBuffers = 2
 )
 
 // Picture is one decoded picture. It is not written to again once a caller
@@ -52,20 +53,20 @@ func Ffmpeg(ctx context.Context, args ...string) (cmd *exec.Cmd, err error) {
 // arguments is ffmpeg's command line. Each option before `-i` keeps it from
 // reading ahead. The `-threads 1` after it belongs to the rawvideo encoder,
 // which otherwise works on several pictures at a time and holds the last one
-// back until another follows. `-s` fixes the size of what is written, so a
-// stream that is not the announced size arrives scaled instead of shifting
-// every picture after it. `-xerror` makes damage end the process, though only
+// back until another follows. The scale filter fixes the size of what is
+// written, so a stream that is not the announced size arrives scaled instead of
+// shifting every picture after it. `-xerror` makes damage end the process, though only
 // once its input moves again; see [tail].
-func arguments(w int, h int) (args []string) {
+func arguments(layout planes) (args []string) {
 	return []string{
 		"-hide_banner", "-loglevel", "error", "-xerror",
 		"-probesize", "32", "-analyzeduration", "0",
 		"-threads", "1", "-flags", "low_delay",
 		"-f", "ivf", "-i", "pipe:0",
 		"-fps_mode", "passthrough",
-		"-s", strconv.Itoa(w) + "x" + strconv.Itoa(h),
+		"-vf", layout.scale(),
 		"-threads", "1", "-flush_packets", "1",
-		"-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1",
+		"-f", "rawvideo", "-pix_fmt", layout.pixFmt(), "pipe:1",
 	}
 }
 
@@ -82,7 +83,7 @@ type Options struct {
 // Decoder decodes one stream of one codec and one size. [Decoder.Decode] and
 // [Decoder.Close] belong to one goroutine; the others may be called from any.
 type Decoder struct {
-	w, h      int
+	layout    planes
 	stdin     io.WriteCloser
 	scratch   []byte
 	index     uint64
@@ -90,7 +91,7 @@ type Decoder struct {
 	cancel    context.CancelFunc
 	diag      *diagnostics
 	done      chan struct{}
-	// spare is a picture no caller has seen; only the reading goroutine
+	// spare is a picture no caller has seen; only the converting goroutine
 	// touches it.
 	spare *Picture
 
@@ -120,7 +121,8 @@ func Open(ctx context.Context, codec CodecE, w int, h int, opts Options) (inst *
 			cancel()
 		}
 	}()
-	cmd, err := command(ctx, arguments(w, h)...)
+	layout := planesOf(codec, w, h)
+	cmd, err := command(ctx, arguments(layout)...)
 	if err != nil {
 		return nil, eh.Errorf("unable to find a program to decode video: %w", err)
 	}
@@ -133,7 +135,7 @@ func Open(ctx context.Context, codec CodecE, w int, h int, opts Options) (inst *
 		return nil, eh.Errorf("unable to pipe from the decoder: %w", err)
 	}
 	inst = &Decoder{
-		w: w, h: h, stdin: stdin, cancel: cancel, onPicture: opts.OnPicture,
+		layout: layout, stdin: stdin, cancel: cancel, onPicture: opts.OnPicture,
 		scratch: appendIvfHeader(nil, codec, w, h),
 		diag:    &diagnostics{Tail: extbin.Tail{Max: diagnosticBytes}, onFirst: func() { _ = stdin.Close() }},
 		done:    make(chan struct{}),
@@ -200,21 +202,35 @@ func (inst *Decoder) Close() {
 	inst.mu.Unlock()
 }
 
-// read takes pictures off the process until its output ends. The work per
-// picture is linear in its pixels.
+// read takes pictures off the process until its output ends. They are converted
+// beside it, so that ffmpeg does not wait for that; the work per picture is
+// linear in its pixels.
 func (inst *Decoder) read(cmd *exec.Cmd, stdout io.Reader) {
 	defer close(inst.done)
-	raw := make([]byte, inst.w*inst.h*4)
+	full, empty := make(chan []byte, rawBuffers), make(chan []byte, rawBuffers)
+	for range rawBuffers {
+		empty <- make([]byte, inst.layout.bytes())
+	}
+	var converter sync.WaitGroup
+	converter.Go(func() {
+		for raw := range full {
+			inst.publish(raw)
+			empty <- raw
+			if inst.onPicture != nil {
+				inst.onPicture()
+			}
+		}
+	})
 	var rErr error
 	for {
+		raw := <-empty
 		if _, rErr = io.ReadFull(stdout, raw); rErr != nil {
 			break
 		}
-		inst.publish(raw)
-		if inst.onPicture != nil {
-			inst.onPicture()
-		}
+		full <- raw
 	}
+	close(full)
+	converter.Wait()
 	// The process is leaving by itself, and its own exit status says more than
 	// a kill would; it is killed only if it stays.
 	stay := time.AfterFunc(endGrace, inst.cancel)
@@ -239,11 +255,9 @@ func (inst *Decoder) publish(raw []byte) {
 	pic := inst.spare
 	inst.spare = nil
 	if pic == nil {
-		pic = &Picture{W: inst.w, H: inst.h, Pixels: make([]uint32, inst.w*inst.h)}
+		pic = &Picture{W: inst.layout.w, H: inst.layout.h, Pixels: make([]uint32, inst.layout.w*inst.layout.h)}
 	}
-	for i := range pic.Pixels {
-		pic.Pixels[i] = binary.BigEndian.Uint32(raw[i*4:])
-	}
+	inst.layout.toPixels(pic.Pixels, raw)
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	if !inst.taken {

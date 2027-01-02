@@ -34,8 +34,10 @@ it. `apps/remoteview` is an address, a state and a picture.
 
 ### SD2 — Video by default, decoded by an ffmpeg process
 
-`videodecode` feeds access units to `extbin.Ffmpeg` and reads RGBA pictures
-from it: H.264, VP9, AV1 and AV1 4:4:4. Decoding is software only. The same
+`videodecode` feeds access units to `extbin.Ffmpeg` and reads pictures from it:
+H.264, VP9, AV1 and AV1 4:4:4. Decoding is software only. ffmpeg hands over the
+luma and chroma planes, and this process converts them to RGBA on several cores,
+beside the decoding of the next picture. The same
 program already encodes on the host, and nothing is linked into the binary.
 Before a codec is used, a short stored stream shows that this ffmpeg decodes
 it.
@@ -139,6 +141,10 @@ The mesh lane itself is unchanged. The browser viewer only gained the reports.
   speed nor who else watches.
 - **A decoder in the Rust client.** One copy of the pixels fewer, and possibly
   hardware decoding, for a native library linked into every client.
+- **Decoding on the graphics card, or on several threads.** Decoding is about
+  3 ms of the time above. VAAPI took 4.7 ms with the picture brought back to
+  memory, which the window needs. Threads that do not delay a picture share its
+  slices or tiles, and the H.264 of a host has one slice per picture.
 - **Decoding in Go or WebAssembly.** No external program, and no maintained
   decoder for all four codecs.
 
@@ -146,8 +152,10 @@ The mesh lane itself is unchanged. The browser viewer only gained the reports.
 
 - A picture crosses two pipes and is uploaded whole, so the cost grows with the
   screen's area and not with what changed on it. This holds for video only.
-  Converting a 1280×800 picture
-  for drawing took about 1 ms on one machine; a 4K screen was not measured.
+  The pipe from ffmpeg is the largest part of it, which is why it carries planes:
+  for 4:2:0 they are three eighths of the size of RGBA. On one machine, with four
+  pictures on their way, a 3774×1700 H.264 stream took 4 ms per picture instead of
+  12, 8 instead of 12 on four cores, and 13 instead of 15 on two.
 - The machine needs an ffmpeg with the decoders, the `ivf` demuxer and the
   `rawvideo` encoder and muxer.
 - The picture can only be as recent as what the host's encoder releases. An

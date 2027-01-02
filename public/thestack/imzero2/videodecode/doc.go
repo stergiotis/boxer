@@ -1,8 +1,8 @@
 // Package videodecode turns the access units of an imzero2 host's video lane
 // into pictures, by running one ffmpeg process per stream.
 //
-// The process reads IVF on its standard input and writes RGBA pictures on its
-// standard output. IVF is used because it states the length of each access
+// The process reads IVF on its standard input and writes the planes of each
+// picture on its standard output, which the package converts to RGBA. IVF is used because it states the length of each access
 // unit up front: a raw H.264 stream shows where one ends only when the next
 // begins, and the host sends the next only when its screen changes, so the
 // last change before a pause would never be shown.
